@@ -1,0 +1,93 @@
+import { createRouter, createWebHistory } from 'vue-router';
+import { getToken } from '@/services/api';
+import {
+  isOAuthPending,
+  isPublicPath,
+  markOAuthPending,
+  hasOAuthCallbackParams,
+} from '@/composables/auth/oauth-guard';
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: [
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('@/views/LoginView.vue'),
+      meta: { public: true },
+    },
+    {
+      path: '/oauth/callback',
+      name: 'oauth-callback',
+      component: () => import('@/views/OAuthCallbackView.vue'),
+      meta: { public: true },
+    },
+    {
+      path: '/',
+      redirect: (to) => {
+        if (hasOAuthCallbackParams(to.fullPath.split('?')[1] ?? '')) {
+          return {
+            path: '/oauth/callback',
+            query: { code: to.query.code, state: to.query.state },
+          };
+        }
+        return '/spaces';
+      },
+    },
+    {
+      path: '/',
+      component: () => import('@/layouts/WikiLayout.vue'),
+      children: [
+        { path: 'spaces', name: 'spaces', component: () => import('@/views/SpacesView.vue') },
+        { path: 'me', name: 'profile', component: () => import('@/views/ProfileView.vue') },
+        {
+          path: 'admin',
+          name: 'admin',
+          component: () => import('@/views/AdminSettingsView.vue'),
+        },
+        {
+          path: 'space/:spaceId',
+          name: 'space',
+          component: () => import('@/views/SpaceView.vue'),
+        },
+        {
+          path: 'space/:spaceId/page/:pageId',
+          name: 'page',
+          component: () => import('@/views/PageView.vue'),
+        },
+        {
+          path: 'space/:spaceId/page/:pageId/edit',
+          name: 'page-edit',
+          component: () => import('@/views/PageEditView.vue'),
+        },
+      ],
+    },
+  ],
+});
+
+router.beforeEach((to) => {
+  if (to.path !== '/oauth/callback' && to.query.code && to.query.state) {
+    markOAuthPending();
+    return {
+      path: '/oauth/callback',
+      query: { code: to.query.code as string, state: to.query.state as string },
+      replace: true,
+    };
+  }
+
+  if (to.path === '/oauth/callback') {
+    markOAuthPending();
+  }
+
+  if (isPublicPath(to.path) || to.meta.public) return true;
+  if (isOAuthPending()) return true;
+  if (!getToken()) {
+    return {
+      name: 'login',
+      query: { redirect: to.fullPath },
+    };
+  }
+  return true;
+});
+
+export default router;

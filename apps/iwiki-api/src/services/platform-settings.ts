@@ -1,0 +1,169 @@
+import { db } from '../db/init.js';
+import type { AiProviderId } from './ai-models.js';
+import { AI_MODELS } from './ai-models.js';
+
+const PROVIDER_KEYS: Record<AiProviderId, string> = {
+  deepseek: 'deepseek_api_key',
+  mimo: 'mimo_api_key',
+};
+
+const PROVIDER_ENV_KEYS: Record<AiProviderId, string> = {
+  deepseek: 'DEEPSEEK_API_KEY',
+  mimo: 'MIMO_API_KEY',
+};
+
+const DEFAULT_MIMO_API_BASE = 'https://token-plan-cn.xiaomimimo.com/v1';
+
+function maskApiKey(key: string): string {
+  const trimmed = key.trim();
+  if (trimmed.length <= 8) return '****';
+  return `${trimmed.slice(0, 3)}****${trimmed.slice(-4)}`;
+}
+
+function getDbSetting(key: string): string | null {
+  const row = db.prepare('SELECT value FROM platform_settings WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  const value = row?.value?.trim();
+  return value || null;
+}
+
+function getEnvKey(provider: AiProviderId): string | null {
+  const value = process.env[PROVIDER_ENV_KEYS[provider]]?.trim();
+  return value || null;
+}
+
+function getDbProviderKey(provider: AiProviderId): string | null {
+  return getDbSetting(PROVIDER_KEYS[provider]);
+}
+
+export function getDeepSeekApiKey(): string | null {
+  return getEnvKey('deepseek') ?? getDbProviderKey('deepseek');
+}
+
+export function getMimoApiKey(): string | null {
+  return getEnvKey('mimo') ?? getDbProviderKey('mimo');
+}
+
+export function getMimoApiBaseUrl(): string {
+  const fromEnv = process.env.MIMO_API_BASE_URL?.trim();
+  let base = (fromEnv || DEFAULT_MIMO_API_BASE).replace(/\/$/, '');
+  // 兼容误填完整 endpoint 的情况
+  base = base.replace(/\/chat\/completions$/i, '');
+  return base;
+}
+
+export function getMimoChatCompletionsUrl(): string {
+  return `${getMimoApiBaseUrl()}/chat/completions`;
+}
+
+export function isDeepSeekConfigured(): boolean {
+  return Boolean(getDeepSeekApiKey());
+}
+
+export function isMimoConfigured(): boolean {
+  return Boolean(getMimoApiKey());
+}
+
+export function isProviderConfigured(provider: AiProviderId): boolean {
+  if (provider === 'deepseek') return isDeepSeekConfigured();
+  return isMimoConfigured();
+}
+
+export function isAiConfigured(): boolean {
+  return AI_MODELS.some((model) => isProviderConfigured(model.provider));
+}
+
+export function isModelConfigured(modelId: string): boolean {
+  const model = AI_MODELS.find((item) => item.id === modelId);
+  if (!model) return false;
+  return isProviderConfigured(model.provider);
+}
+
+export type AiProviderAdminStatus = {
+  configured: boolean;
+  source: 'env' | 'database' | null;
+  maskedKey: string | null;
+  envLocked: boolean;
+  baseUrl?: string;
+};
+
+function getProviderAdminStatus(provider: AiProviderId): AiProviderAdminStatus {
+  const fromEnv = Boolean(getEnvKey(provider));
+  const dbKey = getDbProviderKey(provider);
+  const activeKey = provider === 'deepseek' ? getDeepSeekApiKey() : getMimoApiKey();
+
+  const status: AiProviderAdminStatus = {
+    configured: Boolean(activeKey),
+    source: fromEnv ? 'env' : dbKey ? 'database' : null,
+    maskedKey: activeKey ? maskApiKey(activeKey) : null,
+    envLocked: fromEnv,
+  };
+
+  if (provider === 'mimo') {
+    status.baseUrl = getMimoApiBaseUrl();
+  }
+
+  return status;
+}
+
+export function getAiSettingsForAdmin() {
+  return {
+    configured: isAiConfigured(),
+    providers: {
+      deepseek: getProviderAdminStatus('deepseek'),
+      mimo: getProviderAdminStatus('mimo'),
+    },
+  };
+}
+
+/** @deprecated 兼容旧调用 */
+export function getDeepSeekSettingsForAdmin() {
+  const deepseek = getProviderAdminStatus('deepseek');
+  return {
+    configured: deepseek.configured,
+    source: deepseek.source,
+    maskedKey: deepseek.maskedKey,
+    envLocked: deepseek.envLocked,
+  };
+}
+
+export function setProviderApiKey(provider: AiProviderId, apiKey: string, updatedBy: string | null) {
+  if (getEnvKey(provider)) {
+    throw new Error(
+      `已在 .env 中配置 ${PROVIDER_ENV_KEYS[provider]}，请修改环境变量或移除后重试`
+    );
+  }
+
+  const trimmed = apiKey.trim();
+  if (!trimmed) {
+    throw new Error('API Key 不能为空');
+  }
+  if (provider === 'deepseek' && !trimmed.startsWith('sk-')) {
+    throw new Error('DeepSeek API Key 通常以 sk- 开头，请检查是否粘贴完整');
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO platform_settings (key, value, updated_at, updated_by)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+  ).run(PROVIDER_KEYS[provider], trimmed, now, updatedBy);
+}
+
+export function clearProviderApiKey(provider: AiProviderId) {
+  if (getEnvKey(provider)) {
+    throw new Error(`已在 .env 中配置 ${PROVIDER_ENV_KEYS[provider]}，无法从界面清除`);
+  }
+  db.prepare('DELETE FROM platform_settings WHERE key = ?').run(PROVIDER_KEYS[provider]);
+}
+
+/** @deprecated 兼容旧调用 */
+export function setDeepSeekApiKey(apiKey: string, updatedBy: string | null) {
+  setProviderApiKey('deepseek', apiKey, updatedBy);
+}
+
+/** @deprecated 兼容旧调用 */
+export function clearDeepSeekApiKey() {
+  clearProviderApiKey('deepseek');
+}

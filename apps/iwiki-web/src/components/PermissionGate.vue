@@ -1,0 +1,265 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { useWikiStore, type AccessRequest, type WikiPage } from '@/stores/wiki';
+
+const props = defineProps<{ page: WikiPage }>();
+
+const router = useRouter();
+const wiki = useWikiStore();
+
+const showConfirm = ref(false);
+const submitting = ref(false);
+const error = ref('');
+const submitted = ref(false);
+const lastRequest = ref<AccessRequest | null>(null);
+
+const space = computed(() => wiki.getSpace(props.page.spaceId));
+const pending = computed(() => wiki.hasPendingRequest(props.page.id));
+const existingRequest = computed(() => wiki.getAccessRequestForPage(props.page.id));
+
+const approvalFullUrl = computed(() => {
+  const path = lastRequest.value?.approvalPath ?? existingRequest.value?.approvalPath;
+  if (!path) return '';
+  return `${window.location.origin}${path}`;
+});
+
+function statusLabel(status: string) {
+  return { pending: '待审批', approved: '已通过', rejected: '已拒绝' }[status] ?? status;
+}
+
+async function confirmRequest() {
+  submitting.value = true;
+  error.value = '';
+  try {
+    lastRequest.value = await wiki.requestAccess(props.page.id);
+    submitted.value = true;
+    showConfirm.value = false;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '申请失败';
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function copyApprovalLink() {
+  if (!approvalFullUrl.value) return;
+  await navigator.clipboard.writeText(approvalFullUrl.value);
+}
+
+function goProfile() {
+  router.push({ name: 'profile', query: { tab: 'requests' } });
+}
+</script>
+
+<template>
+  <div class="perm-gate">
+    <article class="perm-gate__preview iwiki-surface">
+      <header class="perm-gate__preview-head">
+        <nav class="perm-gate__crumb" aria-label="面包屑">
+          <span>{{ space?.name ?? '未知空间' }}</span>
+        </nav>
+        <h1 class="perm-gate__title">{{ page.title }}</h1>
+        <div class="perm-gate__meta">
+          <SlTag>{{ wiki.visibilityLabel(page.visibility) }}</SlTag>
+          <span>负责人 {{ page.editor }}</span>
+        </div>
+      </header>
+
+      <div class="perm-gate__blur" aria-hidden="true">
+        <div class="perm-gate__blur-line" />
+        <div class="perm-gate__blur-line perm-gate__blur-line--short" />
+        <div class="perm-gate__blur-line" />
+        <div class="perm-gate__blur-line perm-gate__blur-line--medium" />
+      </div>
+
+      <div class="perm-gate__overlay">
+        <div class="perm-gate__icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </div>
+        <h2 class="perm-gate__overlay-title">无权查看此文档</h2>
+        <p class="perm-gate__desc">
+          该文档为「{{ wiki.visibilityLabel(page.visibility) }}」，
+          需经文档负责人 <strong>{{ page.editor }}</strong> 审批后方可阅读。
+        </p>
+
+        <template v-if="submitted || pending">
+          <SlAlert variant="info" class="perm-gate__alert">
+            已提交申请，等待 <strong>{{ lastRequest?.approverName ?? existingRequest?.approverName ?? page.editor }}</strong> 审批
+          </SlAlert>
+          <div v-if="approvalFullUrl" class="perm-gate__link-box">
+            <p class="perm-gate__link-label">审批链接（发给审批人）</p>
+            <code class="perm-gate__link">{{ approvalFullUrl }}</code>
+            <div class="perm-gate__link-actions">
+              <SlButton size="sm" variant="secondary" @click="copyApprovalLink">复制链接</SlButton>
+              <SlButton size="sm" variant="secondary" @click="goProfile">在我的查看进度</SlButton>
+            </div>
+          </div>
+        </template>
+
+        <SlButton v-else @click="showConfirm = true">申请查看权限</SlButton>
+      </div>
+    </article>
+
+    <SlModal v-model="showConfirm" title="确认申请访问权限" width="420px">
+      <p class="perm-gate__modal-text">
+        将向文档负责人 <strong>{{ page.editor }}</strong> 发送访问申请：
+      </p>
+      <ul class="perm-gate__modal-list">
+        <li><span>文档</span><strong>{{ page.title }}</strong></li>
+        <li><span>空间</span><strong>{{ space?.name }}</strong></li>
+        <li><span>可见性</span><strong>{{ wiki.visibilityLabel(page.visibility) }}</strong></li>
+        <li><span>审批人</span><strong>{{ page.editor }}</strong></li>
+      </ul>
+      <SlAlert v-if="error" variant="error">{{ error }}</SlAlert>
+      <template #footer>
+        <SlButton variant="secondary" :disabled="submitting" @click="showConfirm = false">取消</SlButton>
+        <SlButton :disabled="submitting" @click="confirmRequest">
+          {{ submitting ? '提交中…' : '确认申请' }}
+        </SlButton>
+      </template>
+    </SlModal>
+  </div>
+</template>
+
+<style scoped>
+.perm-gate {
+  width: 100%;
+  max-width: var(--iwiki-prose-width);
+  padding: 0 0.125rem;
+}
+.perm-gate__preview {
+  position: relative;
+  overflow: hidden;
+  min-height: 22rem;
+}
+.perm-gate__preview-head {
+  padding: 1.5rem 1.5rem 1rem;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+}
+.perm-gate__crumb {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+  margin-bottom: 0.75rem;
+}
+.perm-gate__title {
+  font-size: 1.75rem;
+  font-weight: 700;
+  margin: 0 0 0.75rem;
+  letter-spacing: -0.03em;
+}
+.perm-gate__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  font-size: 0.8125rem;
+  color: var(--iwiki-muted-fg);
+}
+.perm-gate__blur {
+  padding: 2rem 1.5rem;
+  filter: blur(6px);
+  opacity: 0.35;
+  user-select: none;
+  pointer-events: none;
+}
+.perm-gate__blur-line {
+  height: 0.875rem;
+  background: var(--iwiki-border);
+  border-radius: 4px;
+  margin-bottom: 0.75rem;
+}
+.perm-gate__blur-line--short { width: 60%; }
+.perm-gate__blur-line--medium { width: 85%; }
+.perm-gate__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.5rem;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(2px);
+}
+.perm-gate__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 50%;
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
+  margin-bottom: 1rem;
+}
+.perm-gate__overlay-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+.perm-gate__desc {
+  max-width: 24rem;
+  color: var(--iwiki-muted-fg);
+  font-size: 0.875rem;
+  line-height: 1.65;
+  margin: 0 0 1.25rem;
+}
+.perm-gate__alert {
+  max-width: 24rem;
+  margin-bottom: 1rem;
+  text-align: left;
+}
+.perm-gate__link-box {
+  max-width: 24rem;
+  width: 100%;
+  padding: 0.875rem 1rem;
+  background: var(--iwiki-muted);
+  border-radius: var(--iwiki-radius);
+  text-align: left;
+}
+.perm-gate__link-label {
+  margin: 0 0 0.375rem;
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+}
+.perm-gate__link {
+  display: block;
+  font-size: 0.6875rem;
+  word-break: break-all;
+  color: var(--iwiki-fg-secondary);
+  margin-bottom: 0.625rem;
+}
+.perm-gate__link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.perm-gate__modal-text {
+  margin: 0 0 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.perm-gate__modal-list {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+.perm-gate__modal-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+}
+.perm-gate__modal-list span {
+  color: var(--iwiki-muted-fg);
+}
+</style>

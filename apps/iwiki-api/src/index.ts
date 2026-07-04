@@ -1,0 +1,90 @@
+import express from 'express';
+import cors from 'cors';
+import { existsSync } from 'fs';
+import { dirname, join, resolve } from 'path';
+import { fileURLToPath } from 'url';
+import { initSchema } from './db/init.js';
+import { seedDatabase } from './db/seed.js';
+import { ensureBootstrapAdmins } from './services/platform-admin.js';
+import { ensureDefaultTeam } from './services/default-team.js';
+import authRoutes from './routes/auth.js';
+import spacesRoutes from './routes/spaces.js';
+import pagesRoutes from './routes/pages.js';
+import draftsRoutes from './routes/drafts.js';
+import permissionsRoutes from './routes/permissions.js';
+import postsRoutes from './routes/posts.js';
+import aiRoutes from './routes/ai.js';
+import bootstrapRoutes from './routes/bootstrap.js';
+import adminRoutes from './routes/admin.js';
+import { oauthConfig } from './config/oauth.js';
+
+const PORT = Number(process.env.PORT) || 3001;
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const isProduction = process.env.NODE_ENV === 'production';
+const staticDir = process.env.STATIC_DIR
+  ? resolve(process.env.STATIC_DIR)
+  : isProduction
+    ? resolve(__dirname, '../public')
+    : null;
+
+initSchema();
+seedDatabase({
+  force: process.env.FORCE_RESEED === '1',
+});
+ensureBootstrapAdmins();
+ensureDefaultTeam();
+
+const app = express();
+
+const corsOrigins = process.env.CORS_ORIGIN?.split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+if (corsOrigins?.length) {
+  app.use(cors({ origin: corsOrigins }));
+} else if (!isProduction) {
+  app.use(cors({ origin: ['http://localhost:5173', 'http://127.0.0.1:5173'] }));
+}
+
+app.use(express.json({ limit: '2mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, service: 'iwiki-api' });
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/spaces', spacesRoutes);
+app.use('/api/pages', pagesRoutes);
+app.use('/api/pages', draftsRoutes);
+app.use('/api/permissions', permissionsRoutes);
+app.use('/api/posts', postsRoutes);
+app.use('/api/ai', aiRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api', bootstrapRoutes);
+
+if (staticDir && existsSync(staticDir)) {
+  app.use(express.static(staticDir, { index: false }));
+  app.get(/^(?!\/api\/).*/, (_req, res, next) => {
+    const indexHtml = join(staticDir, 'index.html');
+    if (!existsSync(indexHtml)) {
+      next();
+      return;
+    }
+    res.sendFile(indexHtml);
+  });
+}
+
+app.use((_req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
+app.listen(PORT, () => {
+  console.log(`iWiki running at http://localhost:${PORT}`);
+  if (staticDir && existsSync(staticDir)) {
+    console.log(`Static web: ${staticDir}`);
+  }
+  console.log(`OAuth appId: ${oauthConfig.appId || '(未配置)'}`);
+  console.log(`OAuth redirect: ${oauthConfig.redirectUri}`);
+  console.log(`OAuth 授权页: ${oauthConfig.webBaseUrl}${oauthConfig.authorizePath}`);
+  console.log(`OAuth API:    ${oauthConfig.apiBaseUrl}/api/auth/connect/*`);
+});

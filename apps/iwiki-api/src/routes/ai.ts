@@ -1,0 +1,236 @@
+import { Router } from 'express';
+import { authMiddleware } from '../middleware/auth.js';
+import {
+  buildRagSystemPrompt,
+  retrieveForQuestion,
+} from '../services/ai-rag.js';
+import { AI_MODELS, getModelDefinition, isKnownModel, pickDefaultModel } from '../services/ai-models.js';
+import { streamChatCompletion } from '../services/openai-chat.js';
+import { isModelConfigured } from '../services/platform-settings.js';
+
+const router = Router();
+
+type AskBody = {
+  question?: string;
+  model?: string;
+  scope?: 'global' | 'document';
+  pageId?: string;
+  searchQuery?: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+};
+
+function listModelsPayload() {
+  const models = AI_MODELS.map((model) => ({
+    id: model.id,
+    label: model.label,
+    provider: model.provider,
+    available: isModelConfigured(model.id),
+  }));
+  const availableIds = models.filter((model) => model.available).map((model) => model.id);
+  const defaultModel = pickDefaultModel(availableIds);
+
+  return {
+    models,
+    default: defaultModel,
+    configured: availableIds.length > 0,
+  };
+}
+
+function validateAskBody(body: AskBody) {
+  const {
+    question,
+    model,
+    scope = 'global',
+    pageId,
+    searchQuery,
+    history = [],
+  } = body;
+
+  if (!question?.trim()) {
+    return { error: '缺少 question' as const };
+  }
+
+  const modelPayload = listModelsPayload();
+  if (!modelPayload.configured) {
+    return {
+      error: 'AI 服务未配置，请在平台管理或 .env 中设置 DeepSeek / MiMo API Key',
+      status: 503 as const,
+    };
+  }
+
+  const resolvedModel = model?.trim() || modelPayload.default;
+  if (!resolvedModel || !isKnownModel(resolvedModel)) {
+    return { error: '不支持的模型' as const };
+  }
+  if (!isModelConfigured(resolvedModel)) {
+    const definition = getModelDefinition(resolvedModel);
+    return {
+      error: `${definition?.label ?? resolvedModel} 未配置 API Key`,
+      status: 503 as const,
+    };
+  }
+
+  return {
+    question: question.trim(),
+    model: resolvedModel,
+    scope,
+    pageId,
+    searchQuery,
+    history,
+  };
+}
+
+function buildChatMessages(
+  userId: string,
+  question: string,
+  options: {
+    scope: 'global' | 'document';
+    pageId?: string;
+    searchQuery?: string;
+    history: { role: 'user' | 'assistant'; content: string }[];
+  }
+) {
+  const { citations, contextBlocks, scopePage } = retrieveForQuestion(userId, question, {
+    scope: options.scope,
+    pageId: options.pageId,
+    searchQuery: options.searchQuery,
+  });
+
+  if (options.scope === 'document' && options.pageId && !scopePage) {
+    return { error: '无权访问该文档' as const, status: 403 as const };
+  }
+
+  const system = buildRagSystemPrompt(contextBlocks);
+  const prior = options.history
+    .filter((m) => m.role === 'user' || m.role === 'assistant')
+    .slice(-8)
+    .map((m) => ({ role: m.role, content: m.content }));
+
+  return {
+    citations,
+    messages: [
+      { role: 'system' as const, content: system },
+      ...prior,
+      { role: 'user' as const, content: question },
+    ],
+  };
+}
+
+function writeSse(res: import('express').Response, data: unknown) {
+  res.write(`data: ${JSON.stringify(data)}\n\n`);
+  (res as import('express').Response & { flush?: () => void }).flush?.();
+}
+
+router.get('/models', authMiddleware, (_req, res) => {
+  res.json(listModelsPayload());
+});
+
+router.post('/ask', authMiddleware, async (req, res) => {
+  const validated = validateAskBody(req.body as AskBody);
+  if ('error' in validated) {
+    res.status(validated.status ?? 400).json({ error: validated.error });
+    return;
+  }
+
+  const userId = req.user!.id;
+  const built = buildChatMessages(userId, validated.question, {
+    scope: validated.scope,
+    pageId: validated.pageId,
+    searchQuery: validated.searchQuery,
+    history: validated.history,
+  });
+
+  if ('error' in built) {
+    res.status(built.status ?? 403).json({ error: built.error });
+    return;
+  }
+
+  try {
+    let answer = '';
+    await streamChatCompletion(
+      built.messages,
+      {
+        onContent: (delta) => {
+          answer += delta;
+        },
+        onThinking: () => {},
+      },
+      validated.model
+    );
+
+    res.json({ answer, citations: built.citations, model: validated.model });
+  } catch (e) {
+    res.status(502).json({
+      error: e instanceof Error ? e.message : 'AI 服务暂时不可用',
+    });
+  }
+});
+
+router.post('/ask/stream', authMiddleware, async (req, res) => {
+  const validated = validateAskBody(req.body as AskBody);
+  if ('error' in validated) {
+    res.status(validated.status ?? 400).json({ error: validated.error });
+    return;
+  }
+
+  const userId = req.user!.id;
+  const built = buildChatMessages(userId, validated.question, {
+    scope: validated.scope,
+    pageId: validated.pageId,
+    searchQuery: validated.searchQuery,
+    history: validated.history,
+  });
+
+  if ('error' in built) {
+    res.status(built.status ?? 403).json({ error: built.error });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  writeSse(res, { type: 'meta', citations: built.citations, model: validated.model });
+
+  let clientAborted = false;
+  req.on('aborted', () => {
+    clientAborted = true;
+  });
+
+  try {
+    await streamChatCompletion(
+      built.messages,
+      {
+        onContent: (delta) => {
+          if (clientAborted) return;
+          writeSse(res, { type: 'delta', content: delta });
+        },
+        onThinking: (thinking) => {
+          if (clientAborted) return;
+          writeSse(res, { type: 'thinking', content: thinking });
+        },
+      },
+      validated.model
+    );
+
+    if (!clientAborted) {
+      writeSse(res, { type: 'done' });
+    }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : 'AI 服务暂时不可用';
+    if (!clientAborted) {
+      writeSse(res, {
+        type: 'error',
+        message,
+      });
+    }
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+export default router;

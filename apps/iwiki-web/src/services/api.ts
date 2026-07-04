@@ -1,0 +1,543 @@
+import { apiUrl } from '@/config/api-base';
+
+const TOKEN_KEY = 'iwiki-token';
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string) {
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(path), { ...options, headers });
+  } catch {
+    throw new Error(
+      import.meta.env.DEV
+        ? '无法连接后端 API，请确认 iwiki-api 已在 localhost:3001 运行'
+        : '无法连接后端 API'
+    );
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error ?? `请求失败 (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getOAuthConfig() {
+    return request<{ appName?: string; appIcon?: string; description?: string; provider?: string }>(
+      '/auth/oauth/config'
+    );
+  },
+
+  getOAuthLoginUrl() {
+    return request<{ authorizeUrl: string; state: string }>('/auth/oauth/login-url');
+  },
+
+  oauthExchangeToken(code: string, state: string) {
+    return request<{
+      sessionId: string;
+      tokenType: string;
+      expiresIn: number;
+      scope: string;
+    }>('/auth/oauth/token', { method: 'POST', body: JSON.stringify({ code, state }) });
+  },
+
+  oauthFetchUserInfo(sessionId: string) {
+    return request<{
+      token: string;
+      user: {
+        id: string;
+        name: string;
+        email?: string;
+        avatarUrl?: string;
+        oauthId?: string;
+        isPlatformAdmin?: boolean;
+      };
+      profile: {
+        userId: string | number;
+        name: string;
+        email?: string;
+        avatarUrl?: string;
+        intro?: string;
+        identity?: string;
+      };
+    }>('/auth/oauth/userinfo', { method: 'POST', body: JSON.stringify({ sessionId }) });
+  },
+
+  oauthCallback(code: string, state: string) {
+    return request<{
+      token: string;
+      user: {
+        id: string;
+        name: string;
+        avatarUrl?: string;
+        oauthId?: string;
+        isPlatformAdmin?: boolean;
+      };
+    }>('/auth/oauth/callback', { method: 'POST', body: JSON.stringify({ code, state }) });
+  },
+
+  getMe() {
+    return request<{
+      user: {
+        id: string;
+        name: string;
+        email?: string;
+        avatarUrl?: string;
+        oauthId?: string;
+        isPlatformAdmin?: boolean;
+      };
+    }>('/auth/me');
+  },
+
+  listUsers() {
+    return request<{ users: { id: string; name: string }[] }>('/auth/users');
+  },
+
+  bootstrap() {
+    return request<{
+      user: import('@/stores/wiki').WikiUser;
+      spaces: import('@/stores/wiki').WikiSpace[];
+      pages: import('@/stores/wiki').WikiPage[];
+      grantedPageIds: string[];
+      pendingRequestPageIds?: string[];
+    }>('/bootstrap');
+  },
+
+  getPage(pageId: string) {
+    return request<{ page: import('@/stores/wiki').WikiPage; space: import('@/stores/wiki').WikiSpace }>(
+      `/pages/${pageId}`
+    );
+  },
+
+  recordView(pageId: string) {
+    return request<{ ok: boolean; viewCount: number }>(`/pages/${pageId}/view`, { method: 'POST' });
+  },
+
+  searchPages(q: string) {
+    return request<{ pages: import('@/stores/wiki').WikiPage[] }>(
+      `/pages/search?q=${encodeURIComponent(q)}`
+    );
+  },
+
+  getHotPages() {
+    return request<{ pages: import('@/stores/wiki').WikiPage[] }>('/pages/hot');
+  },
+
+  getRecentRead() {
+    return request<{
+      records: {
+        record: { pageId: string; spaceId: string; readAt: string };
+        page: import('@/stores/wiki').WikiPage;
+        space: import('@/stores/wiki').WikiSpace;
+      }[];
+    }>('/pages/recent');
+  },
+
+  createSpace(body: {
+    name: string;
+    description?: string;
+    visibility?: string;
+    allowedUserIds?: string[];
+    parentId?: string | null;
+  }) {
+    return request<{ space: import('@/stores/wiki').WikiSpace }>('/spaces', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  createPage(body: {
+    spaceId: string;
+    title: string;
+    parentId?: string | null;
+    visibility?: string;
+    allowedUserIds?: string[];
+    content?: string;
+  }) {
+    return request<{ page: import('@/stores/wiki').WikiPage }>('/pages', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  updatePage(
+    pageId: string,
+    body: {
+      title: string;
+      content: string;
+      visibility: string;
+      allowedUserIds: string[];
+    }
+  ) {
+    return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  deletePage(pageId: string) {
+    return request<{
+      deletedId: string;
+      title: string;
+      spaceId: string;
+      spaceName: string;
+      deletedWithChildren?: boolean;
+    }>(`/pages/${pageId}`, { method: 'DELETE' });
+  },
+
+  publishPageToSpace(
+    pageId: string,
+    body: {
+      targetSpaceId: string;
+      visibility?: import('@/stores/wiki').PageVisibility;
+      allowedUserIds?: string[];
+    }
+  ) {
+    return request<{ page: import('@/stores/wiki').WikiPage }>(
+      `/pages/${pageId}/publish-to-space`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+  },
+
+  getDraft(pageId: string) {
+    return request<{ draft: import('@/stores/wiki').PageDraft | null }>(`/pages/${pageId}/draft`);
+  },
+
+  saveDraft(
+    pageId: string,
+    body: {
+      title: string;
+      content: string;
+      visibility: string;
+      allowedUserIds: string[];
+    }
+  ) {
+    return request<{ ok: boolean; updatedAt: string }>(`/pages/${pageId}/draft`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  publishDraft(
+    pageId: string,
+    body: {
+      title: string;
+      content: string;
+      visibility: string;
+      allowedUserIds: string[];
+    }
+  ) {
+    return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}/draft/publish`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  requestAccess(pageId: string) {
+    return request<{ request: import('@/stores/wiki').AccessRequest }>(
+      `/permissions/${pageId}/access-requests`,
+      { method: 'POST' }
+    );
+  },
+
+  getMyAccessRequests() {
+    return request<{ requests: import('@/stores/wiki').AccessRequest[] }>(
+      '/permissions/me/access-requests'
+    );
+  },
+
+  getPendingApprovals() {
+    return request<{ requests: import('@/stores/wiki').AccessRequest[] }>(
+      '/permissions/me/pending-approvals'
+    );
+  },
+
+  approveAccessRequest(requestId: string) {
+    return request<{ request: import('@/stores/wiki').AccessRequest }>(
+      `/permissions/access-requests/${requestId}/approve`,
+      { method: 'POST' }
+    );
+  },
+
+  rejectAccessRequest(requestId: string) {
+    return request<{ request: import('@/stores/wiki').AccessRequest }>(
+      `/permissions/access-requests/${requestId}/reject`,
+      { method: 'POST' }
+    );
+  },
+
+  askAi(
+    question: string,
+    options: {
+      scope?: 'global' | 'document';
+      pageId?: string;
+      searchQuery?: string;
+      model?: string;
+      history?: { role: 'user' | 'assistant'; content: string }[];
+    } = {}
+  ) {
+    return request<{ answer: string; citations: import('./ai-rag').RagCitation[]; model?: string }>(
+      '/ai/ask',
+      { method: 'POST', body: JSON.stringify({ question, ...options }) }
+    );
+  },
+
+  getAiModels() {
+    return request<{
+      models: { id: string; label: string; provider: string; available: boolean }[];
+      default: string | null;
+      configured: boolean;
+    }>('/ai/models');
+  },
+
+  listPlatformAdmins() {
+    return request<{
+      admins: {
+        oauthId: string;
+        userId?: string;
+        name?: string;
+        avatarUrl?: string;
+        addedAt: string;
+      }[];
+    }>('/admin/admins');
+  },
+
+  addPlatformAdmin(oauthId: string) {
+    return request<{ admins: PlatformAdmin[] }>('/admin/admins', {
+      method: 'POST',
+      body: JSON.stringify({ oauthId }),
+    });
+  },
+
+  removePlatformAdmin(oauthId: string) {
+    return request<{ admins: PlatformAdmin[] }>(
+      `/admin/admins/${encodeURIComponent(oauthId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  getAdminOrg() {
+    return request<{ spaces: import('@/stores/wiki').WikiSpace[] }>('/admin/org');
+  },
+
+  createAdminSpace(data: {
+    name: string;
+    description?: string;
+    visibility?: import('@/stores/wiki').PageVisibility;
+    allowedUserIds?: string[];
+  }) {
+    return request<{ space: import('@/stores/wiki').WikiSpace }>('/admin/spaces', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateAdminSpace(
+    spaceId: string,
+    data: {
+      name?: string;
+      description?: string;
+      visibility?: import('@/stores/wiki').PageVisibility;
+      allowedUserIds?: string[];
+    }
+  ) {
+    return request<{ space: import('@/stores/wiki').WikiSpace }>(`/admin/spaces/${spaceId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  deleteAdminSpace(spaceId: string) {
+    return request<{ ok: boolean }>(`/admin/spaces/${spaceId}`, { method: 'DELETE' });
+  },
+
+  getAdminAiSettings() {
+    return request<AiSettingsStatus>('/admin/settings/ai');
+  },
+
+  saveAdminAiSettings(apiKey: string, provider: AiProviderId = 'deepseek') {
+    return request<AiSettingsStatus>('/admin/settings/ai', {
+      method: 'PUT',
+      body: JSON.stringify({ apiKey, provider }),
+    });
+  },
+
+  clearAdminAiSettings(provider: AiProviderId = 'deepseek') {
+    return request<AiSettingsStatus>('/admin/settings/ai', {
+      method: 'DELETE',
+      body: JSON.stringify({ provider }),
+    });
+  },
+
+  getAdminPage(pageId: string) {
+    return request<{
+      page: import('@/stores/wiki').WikiPage;
+      space: import('@/stores/wiki').WikiSpace;
+      childCount: number;
+    }>(`/admin/pages/${encodeURIComponent(pageId)}`);
+  },
+
+  deleteAdminPage(pageId: string) {
+    return request<{
+      deletedId: string;
+      title: string;
+      spaceId: string;
+      spaceName: string;
+      deletedWithChildren: boolean;
+    }>(`/admin/pages/${encodeURIComponent(pageId)}`, { method: 'DELETE' });
+  },
+};
+
+export interface AskAiStreamHandlers {
+  onCitations?: (citations: import('./ai-rag').RagCitation[]) => void;
+  onDelta?: (content: string) => void;
+  onThinking?: (content: string) => void;
+  onError?: (message: string) => void;
+}
+
+function parseSseBuffer(
+  buffer: string,
+  onEvent: (payload: string) => void
+): string {
+  const parts = buffer.split('\n');
+  const rest = parts.pop() ?? '';
+
+  for (const line of parts) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload) continue;
+    onEvent(payload);
+  }
+
+  return rest;
+}
+
+export async function askAiStream(
+  question: string,
+  options: {
+    scope?: 'global' | 'document';
+    pageId?: string;
+    searchQuery?: string;
+    model?: string;
+    history?: { role: 'user' | 'assistant'; content: string }[];
+  } = {},
+  handlers: AskAiStreamHandlers = {},
+  signal?: AbortSignal
+): Promise<void> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(apiUrl('/ai/ask/stream'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ question, ...options }),
+    signal,
+  });
+
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? `请求失败 (${res.status})`);
+  }
+
+  if (!res.body) {
+    throw new Error('未收到流式响应');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let streamError: string | null = null;
+  let eventCount = 0;
+
+  const handlePayload = (payload: string) => {
+    try {
+      const event = JSON.parse(payload) as
+        | { type: 'meta'; citations: import('./ai-rag').RagCitation[] }
+        | { type: 'delta'; content: string }
+        | { type: 'thinking'; content: string }
+        | { type: 'done' }
+        | { type: 'error'; message: string };
+
+      eventCount += 1;
+      if (event.type === 'meta') {
+        handlers.onCitations?.(event.citations);
+      } else if (event.type === 'delta') {
+        handlers.onDelta?.(event.content);
+      } else if (event.type === 'thinking') {
+        handlers.onThinking?.(event.content);
+      } else if (event.type === 'error') {
+        streamError = event.message;
+        handlers.onError?.(event.message);
+      }
+    } catch {
+      /* ignore malformed chunk */
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: true });
+      buffer = parseSseBuffer(buffer, handlePayload);
+    }
+    if (done) break;
+  }
+
+  if (buffer.trim()) {
+    parseSseBuffer(`${buffer}\n`, handlePayload);
+  }
+
+  if (streamError) {
+    throw new Error(streamError);
+  }
+
+  if (eventCount === 0) {
+    throw new Error('未收到有效的流式事件');
+  }
+}
+
+export type AiProviderId = 'deepseek' | 'mimo';
+
+export type AiProviderSettings = {
+  configured: boolean;
+  source: 'env' | 'database' | null;
+  maskedKey: string | null;
+  envLocked: boolean;
+  baseUrl?: string;
+};
+
+export type AiSettingsStatus = {
+  configured: boolean;
+  providers: Record<AiProviderId, AiProviderSettings>;
+};
+
+export type PlatformAdmin = {
+  oauthId: string;
+  userId?: string;
+  name?: string;
+  avatarUrl?: string;
+  addedAt: string;
+};
