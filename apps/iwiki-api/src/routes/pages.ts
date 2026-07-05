@@ -11,10 +11,12 @@ import {
   mapPage,
   mapSpace,
   setAllowedUsers,
+  recordPageEditors,
   withCreatorAllowed,
 } from '../services/permission.js';
 import type { Visibility } from '../types.js';
 import { deleteOwnPage, publishPageToSpace } from '../services/page-publish.js';
+import { indexPageAsync } from '../services/rag-index.js';
 
 const router = Router();
 
@@ -193,6 +195,7 @@ router.post('/', authMiddleware, (req, res) => {
     now
   );
   setAllowedUsers('page', id, allowed);
+  recordPageEditors(id, userId, userId);
   db.prepare('UPDATE spaces SET updated_at = ? WHERE id = ?').run(now, spaceId);
   const page = mapPage(
     db.prepare('SELECT * FROM pages WHERE id = ?').get(id) as Parameters<typeof mapPage>[0]
@@ -220,11 +223,12 @@ router.put('/:pageId', authMiddleware, (req, res) => {
     return;
   }
 
-  const { title, content, visibility, allowedUserIds } = req.body as {
+  const { title, content, visibility, allowedUserIds, editorUserIds } = req.body as {
     title?: string;
     content?: string;
     visibility?: Visibility;
     allowedUserIds?: string[];
+    editorUserIds?: string[];
   };
   const vis = visibility ?? page.visibility;
   const allowed =
@@ -233,17 +237,17 @@ router.put('/:pageId', authMiddleware, (req, res) => {
       : withCreatorAllowed(req.user!.id, allowedUserIds ?? page.allowedUserIds);
   const now = new Date().toISOString().slice(0, 10);
   db.prepare(`
-    UPDATE pages SET title = ?, content = ?, visibility = ?, editor_id = ?, updated_at = ?
+    UPDATE pages SET title = ?, content = ?, visibility = ?, updated_at = ?
     WHERE id = ?
   `).run(
     title ?? page.title,
     content ?? page.content,
     vis,
-    req.user!.id,
     now,
     page.id
   );
   setAllowedUsers('page', page.id, allowed);
+  recordPageEditors(page.id, page.editorId, req.user!.id, editorUserIds);
   db.prepare('DELETE FROM page_drafts WHERE page_id = ? AND user_id = ?').run(
     page.id,
     req.user!.id
@@ -252,6 +256,7 @@ router.put('/:pageId', authMiddleware, (req, res) => {
   const updated = mapPage(
     db.prepare('SELECT * FROM pages WHERE id = ?').get(page.id) as Parameters<typeof mapPage>[0]
   );
+  indexPageAsync(updated.id, updated.title, updated.content);
   res.json({ page: updated });
 });
 

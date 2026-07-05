@@ -40,6 +40,8 @@ export interface Page {
   editorId: string;
   visibility: Visibility;
   allowedUserIds: string[];
+  editorUserIds?: string[];
+  editors?: { id: string; name: string }[];
   viewCount: number;
 }
 

@@ -74,10 +74,12 @@ function onSelect(pageId: string) {
   border: 1px solid var(--iwiki-border-subtle);
   border-radius: var(--iwiki-radius-lg);
   box-shadow: var(--iwiki-shadow-lg);
-  z-index: 40;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  pointer-events: auto;
+  touch-action: pan-y;
 }
 .doc-nav-panel--collapsed {
   width: auto;
@@ -109,8 +111,11 @@ function onSelect(pageId: string) {
 }
 .doc-nav-panel__nav {
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 0.375rem;
   flex: 1;
+  min-height: 0;
 }
 .doc-nav-panel__link {
   display: block;

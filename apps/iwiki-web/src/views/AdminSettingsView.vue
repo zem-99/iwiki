@@ -7,7 +7,11 @@ const {
   loading,
   error,
   admins,
-  orgSpaces,
+  registeredUsers,
+  personalSpaces,
+  flatSharedSpaces,
+  parentSpaceOptions,
+  ownerLabel,
   newAdminOAuthId,
   adminSaving,
   spaceForm,
@@ -25,6 +29,15 @@ const {
   aiSavingProvider,
   saveAiKey,
   clearAiKey,
+  ragSettings,
+  siliconflowApiKey,
+  embeddingModel,
+  rerankModel,
+  ragSaving,
+  ragReindexLoading,
+  saveRagSettings,
+  clearRagKey,
+  reindexRag,
   pageLookupId,
   pageLookup,
   pageLookupLoading,
@@ -47,6 +60,32 @@ const {
     <p v-if="loading" class="iwiki-empty">加载中…</p>
 
     <template v-else>
+      <section class="admin-section iwiki-surface">
+        <h2 class="iwiki-section-label">已登录用户</h2>
+        <p class="admin-hint">
+          通过 OAuth 登录过的用户及其系统内 ID，可用于添加管理员或排查权限问题。
+        </p>
+
+        <ul v-if="registeredUsers.length" class="admin-users">
+          <li v-for="user in registeredUsers" :key="user.id" class="admin-users__item">
+            <SlAvatar
+              :name="user.name"
+              :src="normalizeAvatarUrl(user.avatarUrl)"
+              size="sm"
+            />
+            <div class="admin-users__main">
+              <span class="admin-users__name">{{ user.name }}</span>
+              <span class="admin-users__meta">
+                用户 ID：<code>{{ user.id }}</code>
+                <template v-if="user.oauthId"> · OAuth ID：{{ user.oauthId }}</template>
+                <template v-if="user.email"> · {{ user.email }}</template>
+              </span>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="iwiki-empty">暂无已登录用户</p>
+      </section>
+
       <section class="admin-section iwiki-surface">
         <h2 class="iwiki-section-label">平台管理员</h2>
         <p class="admin-hint">按 SSE Market OAuth 用户 ID 添加管理员，对方登录后即可获得管理权限。</p>
@@ -194,6 +233,94 @@ const {
         </div>
       </section>
 
+      <section v-if="ragSettings" class="admin-section iwiki-surface">
+        <h2 class="iwiki-section-label">RAG 知识库检索</h2>
+        <p class="admin-hint">
+          使用 SiliconFlow Embedding + Rerank 增强 AI 问答。API Key 可通过 .env 或下方配置；Embedding / Rerank 模型可更换。
+        </p>
+
+        <div class="admin-ai-status">
+          <span
+            class="admin-ai-status__dot"
+            :class="ragSettings.configured ? 'admin-ai-status__dot--ok' : 'admin-ai-status__dot--off'"
+          />
+          <span v-if="ragSettings.configured">
+            向量检索已启用 · 已索引 {{ ragSettings.indexedChunks }} 个片段
+          </span>
+          <span v-else>未配置 SiliconFlow Key，AI 将使用关键词检索</span>
+        </div>
+
+        <p class="admin-hint">
+          API 地址：<code>{{ ragSettings.apiBaseUrl }}</code>
+        </p>
+
+        <div class="admin-ai-status admin-ai-status--sub">
+          <span
+            class="admin-ai-status__dot"
+            :class="ragSettings.configured ? 'admin-ai-status__dot--ok' : 'admin-ai-status__dot--off'"
+          />
+          <span v-if="ragSettings.configured">
+            已配置
+            <template v-if="ragSettings.maskedKey">（{{ ragSettings.maskedKey }}）</template>
+            <span v-if="ragSettings.source === 'env'" class="admin-ai-status__tag">来自 .env</span>
+          </span>
+          <span v-else>未配置 API Key</span>
+        </div>
+
+        <p v-if="ragSettings.envLocked" class="admin-hint admin-hint--warn">
+          当前由环境变量 <code>SILICONFLOW_API_KEY</code> 提供。
+        </p>
+
+        <form v-else class="admin-form admin-form--stack" @submit.prevent="saveRagSettings">
+          <SlInput
+            v-model="siliconflowApiKey"
+            type="password"
+            placeholder="SiliconFlow API Key"
+            autocomplete="off"
+          />
+          <div class="admin-form__actions">
+            <SlButton type="submit" size="sm" :disabled="ragSaving || !siliconflowApiKey.trim()">
+              保存 API Key
+            </SlButton>
+            <SlButton
+              v-if="ragSettings.source === 'database'"
+              type="button"
+              size="sm"
+              variant="secondary"
+              :disabled="ragSaving"
+              @click="clearRagKey"
+            >
+              清除 Key
+            </SlButton>
+          </div>
+        </form>
+
+        <form class="admin-form admin-form--stack admin-ai-provider" @submit.prevent="saveRagSettings">
+          <SlInput
+            v-model="embeddingModel"
+            label="Embedding 模型"
+            placeholder="BAAI/bge-m3"
+          />
+          <SlInput
+            v-model="rerankModel"
+            label="Rerank 模型"
+            placeholder="BAAI/bge-reranker-v2-m3"
+          />
+          <div class="admin-form__actions">
+            <SlButton type="submit" size="sm" :disabled="ragSaving">保存模型配置</SlButton>
+            <SlButton
+              type="button"
+              size="sm"
+              variant="secondary"
+              :disabled="ragReindexLoading || !ragSettings.configured"
+              @click="reindexRag"
+            >
+              {{ ragReindexLoading ? '重建中…' : '重建全部索引' }}
+            </SlButton>
+          </div>
+        </form>
+      </section>
+
       <section class="admin-section iwiki-surface">
         <h2 class="iwiki-section-label">删除文档</h2>
         <p class="admin-hint">
@@ -230,40 +357,84 @@ const {
 
       <section class="admin-section iwiki-surface">
         <h2 class="iwiki-section-label">Wiki 空间</h2>
+        <p class="admin-hint">
+          共享空间支持层级结构；用户个人空间为系统自动创建，不可删除或在此编辑。
+        </p>
 
         <form class="admin-form admin-form--stack admin-block" @submit.prevent="createSpace">
-          <h3 class="admin-block__title">新建空间</h3>
+          <h3 class="admin-block__title">新建共享空间</h3>
           <SlInput v-model="spaceForm.name" placeholder="空间名称" />
           <SlInput v-model="spaceForm.description" placeholder="描述（可选）" />
+          <label v-if="parentSpaceOptions.length" class="admin-select-wrap">
+            <span class="admin-select-wrap__label">父空间（可选）</span>
+            <select v-model="spaceForm.parentId" class="admin-select">
+              <option value="">顶级空间</option>
+              <option v-for="opt in parentSpaceOptions" :key="opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
+            </select>
+          </label>
           <SlButton type="submit" size="sm" :disabled="!spaceForm.name.trim()">创建空间</SlButton>
         </form>
 
-        <ul v-if="orgSpaces.length" class="admin-spaces">
-          <li v-for="space in orgSpaces" :key="space.id" class="admin-space">
-            <div v-if="editingSpaceId === space.id" class="admin-form admin-form--stack">
-              <SlInput v-model="editSpaceForm.name" placeholder="空间名称" />
-              <SlInput v-model="editSpaceForm.description" placeholder="描述" />
-              <div class="admin-form__actions">
-                <SlButton size="sm" @click="saveSpace">保存</SlButton>
-                <SlButton size="sm" variant="secondary" @click="editingSpaceId = null">取消</SlButton>
+        <div v-if="flatSharedSpaces.length" class="admin-space-group">
+          <h3 class="admin-space-group__title">共享空间</h3>
+          <ul class="admin-spaces">
+            <li
+              v-for="{ space, depth } in flatSharedSpaces"
+              :key="space.id"
+              class="admin-space"
+              :style="{ paddingLeft: `${depth * 1.25}rem` }"
+            >
+              <div v-if="editingSpaceId === space.id" class="admin-form admin-form--stack admin-space__edit">
+                <SlInput v-model="editSpaceForm.name" placeholder="空间名称" />
+                <SlInput v-model="editSpaceForm.description" placeholder="描述" />
+                <div class="admin-form__actions">
+                  <SlButton size="sm" @click="saveSpace">保存</SlButton>
+                  <SlButton size="sm" variant="secondary" @click="editingSpaceId = null">取消</SlButton>
+                </div>
               </div>
-            </div>
-            <template v-else>
+              <template v-else>
+                <div class="admin-space__main">
+                  <span v-if="depth > 0" class="admin-space__branch">↳</span>
+                  <div>
+                    <span class="admin-space__name">{{ space.name }}</span>
+                    <span class="admin-space__meta">
+                      {{ wiki.visibilityLabel(space.visibility) }}
+                      <template v-if="space.description"> · {{ space.description }}</template>
+                      · ID：{{ space.id }}
+                    </span>
+                  </div>
+                </div>
+                <div class="admin-form__actions">
+                  <SlButton size="sm" variant="secondary" @click="startEditSpace(space)">编辑</SlButton>
+                  <SlButton size="sm" variant="secondary" @click="deleteSpace(space.id)">删除</SlButton>
+                </div>
+              </template>
+            </li>
+          </ul>
+        </div>
+        <p v-else class="iwiki-empty">暂无共享空间，可在上方创建</p>
+
+        <div v-if="personalSpaces.length" class="admin-space-group">
+          <h3 class="admin-space-group__title">用户个人空间</h3>
+          <p class="admin-hint admin-hint--inline">个人默认空间受保护，管理员不可删除或编辑。</p>
+          <ul class="admin-spaces admin-spaces--personal">
+            <li v-for="space in personalSpaces" :key="space.id" class="admin-space admin-space--locked">
               <div class="admin-space__main">
-                <span class="admin-space__name">{{ space.name }}</span>
-                <span class="admin-space__meta">
-                  {{ wiki.visibilityLabel(space.visibility) }}
-                  <template v-if="space.description"> · {{ space.description }}</template>
-                </span>
+                <div>
+                  <span class="admin-space__name">{{ space.name }}</span>
+                  <span class="admin-space__meta">
+                    所属：{{ ownerLabel(space) }}
+                    · 用户 ID：{{ space.ownerId }}
+                    · {{ wiki.visibilityLabel(space.visibility) }}
+                  </span>
+                </div>
               </div>
-              <div class="admin-form__actions">
-                <SlButton size="sm" variant="secondary" @click="startEditSpace(space)">编辑</SlButton>
-                <SlButton size="sm" variant="secondary" @click="deleteSpace(space.id)">删除</SlButton>
-              </div>
-            </template>
-          </li>
-        </ul>
-        <p v-else class="iwiki-empty">暂无空间，可在上方创建</p>
+              <span class="admin-space__badge">受保护</span>
+            </li>
+          </ul>
+        </div>
       </section>
     </template>
   </div>
@@ -372,6 +543,36 @@ const {
   font-size: 0.75rem;
   color: var(--iwiki-muted-fg);
 }
+.admin-users {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.admin-users__item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+}
+.admin-users__main { min-width: 0; }
+.admin-users__name {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.admin-users__meta {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+  word-break: break-all;
+}
+.admin-users__meta code {
+  font-size: 0.6875rem;
+}
 .admin-form {
   display: flex;
   flex-wrap: wrap;
@@ -411,6 +612,64 @@ const {
   gap: 0.75rem;
   padding: 0.625rem 0;
   border-bottom: 1px solid var(--iwiki-border-subtle);
+}
+.admin-space--locked {
+  opacity: 0.92;
+}
+.admin-space__edit {
+  flex: 1;
+}
+.admin-space__branch {
+  color: var(--iwiki-muted-fg);
+  margin-right: 0.375rem;
+  flex-shrink: 0;
+}
+.admin-space__badge {
+  flex-shrink: 0;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #6b7280;
+  background: var(--iwiki-muted);
+  padding: 0.1875rem 0.5rem;
+  border-radius: 999px;
+}
+.admin-space-group {
+  margin-top: 1.25rem;
+}
+.admin-space-group__title {
+  margin: 0 0 0.625rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.admin-hint--inline {
+  margin: 0 0 0.625rem;
+}
+.admin-spaces--personal {
+  margin-top: 0.25rem;
+}
+.admin-select-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.admin-select-wrap__label {
+  font-size: 0.8125rem;
+  color: var(--iwiki-muted-fg);
+}
+.admin-select {
+  width: 100%;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  font-size: 0.875rem;
+  background: var(--iwiki-bg);
+  color: inherit;
+}
+.admin-space__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  min-width: 0;
 }
 .admin-space__name {
   display: block;

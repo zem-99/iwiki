@@ -9,7 +9,7 @@ import AddDocButton from '@/components/AddDocButton.vue';
 import { useStartNewDocument } from '@/composables/wiki/useStartNewDocument';
 import { useUserAvatar } from '@/composables/useUserAvatar';
 
-defineProps<{ showBrand?: boolean }>();
+defineProps<{ showBrand?: boolean; showSidebarToggle?: boolean }>();
 
 const route = useRoute();
 const router = useRouter();
@@ -38,6 +38,18 @@ function logout() {
 <template>
   <header class="wiki-header">
     <div class="wiki-header__inner">
+      <button
+        v-if="showSidebarToggle"
+        type="button"
+        class="wiki-header__sidebar-btn"
+        aria-label="打开文档目录"
+        @click="ui.toggleSidebarMobile()"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M4 6h16M4 12h10M4 18h16"/>
+        </svg>
+      </button>
+
       <IWikiBrand v-if="showBrand" class="wiki-header__brand" />
 
       <nav v-if="showBrand" class="wiki-header__nav" aria-label="主导航">
@@ -123,6 +135,23 @@ function logout() {
   padding: 0 1.25rem;
 }
 .wiki-header__brand { margin-right: 0.25rem; }
+.wiki-header__sidebar-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--iwiki-radius);
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.wiki-header__sidebar-btn:hover {
+  background: var(--iwiki-muted);
+  border-color: var(--iwiki-border-subtle);
+}
 .wiki-header__spacer { flex: 1; }
 .wiki-header__nav {
   display: flex;
@@ -239,6 +268,9 @@ function logout() {
 .mobile-nav-enter-active, .mobile-nav-leave-active { transition: all 0.2s var(--iwiki-ease); }
 .mobile-nav-enter-from, .mobile-nav-leave-to { opacity: 0; transform: translateY(-6px); }
 
+@media (max-width: 900px) {
+  .wiki-header__sidebar-btn { display: flex; }
+}
 @media (max-width: 768px) {
   .wiki-header__nav { display: none; }
   .wiki-header__username { display: none; }

@@ -75,6 +75,20 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
     aiInlineFocused.value = true;
   }
 
+  const sidebarMobileOpen = ref(false);
+
+  function openSidebarMobile() {
+    sidebarMobileOpen.value = true;
+  }
+
+  function closeSidebarMobile() {
+    sidebarMobileOpen.value = false;
+  }
+
+  function toggleSidebarMobile() {
+    sidebarMobileOpen.value = !sidebarMobileOpen.value;
+  }
+
   return {
     searchOpen,
     searchQuery,
@@ -87,6 +101,7 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
     aiContext,
     aiPlacement,
     currentPageId,
+    sidebarMobileOpen,
     syncRoute,
     openSearch,
     closeSearch,
@@ -95,5 +110,8 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
     focusAiInline,
     blurAiInline,
     suggestAiPrompt,
+    openSidebarMobile,
+    closeSidebarMobile,
+    toggleSidebarMobile,
   };
 });

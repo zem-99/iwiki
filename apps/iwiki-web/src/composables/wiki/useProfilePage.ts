@@ -1,3 +1,4 @@
+import { appFullUrl } from '@/utils/app-path';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore, type AccessRequest } from '@/stores/wiki';
@@ -47,7 +48,7 @@ export function useProfilePage() {
   }
 
   function approvalUrl(req: AccessRequest) {
-    return `${window.location.origin}${req.approvalPath}`;
+    return appFullUrl(req.approvalPath);
   }
 
   async function copyText(text: string) {

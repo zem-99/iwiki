@@ -9,7 +9,9 @@ const wiki = useWikiStore();
 
 const spaceId = computed(() => route.params.spaceId as string);
 const space = computed(() => wiki.getSpace(spaceId.value));
-const pages = computed(() => wiki.getPagesBySpace(spaceId.value).filter((p) => wiki.canViewPage(p)));
+const pages = computed(() =>
+  wiki.getPagesBySpaceRecursive(spaceId.value).filter((p) => wiki.canViewPage(p))
+);
 
 async function createPage() {
   const id = await wiki.createPage(spaceId.value, '未命名页面');
@@ -25,7 +27,7 @@ async function createPage() {
       <SlButton v-if="!pages.length" @click="createPage">创建第一篇文档</SlButton>
       <SlButton
         v-else
-        @click="router.push({ name: 'page', params: { spaceId, pageId: pages[0].id } })"
+        @click="router.push({ name: 'page', params: { spaceId: pages[0].spaceId, pageId: pages[0].id } })"
       >
         打开文档
       </SlButton>

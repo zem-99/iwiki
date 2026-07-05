@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 import DocNavPanel from '@/components/DocNavPanel.vue';
 import PermissionGate from '@/components/PermissionGate.vue';
 import { usePageReader } from '@/composables/wiki/usePageReader';
+import { formatPageEditorsSummary } from '@/utils/page-editors';
 
 const {
   wiki,
@@ -12,6 +14,35 @@ const {
   goSpaces,
   goEdit,
 } = usePageReader();
+
+const editorsModalOpen = ref(false);
+
+const pageEditors = computed(() => {
+  const p = page.value;
+  if (!p) return [];
+  if (p.editors?.length) return p.editors;
+  return [{ id: p.editorId, name: p.editor }];
+});
+
+const editorsSummary = computed(() =>
+  formatPageEditorsSummary(pageEditors.value, wiki.allUsers.length || undefined)
+);
+
+watch(
+  () => page.value?.id,
+  () => {
+    if (wiki.allUsers.length === 0) {
+      void wiki.loadUsers();
+    }
+  },
+  { immediate: true }
+);
+
+function openEditorsModal() {
+  if (editorsSummary.value.expandable) {
+    editorsModalOpen.value = true;
+  }
+}
 </script>
 
 <template>
@@ -29,9 +60,18 @@ const {
           <div class="doc-article__header-main">
             <h1 class="doc-article__title">{{ page.title }}</h1>
             <div class="doc-article__meta">
-              <span>{{ page.editor }}</span>
+              <button
+                type="button"
+                class="doc-article__editors"
+                :class="{ 'doc-article__editors--link': editorsSummary.expandable }"
+                @click="openEditorsModal"
+              >
+                编辑人：{{ editorsSummary.label }}
+              </button>
               <span class="doc-article__dot" />
               <time>{{ page.updatedAt }}</time>
+              <span class="doc-article__dot" />
+              <span>{{ page.viewCount }} 次阅读</span>
               <SlTag>{{ wiki.visibilityLabel(page.visibility) }}</SlTag>
             </div>
           </div>
@@ -52,6 +92,15 @@ const {
       </article>
     </div>
     <DocNavPanel v-if="canView" />
+
+    <SlModal v-model="editorsModalOpen" title="文档编辑人" width="420px">
+      <ul class="doc-editors-list">
+        <li v-for="editor in pageEditors" :key="editor.id" class="doc-editors-list__item">
+          <span class="doc-editors-list__name">{{ editor.name }}</span>
+          <span v-if="editor.id === page?.editorId" class="doc-editors-list__tag">创建者</span>
+        </li>
+      </ul>
+    </SlModal>
   </div>
   <div v-else class="doc-page__empty">
     <SlEmpty title="文档不存在">
@@ -128,6 +177,20 @@ const {
   font-size: 0.8125rem;
   color: var(--iwiki-muted-fg);
 }
+.doc-article__editors {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+.doc-article__editors--link {
+  color: var(--iwiki-primary);
+  cursor: pointer;
+}
+.doc-article__editors--link:hover {
+  text-decoration: underline;
+}
 .doc-article__dot {
   width: 3px;
   height: 3px;
@@ -138,6 +201,30 @@ const {
 .doc-article__edit { flex-shrink: 0; margin-top: 0.25rem; }
 .doc-article__body {
   padding: 0 0.125rem;
+}
+.doc-editors-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+.doc-editors-list__item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.doc-editors-list__name {
+  font-size: 0.9375rem;
+  color: var(--iwiki-fg);
+}
+.doc-editors-list__tag {
+  font-size: 0.6875rem;
+  color: var(--iwiki-primary);
+  background: var(--iwiki-primary-soft);
+  padding: 0.125rem 0.375rem;
+  border-radius: 999px;
 }
 @media (max-width: 900px) {
   .doc-page__scroll { padding: 1.5rem 1.125rem 5rem; }

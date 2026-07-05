@@ -8,6 +8,7 @@ import {
   getSpaceRow,
   mapPage,
   mapSpace,
+  recordPageEditors,
   setAllowedUsers,
   withCreatorAllowed,
 } from '../services/permission.js';
@@ -131,17 +132,18 @@ router.post('/:pageId/draft/publish', authMiddleware, (req, res) => {
     vis === 'public'
       ? []
       : withCreatorAllowed(
-          req.user!.id,
+          check.page!.editorId,
           body.allowedUserIds ??
             (draft ? (JSON.parse(draft.allowed_user_ids) as string[]) : check.page!.allowedUserIds)
         );
 
   const now = new Date().toISOString().slice(0, 10);
   db.prepare(`
-    UPDATE pages SET title = ?, content = ?, visibility = ?, editor_id = ?, updated_at = ?
+    UPDATE pages SET title = ?, content = ?, visibility = ?, updated_at = ?
     WHERE id = ?
-  `).run(title, content, vis, req.user!.id, now, req.params.pageId);
+  `).run(title, content, vis, now, req.params.pageId);
   setAllowedUsers('page', req.params.pageId, allowed);
+  recordPageEditors(req.params.pageId, check.page!.editorId, req.user!.id);
   db.prepare('DELETE FROM page_drafts WHERE page_id = ? AND user_id = ?').run(
     req.params.pageId,
     req.user!.id

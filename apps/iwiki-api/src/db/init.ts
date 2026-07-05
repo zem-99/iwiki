@@ -123,6 +123,82 @@ export function initSchema() {
   ensurePlatformSettingsTable();
   ensureSpacePersonalColumns();
   ensureSpaceParentColumn();
+  ensurePageEditorsTable();
+  ensurePageRagChunksTable();
+  ensureWikiCollabTables();
+}
+
+function ensureWikiCollabTables() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wiki_revision (
+      rev_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      rev_no INTEGER NOT NULL,
+      editor_uid TEXT NOT NULL,
+      is_snapshot INTEGER NOT NULL DEFAULT 0,
+      full_content BLOB NULL,
+      reverse_diff BLOB NULL,
+      create_ts INTEGER NOT NULL,
+      expire_mark INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(page_id, rev_no)
+    );
+    CREATE INDEX IF NOT EXISTS idx_rev_page_no ON wiki_revision(page_id, rev_no);
+    CREATE INDEX IF NOT EXISTS idx_rev_expire ON wiki_revision(expire_mark);
+
+    CREATE TABLE IF NOT EXISTS wiki_edit_lock (
+      lock_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      page_id TEXT NOT NULL UNIQUE REFERENCES pages(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL,
+      expire_ts INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS wiki_temp_draft (
+      draft_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      page_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      base_rev_no INTEGER NOT NULL,
+      conflict_draft BLOB NOT NULL,
+      conflict_json BLOB NOT NULL,
+      create_ts INTEGER NOT NULL,
+      expire_ts INTEGER NOT NULL,
+      UNIQUE(page_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_draft_expire ON wiki_temp_draft(expire_ts);
+  `);
+
+  const cols = db.prepare('PRAGMA table_info(pages)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'latest_rev_no')) {
+    db.exec(`ALTER TABLE pages ADD COLUMN latest_rev_no INTEGER NOT NULL DEFAULT 0`);
+  }
+}
+
+function ensurePageRagChunksTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS page_rag_chunks (
+      id TEXT PRIMARY KEY,
+      page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      chunk_index INTEGER NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      text TEXT NOT NULL,
+      embedding TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_page_rag_chunks_page ON page_rag_chunks(page_id);
+  `);
+}
+
+function ensurePageEditorsTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS page_editors (
+      page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      PRIMARY KEY (page_id, user_id)
+    );
+  `);
+  db.exec(`
+    INSERT OR IGNORE INTO page_editors (page_id, user_id)
+    SELECT id, editor_id FROM pages WHERE editor_id IS NOT NULL AND editor_id != ''
+  `);
 }
 
 function ensureSpaceParentColumn() {
@@ -197,6 +273,11 @@ export function resetDatabase() {
     'access_grants',
     'access_requests',
     'page_drafts',
+    'wiki_temp_draft',
+    'wiki_edit_lock',
+    'wiki_revision',
+    'page_rag_chunks',
+    'page_editors',
     'page_allowed_users',
     'pages',
     'space_allowed_users',

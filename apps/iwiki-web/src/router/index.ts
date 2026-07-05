@@ -60,6 +60,11 @@ const router = createRouter({
           name: 'page-edit',
           component: () => import('@/views/PageEditView.vue'),
         },
+        {
+          path: 'space/:spaceId/page/:pageId/conflict',
+          name: 'page-conflict',
+          component: () => import('@/views/PageConflictView.vue'),
+        },
       ],
     },
   ],

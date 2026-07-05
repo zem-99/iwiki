@@ -2,7 +2,15 @@ import { db } from '../db/init.js';
 import type { Page, Space, User, Visibility } from '../types.js';
 import { isPlatformAdmin } from './platform-admin.js';
 
-function getAllowedUserIds(table: 'space' | 'page', id: string): string[] {
+function getPageEditorIds(pageId: string): string[] {
+  return (
+    db.prepare('SELECT user_id FROM page_editors WHERE page_id = ?').all(pageId) as {
+      user_id: string;
+    }[]
+  ).map((r) => r.user_id);
+}
+
+export function getAllowedUserIds(table: 'space' | 'page', id: string): string[] {
   const sql =
     table === 'space'
       ? 'SELECT user_id FROM space_allowed_users WHERE space_id = ?'
@@ -83,6 +91,7 @@ export function mapPage(row: {
   updated_at: string;
 }): Page {
   const editor = getUserById(row.editor_id);
+  const editorUserIds = getPageEditorIds(row.id);
   return {
     id: row.id,
     spaceId: row.space_id,
@@ -95,6 +104,8 @@ export function mapPage(row: {
     viewCount: row.view_count,
     updatedAt: row.updated_at,
     allowedUserIds: getAllowedUserIds('page', row.id),
+    editorUserIds,
+    editors: getPageEditorsForDisplay(row.editor_id, row.id),
   };
 }
 
@@ -150,19 +161,62 @@ export function canViewPage(
 export function canEditPage(page: Page, space: Space, userId: string, _userRole?: string): boolean {
   if (!canViewSpace(space, userId)) return false;
   if (page.editorId === userId) return true;
+  if (page.editorUserIds?.includes(userId)) return true;
   if (isPlatformAdmin(userId)) return true;
   return false;
 }
 
 export function canDeletePage(page: Page, space: Space, userId: string): boolean {
   if (space.isPersonal && space.ownerId !== userId) return false;
-  if (!canViewSpace(space, userId)) return false;
   if (isPlatformAdmin(userId)) return true;
+  if (!canViewSpace(space, userId)) return false;
   return page.editorId === userId;
 }
 
 export function withCreatorAllowed(userId: string, allowedUserIds: string[] = []) {
   return [...new Set([userId, ...allowedUserIds])];
+}
+
+export function addPageEditor(pageId: string, userId: string) {
+  if (!userId) return;
+  db.prepare('INSERT OR IGNORE INTO page_editors (page_id, user_id) VALUES (?, ?)').run(
+    pageId,
+    userId
+  );
+}
+
+export function setPageEditors(pageId: string, userIds: string[]) {
+  db.prepare('DELETE FROM page_editors WHERE page_id = ?').run(pageId);
+  const ins = db.prepare('INSERT INTO page_editors (page_id, user_id) VALUES (?, ?)');
+  for (const uid of [...new Set(userIds.filter(Boolean))]) {
+    ins.run(pageId, uid);
+  }
+}
+
+/** 保留创建者，并累积记录所有实际编辑过文档的用户 */
+export function recordPageEditors(
+  pageId: string,
+  creatorId: string,
+  publishingUserId: string,
+  explicitIds?: string[]
+) {
+  const existing = getPageEditorIds(pageId);
+  const merged = new Set([creatorId, publishingUserId, ...existing]);
+  if (explicitIds) {
+    for (const id of explicitIds) merged.add(id);
+  }
+  setPageEditors(pageId, [...merged]);
+}
+
+export function getPageEditorsForDisplay(
+  creatorId: string,
+  pageId: string
+): { id: string; name: string }[] {
+  const ids = [...new Set([creatorId, ...getPageEditorIds(pageId)])];
+  return ids.map((id) => {
+    const u = getUserById(id);
+    return { id, name: u?.name ?? '未知' };
+  });
 }
 
 export function setAllowedUsers(table: 'space' | 'page', id: string, userIds: string[]) {

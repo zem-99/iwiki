@@ -45,6 +45,8 @@ const modelOpen = ref(false);
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const historyRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
+const stickToBottom = ref(true);
+let scrollRaf = 0;
 const abortRef = ref<AbortController | null>(null);
 const aiAvailable = ref<boolean | null>(null);
 const thinkingExpanded = ref<Record<string, boolean>>({});
@@ -210,11 +212,20 @@ function activateInline() {
   nextTick(() => inputRef.value?.focus());
 }
 
-function scrollToBottom() {
-  nextTick(() => {
+function onHistoryScroll() {
+  const el = historyRef.value;
+  if (!el) return;
+  const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+  stickToBottom.value = distance < 96;
+}
+
+function scrollToBottom(force = false) {
+  if (!force && !stickToBottom.value) return;
+  cancelAnimationFrame(scrollRaf);
+  scrollRaf = requestAnimationFrame(() => {
     const el = historyRef.value;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: streaming.value ? 'auto' : 'smooth' });
+    el.scrollTop = el.scrollHeight;
   });
 }
 
@@ -258,11 +269,21 @@ function applyPrompt(text: string) {
   nextTick(() => inputRef.value?.focus());
 }
 
-watch(() => messages.value.length, scrollToBottom);
+watch(() => messages.value.length, () => scrollToBottom(true));
+
+watch(streaming, (active) => {
+  if (active) stickToBottom.value = true;
+});
 
 watch(
-  () => messages.value.map((m) => `${m.content}\n${m.thinking ?? ''}`).join('\n'),
-  scrollToBottom
+  () => {
+    const last = messages.value.at(-1);
+    if (!last || last.role !== 'assistant') return 0;
+    return (last.content?.length ?? 0) + (last.thinking?.length ?? 0);
+  },
+  () => {
+    if (streaming.value) scrollToBottom();
+  }
 );
 
 async function send() {
@@ -552,7 +573,7 @@ onUnmounted(() => {
 
       <div class="ai-panel__body">
         <Transition name="ai-history">
-          <div v-if="showHistory" ref="historyRef" class="ai-panel__history">
+          <div v-if="showHistory" ref="historyRef" class="ai-panel__history" @scroll="onHistoryScroll">
             <article
               v-for="msg in messages"
               :key="msg.id"
@@ -620,7 +641,12 @@ onUnmounted(() => {
                 </div>
 
                 <div v-if="msg.content" class="ai-msg__bubble">
-                  <span class="ai-msg__text">{{ msg.content }}</span>
+                  <SlMarkdownView
+                    v-if="msg.role === 'assistant' && !msg.streaming"
+                    :content="msg.content"
+                    class="ai-msg__markdown"
+                  />
+                  <span v-else class="ai-msg__text">{{ msg.content }}</span>
                   <span v-if="msg.streaming" class="ai-msg__cursor" aria-hidden="true" />
                 </div>
 
@@ -992,11 +1018,24 @@ onUnmounted(() => {
   min-height: 0;
   max-height: 22rem;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scroll-behavior: auto;
   padding: 1rem;
   display: flex;
   flex-direction: column;
   gap: 1.125rem;
   background: linear-gradient(180deg, rgba(248, 249, 251, 0.6) 0%, rgba(255, 255, 255, 0) 100%);
+}
+.ai-msg__markdown :deep(.sl-markdown) {
+  font-size: 0.875rem;
+}
+.ai-msg__markdown :deep(.sl-markdown p:last-child) {
+  margin-bottom: 0;
+}
+.ai-msg__markdown :deep(.sl-markdown pre) {
+  margin-bottom: 0.5rem;
+  font-size: 0.75rem;
 }
 .ai-panel--hero .ai-panel__history {
   max-height: 24rem;

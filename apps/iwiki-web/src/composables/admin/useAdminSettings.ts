@@ -1,7 +1,39 @@
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { api, type AiProviderId, type AiSettingsStatus, type PlatformAdmin } from '@/services/api';
+import {
+  api,
+  type AdminUser,
+  type AiProviderId,
+  type AiSettingsStatus,
+  type PlatformAdmin,
+  type RagSettingsStatus,
+} from '@/services/api';
 import { useWikiStore, type WikiSpace } from '@/stores/wiki';
+
+export type AdminSpaceTreeNode = WikiSpace & { children: AdminSpaceTreeNode[] };
+
+export type FlatAdminSpaceRow = {
+  space: WikiSpace;
+  depth: number;
+};
+
+function buildSpaceTree(spaces: WikiSpace[], parentId: string | null = null): AdminSpaceTreeNode[] {
+  return spaces
+    .filter((s) => (s.parentId ?? null) === parentId)
+    .map((s) => ({
+      ...s,
+      children: buildSpaceTree(spaces, s.id),
+    }));
+}
+
+function flattenSpaceTree(nodes: AdminSpaceTreeNode[], depth = 0): FlatAdminSpaceRow[] {
+  const rows: FlatAdminSpaceRow[] = [];
+  for (const node of nodes) {
+    rows.push({ space: node, depth });
+    if (node.children.length) rows.push(...flattenSpaceTree(node.children, depth + 1));
+  }
+  return rows;
+}
 
 export function useAdminSettings() {
   const router = useRouter();
@@ -10,11 +42,19 @@ export function useAdminSettings() {
   const loading = ref(true);
   const error = ref<string | null>(null);
   const admins = ref<PlatformAdmin[]>([]);
-  const orgSpaces = ref<WikiSpace[]>([]);
+  const registeredUsers = ref<AdminUser[]>([]);
+  const personalSpaces = ref<WikiSpace[]>([]);
+  const sharedSpaces = ref<WikiSpace[]>([]);
   const aiSettings = ref<AiSettingsStatus | null>(null);
+  const ragSettings = ref<RagSettingsStatus | null>(null);
   const deepseekApiKey = ref('');
   const mimoApiKey = ref('');
+  const siliconflowApiKey = ref('');
+  const embeddingModel = ref('');
+  const rerankModel = ref('');
   const aiSavingProvider = ref<AiProviderId | null>(null);
+  const ragSaving = ref(false);
+  const ragReindexLoading = ref(false);
   const pageLookupId = ref('');
   const pageLookup = ref<{
     page: import('@/stores/wiki').WikiPage;
@@ -26,7 +66,12 @@ export function useAdminSettings() {
   const newAdminOAuthId = ref('');
   const adminSaving = ref(false);
 
-  const spaceForm = ref({ name: '', description: '', visibility: 'public' as const });
+  const spaceForm = ref({
+    name: '',
+    description: '',
+    visibility: 'public' as const,
+    parentId: '' as string,
+  });
   const editingSpaceId = ref<string | null>(null);
   const editSpaceForm = ref({
     name: '',
@@ -34,18 +79,48 @@ export function useAdminSettings() {
     visibility: 'public' as WikiSpace['visibility'],
   });
 
+  const sharedSpaceTree = computed(() => buildSpaceTree(sharedSpaces.value));
+  const flatSharedSpaces = computed(() => flattenSpaceTree(sharedSpaceTree.value));
+
+  const parentSpaceOptions = computed(() =>
+    flatSharedSpaces.value.map(({ space, depth }) => ({
+      value: space.id,
+      label: `${'　'.repeat(depth)}${depth > 0 ? '↳ ' : ''}${space.name}`,
+    }))
+  );
+
+  const userNameById = computed(() => {
+    const map = new Map<string, string>();
+    for (const user of registeredUsers.value) {
+      map.set(user.id, user.name);
+    }
+    return map;
+  });
+
+  function ownerLabel(space: WikiSpace) {
+    if (!space.ownerId) return '未知用户';
+    return userNameById.value.get(space.ownerId) ?? space.ownerId;
+  }
+
   async function refresh() {
     loading.value = true;
     error.value = null;
     try {
-      const [adminRes, orgRes, aiRes] = await Promise.all([
+      const [adminRes, orgRes, aiRes, usersRes, ragRes] = await Promise.all([
         api.listPlatformAdmins(),
         api.getAdminOrg(),
         api.getAdminAiSettings(),
+        api.listAdminUsers(),
+        api.getAdminRagSettings(),
       ]);
       admins.value = adminRes.admins;
-      orgSpaces.value = orgRes.spaces;
+      personalSpaces.value = orgRes.personalSpaces;
+      sharedSpaces.value = orgRes.sharedSpaces;
+      registeredUsers.value = usersRes.users;
       aiSettings.value = aiRes;
+      ragSettings.value = ragRes;
+      embeddingModel.value = ragRes.embeddingModel;
+      rerankModel.value = ragRes.rerankModel;
       await wiki.bootstrap();
     } catch (e) {
       error.value = e instanceof Error ? e.message : '加载失败';
@@ -92,8 +167,9 @@ export function useAdminSettings() {
         name: spaceForm.value.name,
         description: spaceForm.value.description,
         visibility: spaceForm.value.visibility,
+        parentId: spaceForm.value.parentId.trim() || null,
       });
-      spaceForm.value = { name: '', description: '', visibility: 'public' };
+      spaceForm.value = { name: '', description: '', visibility: 'public', parentId: '' };
       await refresh();
     } catch (e) {
       error.value = e instanceof Error ? e.message : '创建空间失败';
@@ -122,7 +198,7 @@ export function useAdminSettings() {
   }
 
   async function deleteSpace(spaceId: string) {
-    if (!confirm('确定删除该空间？需先删除其下所有文档。')) return;
+    if (!confirm('确定删除该空间？需先删除其下所有子空间与文档。')) return;
     error.value = null;
     try {
       await api.deleteAdminSpace(spaceId);
@@ -161,6 +237,55 @@ export function useAdminSettings() {
       error.value = e instanceof Error ? e.message : '清除失败';
     } finally {
       aiSavingProvider.value = null;
+    }
+  }
+
+  async function saveRagSettings() {
+    ragSaving.value = true;
+    error.value = null;
+    try {
+      ragSettings.value = await api.saveAdminRagSettings({
+        apiKey: siliconflowApiKey.value.trim() || undefined,
+        embeddingModel: embeddingModel.value.trim() || undefined,
+        rerankModel: rerankModel.value.trim() || undefined,
+      });
+      embeddingModel.value = ragSettings.value.embeddingModel;
+      rerankModel.value = ragSettings.value.rerankModel;
+      siliconflowApiKey.value = '';
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存 RAG 配置失败';
+    } finally {
+      ragSaving.value = false;
+    }
+  }
+
+  async function clearRagKey() {
+    if (!confirm('确定清除已保存的 SiliconFlow API Key？')) return;
+    ragSaving.value = true;
+    error.value = null;
+    try {
+      ragSettings.value = await api.clearAdminRagSettings();
+      siliconflowApiKey.value = '';
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '清除失败';
+    } finally {
+      ragSaving.value = false;
+    }
+  }
+
+  async function reindexRag() {
+    if (!confirm('将重建全部文档的向量索引，可能需要数分钟。继续？')) return;
+    ragReindexLoading.value = true;
+    error.value = null;
+    try {
+      const res = await api.reindexAdminRag();
+      ragSettings.value = res;
+      embeddingModel.value = res.embeddingModel;
+      rerankModel.value = res.rerankModel;
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '重建索引失败';
+    } finally {
+      ragReindexLoading.value = false;
     }
   }
 
@@ -216,11 +341,22 @@ export function useAdminSettings() {
     loading,
     error,
     admins,
-    orgSpaces,
+    registeredUsers,
+    personalSpaces,
+    sharedSpaces,
+    flatSharedSpaces,
+    parentSpaceOptions,
+    ownerLabel,
     aiSettings,
+    ragSettings,
     deepseekApiKey,
     mimoApiKey,
+    siliconflowApiKey,
+    embeddingModel,
+    rerankModel,
     aiSavingProvider,
+    ragSaving,
+    ragReindexLoading,
     pageLookupId,
     pageLookup,
     pageLookupLoading,
@@ -238,6 +374,9 @@ export function useAdminSettings() {
     deleteSpace,
     saveAiKey,
     clearAiKey,
+    saveRagSettings,
+    clearRagKey,
+    reindexRag,
     lookupPage,
     deletePageById,
   };

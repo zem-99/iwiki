@@ -1,0 +1,247 @@
+# sse-iwiki API 参考
+
+> **产品**：sse-iwiki  
+> **版本**：v3.0  
+> **Base URL**：生产 `https://ssemarket.cn/iwiki-api` · 本地 `http://localhost:3001`  
+> **鉴权**：除 OAuth 与健康检查外，请求头 `Authorization: Bearer <token>`
+
+---
+
+## 1. 通用约定
+
+### 1.1 响应格式
+
+- 成功：JSON 对象
+- 失败：`{ "error": "说明" }` 或 `{ "code": 4xx, "msg": "说明" }` + HTTP 状态码
+
+| 状态码 | 含义 |
+|--------|------|
+| 401 | 未登录 |
+| 403 | 无权限 |
+| 404 | 资源不存在 |
+| 400 | 参数错误 |
+| 409 | 并发冲突（协同保存） |
+
+---
+
+## 2. 认证
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/auth/oauth/config` | OAuth 应用信息 |
+| GET | `/api/auth/oauth/login-url` | 获取授权 URL |
+| POST | `/api/auth/oauth/token` | code 换 sessionId |
+| POST | `/api/auth/oauth/userinfo` | sessionId 换用户 + token |
+| GET | `/api/auth/me` | 当前用户 |
+| GET | `/api/auth/users` | 用户列表（**仅管理员**） |
+
+---
+
+## 3. 启动数据
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/bootstrap` | 用户、空间、页面、授权页 ID 等 |
+
+---
+
+## 4. 空间与页面
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/spaces` | 空间列表 |
+| POST | `/api/spaces` | 创建空间 |
+| GET | `/api/pages` | 可访问页面列表 |
+| GET | `/api/pages/:id` | 页面详情（**正式版**） |
+| POST | `/api/pages` | 新建页面 |
+| PUT | `/api/pages/:id` | 直接更新正式版（兼容 / 管理） |
+| DELETE | `/api/pages/:id` | 删除（创建者） |
+| GET | `/api/pages/search?q=` | 全文搜索 |
+| GET | `/api/pages/hot` | 热榜 |
+| GET | `/api/pages/recent` | 最近阅读 |
+| POST | `/api/pages/:id/view` | 记录浏览 |
+| POST | `/api/pages/:id/publish-to-space` | 发布到其他空间 |
+
+---
+
+## 5. 多人协作（推荐）
+
+前缀：`/api/wiki/page`
+
+### 5.1 获取编辑信息
+
+```
+GET /api/wiki/page/:pageId
+```
+
+**响应：**
+
+```json
+{
+  "code": 0,
+  "data": {
+    "title": "部署指南",
+    "latestRevNo": 15,
+    "baseRevNo": 15,
+    "content": "最新 Markdown 正文",
+    "lock": {
+      "locked": true,
+      "lockedByMe": true,
+      "expireTs": 1720000000000
+    }
+  }
+}
+```
+
+打开编辑页时调用；同时尝试获取 5 分钟编辑锁。
+
+### 5.2 保存（三路合并）
+
+```
+POST /api/wiki/page/:pageId/save
+Content-Type: application/json
+
+{
+  "baseRevNo": 15,
+  "draftContent": "# 标题\n正文...",
+  "title": "可选",
+  "visibility": "public",
+  "allowedUserIds": []
+}
+```
+
+**成功（200）：**
+
+```json
+{
+  "code": 0,
+  "msg": "保存成功",
+  "newRevNo": 16,
+  "page": { /* WikiPage */ }
+}
+```
+
+**冲突（409）：**
+
+```json
+{
+  "code": 409,
+  "msg": "多人并发修改，请处理冲突后重新提交",
+  "data": {
+    "mergedDraft": "<<<<<<<\n...\n=======\n...\n>>>>>>>",
+    "conflictList": [
+      {
+        "startLine": 3,
+        "endLine": 7,
+        "oursContent": ["我方段落"],
+        "theirsContent": ["线上段落"]
+      }
+    ]
+  }
+}
+```
+
+### 5.3 冲突处理完成
+
+```
+POST /api/wiki/page/:pageId/resolve-conflict
+
+{
+  "finalContent": "无冲突标记的纯净正文",
+  "title": "可选",
+  "visibility": "public",
+  "allowedUserIds": []
+}
+```
+
+**响应：**
+
+```json
+{
+  "code": 0,
+  "msg": "冲突处理完成，保存成功",
+  "newRevNo": 17,
+  "page": { /* WikiPage */ }
+}
+```
+
+### 5.4 恢复冲突草稿
+
+```
+GET /api/wiki/page/:pageId/draft
+```
+
+5 分钟内未处理的冲突草稿；无则 `data: null`。
+
+> 注意：与 `GET /api/pages/:id/draft`（整篇编辑暂存）路径不同，用途不同。
+
+---
+
+## 6. 整篇暂存（编辑辅助）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/pages/:id/draft` | 获取整篇暂存 |
+| PUT | `/api/pages/:id/draft` | 保存整篇暂存（编辑时自动调用） |
+| POST | `/api/pages/:id/draft/publish` | 旧版发布（编辑页已改用 collab save） |
+| DELETE | `/api/pages/:id/draft` | 删除暂存 |
+
+---
+
+## 7. 权限
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/permissions/:pageId/access-requests` | 申请访问 |
+| GET | `/api/permissions/me/access-requests` | 我的申请 |
+| GET | `/api/permissions/me/pending-approvals` | 待我审批 |
+| POST | `/api/permissions/access-requests/:id/approve` | 通过 |
+| POST | `/api/permissions/access-requests/:id/reject` | 拒绝 |
+| GET | `/api/permissions/me/grants` | 我的授权 |
+
+---
+
+## 8. AI 问答
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/ai/models` | 可用模型列表 |
+| POST | `/api/ai/ask` | 非流式问答 |
+| POST | `/api/ai/ask/stream` | **SSE 流式**问答 |
+
+流式事件类型：`meta` · `thinking` · `delta` · `done` · `error`
+
+---
+
+## 9. 平台管理（管理员）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET/POST/DELETE | `/api/admin/admins` | 管理员 CRUD |
+| GET/PUT/DELETE | `/api/admin/settings/ai` | AI Key 配置 |
+| GET/PUT/DELETE | `/api/admin/settings/rag` | RAG 配置 |
+| POST | `/api/admin/rag/reindex` | 全量重建 RAG 索引 |
+| GET | `/api/admin/users` | 用户列表 |
+| GET | `/api/admin/pages/:id` | 页面详情 |
+| DELETE | `/api/admin/pages/:id` | 删除页面 |
+| POST | `/api/admin/spaces` | 创建空间 |
+| PUT/DELETE | `/api/admin/spaces/:id` | 空间管理 |
+
+---
+
+## 10. 健康检查
+
+```
+GET /api/health
+→ { "ok": true, "service": "iwiki-api" }
+```
+
+---
+
+## 修订记录
+
+| 版本 | 日期 | 说明 |
+|------|------|------|
+| v3.0 | 2026-07-06 | sse-iwiki；新增 `/api/wiki/page` 三路合并 API |
+| v2.0 | 2026-07-05 | edit-session 行级 ops（已废弃） |
+| v1.0 | 2026-07-04 | 初版 MVP |

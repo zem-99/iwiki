@@ -16,6 +16,8 @@ export interface WikiPage {
   editorId: string;
   visibility: PageVisibility;
   allowedUserIds: string[];
+  editorUserIds?: string[];
+  editors?: { id: string; name: string }[];
   viewCount: number;
   locked?: boolean;
 }
@@ -161,6 +163,25 @@ export const useWikiStore = defineStore('wiki', () => {
     return pages.value.filter((p) => p.spaceId === spaceId);
   }
 
+  /** 递归收集空间及其全部子空间 ID（仅含当前用户可见的子空间） */
+  function collectDescendantSpaceIds(spaceId: string): string[] {
+    const ids = [spaceId];
+    for (const child of getChildSpaces(spaceId)) {
+      ids.push(...collectDescendantSpaceIds(child.id));
+    }
+    return ids;
+  }
+
+  /** 空间及其子空间内的全部文档 */
+  function getPagesBySpaceRecursive(spaceId: string) {
+    const spaceIds = new Set(collectDescendantSpaceIds(spaceId));
+    return pages.value.filter((p) => spaceIds.has(p.spaceId));
+  }
+
+  function countViewablePagesBySpaceRecursive(spaceId: string) {
+    return getPagesBySpaceRecursive(spaceId).filter((p) => canViewPage(p)).length;
+  }
+
   function getPage(pageId: string) {
     return pages.value.find((p) => p.id === pageId);
   }
@@ -234,6 +255,7 @@ export const useWikiStore = defineStore('wiki', () => {
     const space = getSpace(page.spaceId);
     if (!space || !canViewSpace(space, userId)) return false;
     if (page.editorId === userId) return true;
+    if (page.editorUserIds?.includes(userId)) return true;
     if (isPlatformAdmin.value) return true;
     return false;
   }
@@ -241,8 +263,8 @@ export const useWikiStore = defineStore('wiki', () => {
   function canDeletePage(page: WikiPage, userId = currentUser.value.id): boolean {
     const space = getSpace(page.spaceId);
     if (space && isPersonalSpace(space) && space.ownerId !== userId) return false;
-    if (!space || !canViewSpace(space, userId)) return false;
     if (isPlatformAdmin.value) return true;
+    if (!space || !canViewSpace(space, userId)) return false;
     return page.editorId === userId;
   }
 
@@ -371,15 +393,74 @@ export const useWikiStore = defineStore('wiki', () => {
     title: string,
     content: string,
     visibility: PageVisibility,
-    allowedUserIds: string[]
+    allowedUserIds: string[],
+    baseRevNo: number
   ) {
-    const { page: updated } = await api.publishDraft(pageId, {
+    const result = await api.saveWikiPage(pageId, {
+      baseRevNo,
+      draftContent: content,
       title,
-      content,
       visibility,
       allowedUserIds,
     });
-    upsertPage(updated);
+    if (result.conflict) {
+      return {
+        conflict: true as const,
+        mergedDraft: result.data!.mergedDraft,
+        conflictList: result.data!.conflictList,
+      };
+    }
+    if (result.page) upsertPage(result.page);
+    return { conflict: false as const, newRevNo: result.newRevNo! };
+  }
+
+  async function loadWikiEditInfo(pageId: string) {
+    const { data } = await api.getWikiPageEditInfo(pageId);
+    return data;
+  }
+
+  async function saveWikiPageCollab(
+    pageId: string,
+    baseRevNo: number,
+    draftContent: string,
+    meta?: { title?: string; visibility?: PageVisibility; allowedUserIds?: string[] }
+  ) {
+    const result = await api.saveWikiPage(pageId, {
+      baseRevNo,
+      draftContent,
+      title: meta?.title,
+      visibility: meta?.visibility,
+      allowedUserIds: meta?.allowedUserIds,
+    });
+    if (result.conflict) {
+      return {
+        conflict: true as const,
+        mergedDraft: result.data!.mergedDraft,
+        conflictList: result.data!.conflictList,
+      };
+    }
+    if (result.page) upsertPage(result.page);
+    return { conflict: false as const, newRevNo: result.newRevNo! };
+  }
+
+  async function getWikiConflictDraft(pageId: string) {
+    const { data } = await api.getWikiConflictDraft(pageId);
+    return data;
+  }
+
+  async function resolveWikiConflict(
+    pageId: string,
+    finalContent: string,
+    meta?: { title?: string; visibility?: PageVisibility; allowedUserIds?: string[] }
+  ) {
+    const { page, newRevNo } = await api.resolveWikiConflict(pageId, {
+      finalContent,
+      title: meta?.title,
+      visibility: meta?.visibility,
+      allowedUserIds: meta?.allowedUserIds,
+    });
+    upsertPage(page);
+    return newRevNo;
   }
 
   async function saveDraft(
@@ -426,7 +507,18 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   async function deletePage(pageId: string) {
-    await api.deletePage(pageId);
+    const page = getPage(pageId);
+    const space = page ? getSpace(page.spaceId) : undefined;
+    const othersPersonal =
+      space &&
+      isPersonalSpace(space) &&
+      space.ownerId !== currentUser.value.id;
+
+    if (isPlatformAdmin.value && !othersPersonal) {
+      await api.deleteAdminPage(pageId);
+    } else {
+      await api.deletePage(pageId);
+    }
     const removeIds = new Set<string>();
     function collect(id: string) {
       removeIds.add(id);
@@ -485,6 +577,8 @@ export const useWikiStore = defineStore('wiki', () => {
     getChildSpaces,
     canCreateSubSpace,
     getPagesBySpace,
+    getPagesBySpaceRecursive,
+    countViewablePagesBySpaceRecursive,
     getPage,
     getTree,
     canViewSpace,
@@ -503,9 +597,14 @@ export const useWikiStore = defineStore('wiki', () => {
     recordPageView,
     getRecentRead,
     updatePage,
+    upsertPage,
     publishPage,
     saveDraft,
     loadDraft,
+    loadWikiEditInfo,
+    saveWikiPageCollab,
+    getWikiConflictDraft,
+    resolveWikiConflict,
     createPage,
     createSpace,
     deletePage,

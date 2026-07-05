@@ -110,7 +110,7 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
           </svg>
         </span>
 
-        <span class="tree-branch__label">{{ node.label }}</span>
+        <span class="tree-branch__label" :title="node.label">{{ node.label }}</span>
         <svg
           v-if="node.locked"
           class="tree-branch__lock"

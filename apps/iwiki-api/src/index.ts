@@ -16,7 +16,9 @@ import postsRoutes from './routes/posts.js';
 import aiRoutes from './routes/ai.js';
 import bootstrapRoutes from './routes/bootstrap.js';
 import adminRoutes from './routes/admin.js';
+import wikiCollabRoutes from './routes/wiki-collab.js';
 import { oauthConfig } from './config/oauth.js';
+import { runCollabMaintenance } from './services/collab/maintenance.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +62,7 @@ app.use('/api/permissions', permissionsRoutes);
 app.use('/api/posts', postsRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/wiki/page', wikiCollabRoutes);
 app.use('/api', bootstrapRoutes);
 
 if (staticDir && existsSync(staticDir)) {
@@ -87,4 +90,6 @@ app.listen(PORT, () => {
   console.log(`OAuth redirect: ${oauthConfig.redirectUri}`);
   console.log(`OAuth 授权页: ${oauthConfig.webBaseUrl}${oauthConfig.authorizePath}`);
   console.log(`OAuth API:    ${oauthConfig.apiBaseUrl}/api/auth/connect/*`);
+  runCollabMaintenance();
+  setInterval(runCollabMaintenance, 60 * 60 * 1000);
 });

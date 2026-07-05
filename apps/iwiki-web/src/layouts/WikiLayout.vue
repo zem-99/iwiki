@@ -15,6 +15,7 @@ watch(
   () => [route.name, route.params.pageId] as const,
   ([name, pageId]) => {
     ui.syncRoute(name, pageId as string | undefined);
+    ui.closeSidebarMobile();
   },
   { immediate: true }
 );
@@ -32,8 +33,14 @@ const isDocPage = computed(() =>
   <div class="iwiki-app">
     <div class="iwiki-shell">
       <WikiTreeSidebar v-if="showSidebar" />
+      <div
+        v-if="showSidebar && ui.sidebarMobileOpen"
+        class="iwiki-sidebar-backdrop"
+        aria-hidden="true"
+        @click="ui.closeSidebarMobile()"
+      />
       <div class="iwiki-column">
-        <WikiHeader :show-brand="!showSidebar" />
+        <WikiHeader :show-brand="!showSidebar" :show-sidebar-toggle="showSidebar" />
         <main
           class="iwiki-main"
           :class="{
@@ -92,5 +99,17 @@ const isDocPage = computed(() =>
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+.iwiki-sidebar-backdrop {
+  display: none;
+}
+@media (max-width: 900px) {
+  .iwiki-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgba(15, 23, 42, 0.35);
+  }
 }
 </style>

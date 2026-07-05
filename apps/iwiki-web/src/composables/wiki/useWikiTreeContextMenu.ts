@@ -137,7 +137,12 @@ export function useWikiTreeContextMenu() {
         .some((p) => p.parentId === page.id);
       const suffix = hasChildren ? '（含子文档）' : '';
       if (!confirm(`确定删除「${page.title}」${suffix}？`)) return;
-      await wiki.deletePage(t.pageId);
+      try {
+        await wiki.deletePage(t.pageId);
+      } catch (e) {
+        window.alert(e instanceof Error ? e.message : '删除失败');
+        return;
+      }
       if (routeIsCurrentPage(t.spaceId, t.pageId)) {
         await router.push({ name: 'spaces' });
       }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { appFullUrl } from '@/utils/app-path';
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useWikiStore, type AccessRequest, type WikiPage } from '@/stores/wiki';
@@ -21,7 +22,7 @@ const existingRequest = computed(() => wiki.getAccessRequestForPage(props.page.i
 const approvalFullUrl = computed(() => {
   const path = lastRequest.value?.approvalPath ?? existingRequest.value?.approvalPath;
   if (!path) return '';
-  return `${window.location.origin}${path}`;
+  return appFullUrl(path);
 });
 
 function statusLabel(status: string) {

@@ -19,33 +19,37 @@ function inlineFormat(text: string) {
 }
 
 function isTableRow(line: string) {
-  return line.trim().startsWith('|') && line.trim().endsWith('|');
+  const t = line.trim();
+  return t.startsWith('|') && t.includes('|', 1);
 }
 
 function isTableSep(line: string) {
-  return /^\|[\s\-:|]+\|$/.test(line.trim());
+  const t = line.trim();
+  if (!t.startsWith('|')) return false;
+  return /^\|[\s\-:|]+(\|[\s\-:|]+)*\|?$/.test(t);
 }
 
 function parseTableRow(line: string) {
-  return line
-    .trim()
-    .slice(1, -1)
-    .split('|')
-    .map((c) => c.trim());
+  const t = line.trim();
+  const inner = t.startsWith('|') ? t.slice(1) : t;
+  const trimmed = inner.endsWith('|') ? inner.slice(0, -1) : inner;
+  return trimmed.split('|').map((c) => c.trim());
 }
 
 function renderTable(rows: string[]) {
-  if (rows.length < 2) return '';
+  if (rows.length < 1) return '';
   const header = parseTableRow(rows[0]);
-  const bodyRows = rows.slice(2);
+  const bodyRows = rows.slice(1);
   const thead = `<thead><tr>${header.map((c) => `<th>${inlineFormat(escapeHtml(c))}</th>`).join('')}</tr></thead>`;
-  const tbody = bodyRows
-    .map((row) => {
-      const cells = parseTableRow(row);
-      return `<tr>${cells.map((c) => `<td>${inlineFormat(escapeHtml(c))}</td>`).join('')}</tr>`;
-    })
-    .join('');
-  return `<table class="sl-md-table">${thead}<tbody>${tbody}</tbody></table>`;
+  const tbody = bodyRows.length
+    ? `<tbody>${bodyRows
+        .map((row) => {
+          const cells = parseTableRow(row);
+          return `<tr>${cells.map((c) => `<td>${inlineFormat(escapeHtml(c))}</td>`).join('')}</tr>`;
+        })
+        .join('')}</tbody>`
+    : '';
+  return `<table class="sl-md-table">${thead}${tbody}</table>`;
 }
 
 const html = computed(() => {

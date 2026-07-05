@@ -90,30 +90,30 @@ function buildChatMessages(
     history: { role: 'user' | 'assistant'; content: string }[];
   }
 ) {
-  const { citations, contextBlocks, scopePage } = retrieveForQuestion(userId, question, {
+  return retrieveForQuestion(userId, question, {
     scope: options.scope,
     pageId: options.pageId,
     searchQuery: options.searchQuery,
+  }).then(({ citations, contextBlocks, scopePage }) => {
+    if (options.scope === 'document' && options.pageId && !scopePage) {
+      return { error: '无权访问该文档' as const, status: 403 as const };
+    }
+
+    const system = buildRagSystemPrompt(contextBlocks);
+    const prior = options.history
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .slice(-8)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    return {
+      citations,
+      messages: [
+        { role: 'system' as const, content: system },
+        ...prior,
+        { role: 'user' as const, content: question },
+      ],
+    };
   });
-
-  if (options.scope === 'document' && options.pageId && !scopePage) {
-    return { error: '无权访问该文档' as const, status: 403 as const };
-  }
-
-  const system = buildRagSystemPrompt(contextBlocks);
-  const prior = options.history
-    .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .slice(-8)
-    .map((m) => ({ role: m.role, content: m.content }));
-
-  return {
-    citations,
-    messages: [
-      { role: 'system' as const, content: system },
-      ...prior,
-      { role: 'user' as const, content: question },
-    ],
-  };
 }
 
 function writeSse(res: import('express').Response, data: unknown) {
@@ -133,7 +133,7 @@ router.post('/ask', authMiddleware, async (req, res) => {
   }
 
   const userId = req.user!.id;
-  const built = buildChatMessages(userId, validated.question, {
+  const built = await buildChatMessages(userId, validated.question, {
     scope: validated.scope,
     pageId: validated.pageId,
     searchQuery: validated.searchQuery,
@@ -174,7 +174,7 @@ router.post('/ask/stream', authMiddleware, async (req, res) => {
   }
 
   const userId = req.user!.id;
-  const built = buildChatMessages(userId, validated.question, {
+  const built = await buildChatMessages(userId, validated.question, {
     scope: validated.scope,
     pageId: validated.pageId,
     searchQuery: validated.searchQuery,

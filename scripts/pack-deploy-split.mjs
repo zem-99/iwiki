@@ -4,7 +4,7 @@
  *   npm run pack:split           # 默认包含 apps/iwiki-api/data（若存在）
  *   npm run pack:split -- --no-data  # 不含数据库
  */
-import { cpSync, mkdirSync, rmSync, existsSync, writeFileSync } from 'fs';
+import { cpSync, mkdirSync, rmSync, existsSync, writeFileSync, readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
@@ -28,7 +28,23 @@ if (existsSync(apiOut)) rmSync(apiOut, { recursive: true, force: true });
 mkdirSync(join(apiOut, 'data'), { recursive: true });
 
 cpSync(join(root, 'apps', 'iwiki-api', 'dist'), join(apiOut, 'dist'), { recursive: true });
-cpSync(join(root, 'deploy', 'package.runtime.json'), join(apiOut, 'package.json'));
+
+const runtimeBase = JSON.parse(
+  readFileSync(join(root, 'deploy', 'package.runtime.json'), 'utf8')
+);
+const apiPkg = JSON.parse(
+  readFileSync(join(root, 'apps', 'iwiki-api', 'package.json'), 'utf8')
+);
+writeFileSync(
+  join(apiOut, 'package.json'),
+  JSON.stringify(
+    { ...runtimeBase, dependencies: apiPkg.dependencies },
+    null,
+    2
+  ) + '\n',
+  'utf8'
+);
+console.log('package.json 依赖已从 iwiki-api/package.json 同步');
 cpSync(join(root, 'deploy', 'split', 'api', 'Dockerfile'), join(apiOut, 'Dockerfile'));
 cpSync(join(root, 'deploy', 'split', 'api', 'docker-compose.yml'), join(apiOut, 'docker-compose.yml'));
 cpSync(join(root, 'deploy', 'split', 'api', '.env.example'), join(apiOut, '.env.example'));
@@ -46,7 +62,7 @@ if (withData && existsSync(localData)) {
 
 writeFileSync(
   join(apiOut, 'README.txt'),
-  `iWiki 后端（单独部署）
+  `sse-iwiki 后端（单独部署）
 ==================
 
 目录:
@@ -82,7 +98,7 @@ cpSync(join(root, 'deploy', 'split', 'web', 'nginx-ssemarket-iwiki.conf.snippet'
 
 writeFileSync(
   join(webOut, 'README.txt'),
-  `iWiki 前端（单独部署）
+  `sse-iwiki 前端（单独部署）
 ==================
 
 目录:

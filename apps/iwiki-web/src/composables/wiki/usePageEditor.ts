@@ -3,6 +3,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore, type PageVisibility } from '@/stores/wiki';
 import { MARKDOWN_TEMPLATES } from '@/constants/markdown-templates';
 import { formatDraftTime } from '@/utils/format';
+import { saveConflictSession } from '@/utils/conflict-session';
 
 const VISIBILITY_OPTIONS: PageVisibility[] = ['public', 'private', 'restricted'];
 
@@ -26,6 +27,7 @@ export function usePageEditor() {
   const published = ref(false);
   const hasDraft = ref(false);
   const activeTemplateId = ref<string | null>(null);
+  const baseRevNo = ref(0);
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -39,6 +41,22 @@ export function usePageEditor() {
   async function loadEditor() {
     const p = page.value;
     if (!p) return;
+
+    try {
+      const info = await wiki.loadWikiEditInfo(pageId.value);
+      baseRevNo.value = info.baseRevNo;
+      title.value = info.title || p.title;
+      content.value = info.content;
+      visibility.value = p.visibility;
+      allowedUsers.value = p.allowedUserIds.join(', ');
+    } catch {
+      title.value = p.title;
+      content.value = p.content;
+      visibility.value = p.visibility;
+      allowedUsers.value = p.allowedUserIds.join(', ');
+      baseRevNo.value = 0;
+    }
+
     const draft = await wiki.loadDraft(pageId.value);
     if (draft) {
       title.value = draft.title;
@@ -48,13 +66,28 @@ export function usePageEditor() {
       hasDraft.value = true;
       draftSavedAt.value = draft.updatedAt;
     } else {
-      title.value = p.title;
-      content.value = p.content;
-      visibility.value = p.visibility;
-      allowedUsers.value = p.allowedUserIds.join(', ');
       hasDraft.value = false;
       draftSavedAt.value = null;
     }
+
+    const pending = await wiki.getWikiConflictDraft(pageId.value);
+    if (pending) {
+      saveConflictSession({
+        pageId: pageId.value,
+        spaceId: spaceId.value,
+        baseRevNo: pending.baseRevNo,
+        mergedDraft: pending.mergedDraft,
+        title: title.value,
+        visibility: visibility.value,
+        allowedUserIds: parseAllowedIds(),
+      });
+      await router.push({
+        name: 'page-conflict',
+        params: { spaceId: spaceId.value, pageId: pageId.value },
+      });
+      return;
+    }
+
     published.value = false;
     activeTemplateId.value = null;
   }
@@ -67,16 +100,52 @@ export function usePageEditor() {
     activeTemplateId.value = tpl.id;
   }
 
-  async function saveDraftNow() {
-    const { updatedAt } = await wiki.saveDraft(
+  async function collabSave(): Promise<'ok' | 'conflict'> {
+    const result = await wiki.saveWikiPageCollab(
       pageId.value,
-      title.value,
+      baseRevNo.value,
       content.value,
-      visibility.value,
-      parseAllowedIds()
+      {
+        title: title.value,
+        visibility: visibility.value,
+        allowedUserIds: parseAllowedIds(),
+      }
     );
-    draftSavedAt.value = updatedAt;
-    hasDraft.value = true;
+
+    if (result.conflict) {
+      saveConflictSession({
+        pageId: pageId.value,
+        spaceId: spaceId.value,
+        baseRevNo: baseRevNo.value,
+        mergedDraft: result.mergedDraft,
+        title: title.value,
+        visibility: visibility.value,
+        allowedUserIds: parseAllowedIds(),
+      });
+      await router.push({
+        name: 'page-conflict',
+        params: { spaceId: spaceId.value, pageId: pageId.value },
+      });
+      return 'conflict';
+    }
+
+    baseRevNo.value = result.newRevNo;
+    hasDraft.value = false;
+    draftSavedAt.value = new Date().toISOString();
+    return 'ok';
+  }
+
+  async function saveDraftNow() {
+    const status = await collabSave();
+    if (status === 'ok') {
+      await wiki.saveDraft(
+        pageId.value,
+        title.value,
+        content.value,
+        visibility.value,
+        parseAllowedIds()
+      );
+    }
   }
 
   function scheduleDraftSave() {
@@ -99,14 +168,9 @@ export function usePageEditor() {
   }
 
   async function publish() {
-    await wiki.publishPage(
-      pageId.value,
-      title.value,
-      content.value,
-      visibility.value,
-      parseAllowedIds()
-    );
-    hasDraft.value = false;
+    const status = await collabSave();
+    if (status === 'conflict') return;
+
     published.value = true;
     if (isNew.value) {
       await router.replace({
@@ -121,7 +185,9 @@ export function usePageEditor() {
 
   async function publishAndBack() {
     await publish();
-    router.push({ name: 'page', params: { spaceId: spaceId.value, pageId: pageId.value } });
+    if (!route.name?.toString().includes('conflict')) {
+      router.push({ name: 'page', params: { spaceId: spaceId.value, pageId: pageId.value } });
+    }
   }
 
   function goBack() {
@@ -154,6 +220,7 @@ export function usePageEditor() {
     draftSavedAt,
     published,
     hasDraft,
+    baseRevNo,
     activeTemplateId,
     markdownTemplates: MARKDOWN_TEMPLATES,
     visibilityOptions: VISIBILITY_OPTIONS,

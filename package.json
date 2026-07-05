@@ -13,6 +13,7 @@
     "build:api": "npm run build -w iwiki-api",
     "build:web": "npm run build -w iwiki-web",
     "build": "npm run build:web && npm run build:api",
-    "pack:split": "node scripts/pack-deploy-split.mjs"
+    "pack:split": "node scripts/pack-deploy-split.mjs",
+    "pack:prod": "node scripts/pack-deploy-split.mjs --no-data"
   }
 }

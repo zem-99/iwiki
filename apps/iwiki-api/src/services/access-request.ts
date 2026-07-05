@@ -1,4 +1,5 @@
 import { db } from '../db/init.js';
+import { appPath } from './public-url.js';
 import {
   getSpaceRow,
   getUserById,
@@ -38,9 +39,9 @@ export function mapAccessRequestDetail(row: AccessRequestRow) {
     status: row.status as 'pending' | 'approved' | 'rejected',
     createdAt: row.created_at,
     approvalPath: page
-      ? `/me?tab=approvals&pageId=${page.id}`
-      : '/me?tab=approvals',
-    pagePath: page ? `/space/${page.spaceId}/page/${page.id}` : '',
+      ? appPath(`/me?tab=approvals&pageId=${page.id}`)
+      : appPath('/me?tab=approvals'),
+    pagePath: page ? appPath(`/space/${page.spaceId}/page/${page.id}`) : '',
   };
 }
 

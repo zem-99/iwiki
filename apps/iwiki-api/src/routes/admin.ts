@@ -14,9 +14,21 @@ import {
   getAiSettingsForAdmin,
   setProviderApiKey,
 } from '../services/platform-settings.js';
+import {
+  clearSiliconFlowApiKey,
+  getRagSettingsForAdmin,
+  setRagModels,
+  setSiliconFlowApiKey,
+} from '../services/rag-settings.js';
+import { reindexAllPages } from '../services/rag-index.js';
 import { getDefaultTeamId } from '../services/default-team.js';
 import { deletePageById, getPageAdminInfo } from '../services/page-admin.js';
-import { mapSpace, setAllowedUsers, withCreatorAllowed } from '../services/permission.js';
+import {
+  getSpaceRow,
+  mapSpace,
+  setAllowedUsers,
+  withCreatorAllowed,
+} from '../services/permission.js';
 import type { Visibility } from '../types.js';
 
 const router = Router();
@@ -87,11 +99,82 @@ router.delete('/settings/ai', (req, res) => {
   }
 });
 
+router.get('/settings/rag', (_req, res) => {
+  res.json(getRagSettingsForAdmin());
+});
+
+router.put('/settings/rag', (req, res) => {
+  const { apiKey, embeddingModel, rerankModel } = req.body as {
+    apiKey?: string;
+    embeddingModel?: string;
+    rerankModel?: string;
+  };
+  try {
+    if (apiKey?.trim()) {
+      setSiliconFlowApiKey(apiKey, req.user!.id);
+    }
+    if (embeddingModel !== undefined || rerankModel !== undefined) {
+      setRagModels({ embeddingModel, rerankModel }, req.user!.id);
+    }
+    res.json(getRagSettingsForAdmin());
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
+  }
+});
+
+router.delete('/settings/rag', (_req, res) => {
+  try {
+    clearSiliconFlowApiKey();
+    res.json(getRagSettingsForAdmin());
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '清除失败' });
+  }
+});
+
+router.post('/rag/reindex', async (_req, res) => {
+  try {
+    const result = await reindexAllPages();
+    res.json({ ok: true, ...result, ...getRagSettingsForAdmin() });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '重建索引失败' });
+  }
+});
+
+router.get('/users', (_req, res) => {
+  const rows = db
+    .prepare(
+      'SELECT id, name, email, role, avatar_url, oauth_id FROM users ORDER BY name COLLATE NOCASE ASC'
+    )
+    .all() as {
+    id: string;
+    name: string;
+    email?: string;
+    role: string;
+    avatar_url?: string;
+    oauth_id?: string;
+  }[];
+  res.json({
+    users: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email?.trim() || undefined,
+      role: row.role,
+      avatarUrl: row.avatar_url?.trim() || undefined,
+      oauthId: row.oauth_id ?? undefined,
+    })),
+  });
+});
+
 router.get('/org', (_req, res) => {
   const spaceRows = db.prepare('SELECT * FROM spaces ORDER BY updated_at DESC').all() as Parameters<
     typeof mapSpace
   >[0][];
-  res.json({ spaces: spaceRows.map(mapSpace) });
+  const spaces = spaceRows.map(mapSpace);
+  res.json({
+    spaces,
+    personalSpaces: spaces.filter((s) => s.isPersonal),
+    sharedSpaces: spaces.filter((s) => !s.isPersonal),
+  });
 });
 
 router.get('/pages/:pageId', (req, res) => {
@@ -114,33 +197,70 @@ router.delete('/pages/:pageId', (req, res) => {
 });
 
 router.post('/spaces', (req, res) => {
-  const { name, description = '', visibility = 'public', allowedUserIds = [] } = req.body as {
+  const {
+    name,
+    description = '',
+    visibility = 'public',
+    allowedUserIds = [],
+    parentId = null,
+  } = req.body as {
     name?: string;
     description?: string;
     visibility?: Visibility;
     allowedUserIds?: string[];
+    parentId?: string | null;
   };
   if (!name?.trim()) {
     res.status(400).json({ error: '缺少空间名称' });
     return;
   }
+  let parent_id: string | null = parentId?.trim() || null;
+  let effectiveVisibility = visibility;
+  let effectiveAllowed = allowedUserIds;
+
+  if (parent_id) {
+    const parentRow = getSpaceRow(parent_id);
+    if (!parentRow) {
+      res.status(404).json({ error: '父空间不存在' });
+      return;
+    }
+    const parent = mapSpace(parentRow);
+    if (parent.isPersonal) {
+      res.status(400).json({ error: '不能在个人空间下创建子空间' });
+      return;
+    }
+    effectiveVisibility = parent.visibility;
+    effectiveAllowed =
+      parent.visibility === 'public'
+        ? allowedUserIds
+        : withCreatorAllowed(req.user!.id, parent.allowedUserIds);
+  }
+
   const teamId = getDefaultTeamId();
   const id = `space-${nanoid(8)}`;
   const now = new Date().toISOString().slice(0, 10);
   db.prepare(
-    'INSERT INTO spaces (id, team_id, name, description, visibility, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(id, teamId, name.trim(), description.trim(), visibility, now);
+    `INSERT INTO spaces (id, team_id, name, description, visibility, updated_at, parent_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, teamId, name.trim(), description.trim(), effectiveVisibility, now, parent_id);
   const allowed =
-    visibility === 'public' ? allowedUserIds : withCreatorAllowed(req.user!.id, allowedUserIds);
+    effectiveVisibility === 'public'
+      ? effectiveAllowed
+      : withCreatorAllowed(req.user!.id, effectiveAllowed);
   setAllowedUsers('space', id, allowed);
   const row = db.prepare('SELECT * FROM spaces WHERE id = ?').get(id);
   res.status(201).json({ space: mapSpace(row as Parameters<typeof mapSpace>[0]) });
 });
 
 router.put('/spaces/:spaceId', (req, res) => {
-  const row = db.prepare('SELECT * FROM spaces WHERE id = ?').get(req.params.spaceId);
+  const row = getSpaceRow(req.params.spaceId);
   if (!row) {
     res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const existing = mapSpace(row);
+  if (existing.isPersonal) {
+    res.status(400).json({ error: '个人空间不可编辑，请由所属用户自行管理' });
     return;
   }
   const { name, description, visibility, allowedUserIds } = req.body as {
@@ -180,6 +300,23 @@ router.put('/spaces/:spaceId', (req, res) => {
 });
 
 router.delete('/spaces/:spaceId', (req, res) => {
+  const row = getSpaceRow(req.params.spaceId);
+  if (!row) {
+    res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const space = mapSpace(row);
+  if (space.isPersonal) {
+    res.status(400).json({ error: '个人空间不可删除' });
+    return;
+  }
+  const childCount = db
+    .prepare('SELECT COUNT(*) as c FROM spaces WHERE parent_id = ?')
+    .get(req.params.spaceId) as { c: number };
+  if (childCount.c > 0) {
+    res.status(400).json({ error: '请先删除该空间下的所有子空间' });
+    return;
+  }
   const pageCount = db
     .prepare('SELECT COUNT(*) as c FROM pages WHERE space_id = ?')
     .get(req.params.spaceId) as { c: number };

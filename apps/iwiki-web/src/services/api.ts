@@ -39,6 +39,30 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+export type WikiConflictItem = {
+  startLine: number;
+  endLine: number;
+  oursContent: string[];
+  theirsContent: string[];
+};
+
+async function wikiCollabFetch<T>(path: string, options: RequestInit = {}): Promise<{
+  ok: boolean;
+  status: number;
+  body: T;
+}> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(apiUrl(path), { ...options, headers });
+  const body = (await res.json().catch(() => ({}))) as T;
+  return { ok: res.ok, status: res.status, body };
+}
+
 export const api = {
   getOAuthConfig() {
     return request<{ appName?: string; appIcon?: string; description?: string; provider?: string }>(
@@ -251,6 +275,74 @@ export const api = {
     });
   },
 
+  /** 协同：打开编辑页信息 */
+  getWikiPageEditInfo(pageId: string) {
+    return request<{
+      code: number;
+      data: {
+        title: string;
+        latestRevNo: number;
+        baseRevNo: number;
+        content: string;
+        lock: { locked: boolean; lockedByMe: boolean; lockedByUserId?: string };
+      };
+    }>(`/wiki/page/${pageId}`);
+  },
+
+  /** 协同：保存（三路合并），409 不抛错 */
+  async saveWikiPage(pageId: string, body: {
+    baseRevNo: number;
+    draftContent: string;
+    title?: string;
+    visibility?: string;
+    allowedUserIds?: string[];
+  }) {
+    const { ok, status, body: data } = await wikiCollabFetch<{
+      code: number;
+      msg: string;
+      newRevNo?: number;
+      page?: import('@/stores/wiki').WikiPage;
+      data?: { mergedDraft: string; conflictList: WikiConflictItem[] };
+    }>(`/wiki/page/${pageId}/save`, { method: 'POST', body: JSON.stringify(body) });
+
+    if (status === 409) {
+      return { conflict: true as const, ...data };
+    }
+    if (!ok) {
+      throw new Error(data.msg || `请求失败 (${status})`);
+    }
+    return { conflict: false as const, ...data };
+  },
+
+  getWikiConflictDraft(pageId: string) {
+    return request<{
+      code: number;
+      data: {
+        baseRevNo: number;
+        mergedDraft: string;
+        conflictList: WikiConflictItem[];
+        expireTs: number;
+      } | null;
+    }>(`/wiki/page/${pageId}/draft`);
+  },
+
+  resolveWikiConflict(
+    pageId: string,
+    body: {
+      finalContent: string;
+      title?: string;
+      visibility?: string;
+      allowedUserIds?: string[];
+    }
+  ) {
+    return request<{
+      code: number;
+      msg: string;
+      newRevNo: number;
+      page: import('@/stores/wiki').WikiPage;
+    }>(`/wiki/page/${pageId}/resolve-conflict`, { method: 'POST', body: JSON.stringify(body) });
+  },
+
   requestAccess(pageId: string) {
     return request<{ request: import('@/stores/wiki').AccessRequest }>(
       `/permissions/${pageId}/access-requests`,
@@ -308,6 +400,10 @@ export const api = {
     }>('/ai/models');
   },
 
+  listAdminUsers() {
+    return request<{ users: AdminUser[] }>('/admin/users');
+  },
+
   listPlatformAdmins() {
     return request<{
       admins: {
@@ -335,7 +431,11 @@ export const api = {
   },
 
   getAdminOrg() {
-    return request<{ spaces: import('@/stores/wiki').WikiSpace[] }>('/admin/org');
+    return request<{
+      spaces: import('@/stores/wiki').WikiSpace[];
+      personalSpaces: import('@/stores/wiki').WikiSpace[];
+      sharedSpaces: import('@/stores/wiki').WikiSpace[];
+    }>('/admin/org');
   },
 
   createAdminSpace(data: {
@@ -343,6 +443,7 @@ export const api = {
     description?: string;
     visibility?: import('@/stores/wiki').PageVisibility;
     allowedUserIds?: string[];
+    parentId?: string | null;
   }) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>('/admin/spaces', {
       method: 'POST',
@@ -385,6 +486,32 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ provider }),
     });
+  },
+
+  getAdminRagSettings() {
+    return request<RagSettingsStatus>('/admin/settings/rag');
+  },
+
+  saveAdminRagSettings(data: {
+    apiKey?: string;
+    embeddingModel?: string;
+    rerankModel?: string;
+  }) {
+    return request<RagSettingsStatus>('/admin/settings/rag', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  clearAdminRagSettings() {
+    return request<RagSettingsStatus>('/admin/settings/rag', { method: 'DELETE' });
+  },
+
+  reindexAdminRag() {
+    return request<RagSettingsStatus & { ok: boolean; pages: number; chunks: number }>(
+      '/admin/rag/reindex',
+      { method: 'POST' }
+    );
   },
 
   getAdminPage(pageId: string) {
@@ -532,6 +659,26 @@ export type AiProviderSettings = {
 export type AiSettingsStatus = {
   configured: boolean;
   providers: Record<AiProviderId, AiProviderSettings>;
+};
+
+export type RagSettingsStatus = {
+  configured: boolean;
+  source: 'env' | 'database' | null;
+  maskedKey: string | null;
+  envLocked: boolean;
+  embeddingModel: string;
+  rerankModel: string;
+  apiBaseUrl: string;
+  indexedChunks: number;
+};
+
+export type AdminUser = {
+  id: string;
+  name: string;
+  email?: string;
+  role: string;
+  avatarUrl?: string;
+  oauthId?: string;
 };
 
 export type PlatformAdmin = {

@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
+import { useWikiUiStore } from '@/stores/wiki-ui';
+import { useSidebarResize } from '@/composables/useSidebarResize';
 import IWikiBrand from '@/components/IWikiBrand.vue';
 import WikiTreeBranch, { type BranchNode } from '@/components/WikiTreeBranch.vue';
 import WikiTreeContextMenu from '@/components/WikiTreeContextMenu.vue';
@@ -11,6 +13,8 @@ import type { TreeContextTarget } from '@/composables/wiki/tree-context-types';
 const route = useRoute();
 const router = useRouter();
 const wiki = useWikiStore();
+const ui = useWikiUiStore();
+const { resizing, startResize } = useSidebarResize();
 
 const {
   menuOpen,
@@ -110,6 +114,7 @@ function toggle(id: string) {
 }
 
 function onSelect(node: BranchNode) {
+  ui.closeSidebarMobile();
   if (node.kind === 'file' && node.spaceId && node.pageId) {
     router.push({ name: 'page', params: { spaceId: node.spaceId, pageId: node.pageId } });
     return;
@@ -117,9 +122,9 @@ function onSelect(node: BranchNode) {
 
   if (node.kind === 'space' && node.spaceId) {
     toggle(node.id);
-    const pages = wiki.getPagesBySpace(node.spaceId).filter((p) => wiki.canViewPage(p));
+    const pages = wiki.getPagesBySpaceRecursive(node.spaceId).filter((p) => wiki.canViewPage(p));
     if (pages.length) {
-      router.push({ name: 'page', params: { spaceId: node.spaceId, pageId: pages[0].id } });
+      router.push({ name: 'page', params: { spaceId: pages[0].spaceId, pageId: pages[0].id } });
     }
     return;
   }
@@ -159,7 +164,10 @@ function onRootContextMenu(e: MouseEvent) {
 </script>
 
 <template>
-  <aside class="wiki-tree">
+  <aside
+    class="wiki-tree"
+    :class="{ 'wiki-tree--resizing': resizing, 'wiki-tree--mobile-open': ui.sidebarMobileOpen }"
+  >
     <div class="wiki-tree__brand-bar">
       <IWikiBrand />
     </div>
@@ -250,6 +258,14 @@ function onRootContextMenu(e: MouseEvent) {
         <SlButton :disabled="!publishTargetSpaceId" @click="submitPublish">发布</SlButton>
       </template>
     </SlModal>
+
+    <div
+      class="wiki-tree__resize"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整侧边栏宽度"
+      @pointerdown="startResize"
+    />
   </aside>
 </template>
 
@@ -261,11 +277,29 @@ function onRootContextMenu(e: MouseEvent) {
   border-right: 1px solid var(--iwiki-border-subtle);
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  max-height: 100vh;
+  overflow: hidden;
   position: sticky;
   top: 0;
   align-self: flex-start;
   font-family: var(--iwiki-font-sidebar);
+}
+.wiki-tree--resizing {
+  user-select: none;
+}
+.wiki-tree__resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none;
+}
+.wiki-tree__resize:hover {
+  background: rgba(59, 130, 246, 0.15);
 }
 .wiki-tree__brand-bar {
   flex-shrink: 0;
@@ -274,9 +308,12 @@ function onRootContextMenu(e: MouseEvent) {
 }
 .wiki-tree__nav {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 0.75rem 0.625rem 1.5rem;
+  -webkit-overflow-scrolling: touch;
 }
 .wiki-tree__home {
   display: flex;
@@ -368,6 +405,20 @@ function onRootContextMenu(e: MouseEvent) {
   background: #fff;
 }
 @media (max-width: 900px) {
-  .wiki-tree { display: none; }
+  .wiki-tree {
+    position: fixed;
+    left: 0;
+    top: 0;
+    z-index: 50;
+    transform: translateX(-100%);
+    transition: transform 0.25s var(--iwiki-ease);
+    box-shadow: var(--iwiki-shadow-lg);
+  }
+  .wiki-tree--mobile-open {
+    transform: translateX(0);
+  }
+  .wiki-tree__resize {
+    display: none;
+  }
 }
 </style>

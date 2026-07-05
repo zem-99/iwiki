@@ -28,7 +28,7 @@ const {
 const spaces = computed(() =>
   wiki.getRootSharedSpaces().map((s) => ({
     ...s,
-    pageCount: wiki.getPagesBySpace(s.id).filter((p) => wiki.canViewPage(p)).length,
+    pageCount: wiki.countViewablePagesBySpaceRecursive(s.id),
   }))
 );
 
