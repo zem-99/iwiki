@@ -19,9 +19,9 @@ iWiki 是软工学院的知识库平台。用户在个人页（Profile → API T
 连通性自检：
 
 ```bash
-curl -s "$BASE/api/health"
+curl -s "$BASE/health"
 # → { "ok": true, "service": "iwiki-api" }
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/auth/me"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/auth/me"
 # → { "user": { "id": "...", "name": "...", ... } }
 ```
 
@@ -29,7 +29,7 @@ PowerShell：
 
 ```powershell
 $Headers = @{ Authorization = "Bearer $env:IWIKI_TOKEN" }
-Invoke-RestMethod -Uri "$Base/api/auth/me" -Headers $Headers
+Invoke-RestMethod -Uri "$Base/auth/me" -Headers $Headers
 ```
 
 ## 核心概念
@@ -43,19 +43,19 @@ Invoke-RestMethod -Uri "$Base/api/auth/me" -Headers $Headers
 ### 1. 列出空间与文档
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/spaces"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/spaces"
 # → { "spaces": [ { "id": "space-xxx", "name": "...", ... } ] }
 
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/pages"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/pages"
 # → { "pages": [ { "id": "page-xxx", "spaceId": "...", "title": "...", "content": "...", ... } ] }
 ```
 
-`/api/pages` 返回当前用户可见的全部文档（含正文），如需按空间过滤可在客户端按 `spaceId` 筛。
+`/pages` 返回当前用户可见的全部文档（含正文），如需按空间过滤可在客户端按 `spaceId` 筛。
 
 ### 2. 读取单篇文档
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/pages/page-xxx"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/pages/page-xxx"
 ```
 
 响应：`{ "page": { ... , "content": "Markdown 正文" }, "space": { ... } }`。
@@ -66,7 +66,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/pages/page-xxx"
 ```bash
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"spaceId":"space-xxx","title":"部署指南","content":"# 部署指南\n\n正文...","visibility":"public"}' \
-  "$BASE/api/pages"
+  "$BASE/pages"
 # → 201 { "page": { "id": "page-yyy", ... } }
 ```
 
@@ -74,7 +74,7 @@ PowerShell：
 
 ```powershell
 $Body = @{ spaceId = "space-xxx"; title = "部署指南"; content = "# 部署指南`n`n正文..." } | ConvertTo-Json
-Invoke-RestMethod -Uri "$Base/api/pages" -Method Post -Headers $Headers -ContentType "application/json; charset=utf-8" -Body $Body
+Invoke-RestMethod -Uri "$Base/pages" -Method Post -Headers $Headers -ContentType "application/json; charset=utf-8" -Body $Body
 ```
 
 可选字段：`parentId`（挂到某文档下）、`visibility`（`public`/`private`，private 时可带 `allowedUserIds`）。
@@ -86,7 +86,7 @@ Invoke-RestMethod -Uri "$Base/api/pages" -Method Post -Headers $Headers -Content
 **第一步**，获取编辑信息（同时会尝试拿 5 分钟编辑锁）：
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/wiki/page/page-xxx"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/wiki/page/page-xxx"
 # → { "code": 0, "data": { "title": "...", "baseRevNo": 15, "content": "当前正文", "lock": {...} } }
 ```
 
@@ -95,7 +95,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/wiki/page/page-xxx"
 ```bash
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"baseRevNo":15,"draftContent":"# 新正文...","title":"可选新标题"}' \
-  "$BASE/api/wiki/page/page-xxx/save"
+  "$BASE/wiki/page/page-xxx/save"
 ```
 
 - 成功（200）：`{ "code": 0, "msg": "保存成功", "newRevNo": 16, "page": {...} }`
@@ -118,27 +118,27 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 ```bash
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"finalContent":"整理后的纯净正文"}' \
-  "$BASE/api/wiki/page/page-xxx/resolve-conflict"
+  "$BASE/wiki/page/page-xxx/resolve-conflict"
 ```
 
 PowerShell 保存示例（含 409 处理）：
 
 ```powershell
-$info = Invoke-RestMethod -Uri "$Base/api/wiki/page/page-xxx" -Headers $Headers
+$info = Invoke-RestMethod -Uri "$Base/wiki/page/page-xxx" -Headers $Headers
 $Body = @{ baseRevNo = $info.data.baseRevNo; draftContent = "# 新正文..." } | ConvertTo-Json
 try {
-  Invoke-RestMethod -Uri "$Base/api/wiki/page/page-xxx/save" -Method Post -Headers $Headers -ContentType "application/json; charset=utf-8" -Body $Body
+  Invoke-RestMethod -Uri "$Base/wiki/page/page-xxx/save" -Method Post -Headers $Headers -ContentType "application/json; charset=utf-8" -Body $Body
 } catch {
   if ($_.Exception.Response.StatusCode -eq 409) { <# 读取响应 data.mergedDraft，整理后调 resolve-conflict #> }
 }
 ```
 
-> 也存在 `PUT /api/pages/:id`（直接整体覆盖正式版，body `{ title?, content?, visibility?, allowedUserIds? }`），无版本冲突保护，仅建议在确认无人并发编辑时使用。
+> 也存在 `PUT /pages/:id`（直接整体覆盖正式版，body `{ title?, content?, visibility?, allowedUserIds? }`），无版本冲突保护，仅建议在确认无人并发编辑时使用。
 
 ### 5. 搜索文档
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/pages/search?q=%E9%83%A8%E7%BD%B2"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/pages/search?q=%E9%83%A8%E7%BD%B2"
 # → { "pages": [ ... ] }   （标题+正文包含匹配，只搜可见文档）
 ```
 
@@ -149,16 +149,16 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/pages/search?q=%E9%83%A8%E7
 ```bash
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"type":"view","message":"需要阅读此文档完成任务"}' \
-  "$BASE/api/permissions/page-xxx/access-requests"
+  "$BASE/permissions/page-xxx/access-requests"
 # → { "request": { "id": "...", "status": "pending", ... } }
 ```
 
-审批由文档创建者在网页端或邮件中完成；可用 `GET /api/permissions/me/access-requests` 查询自己的申请状态。
+审批由文档创建者在网页端或邮件中完成；可用 `GET /permissions/me/access-requests` 查询自己的申请状态。
 
 ### 7. 删除文档
 
 ```bash
-curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/pages/page-xxx"
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/pages/page-xxx"
 ```
 
 仅文档创建者可删；子文档会一并删除，**执行前需向用户确认**。
@@ -167,9 +167,9 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/pages/page-xxx"
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/api/tokens` | 创建，body `{ "name": "用途" }`，明文 token 只在响应中出现一次 |
-| GET | `/api/tokens` | 我的有效 Token 列表（不含明文） |
-| DELETE | `/api/tokens/:id` | 吊销 |
+| POST | `/tokens` | 创建，body `{ "name": "用途" }`，明文 token 只在响应中出现一次 |
+| GET | `/tokens` | 我的有效 Token 列表（不含明文） |
+| DELETE | `/tokens/:id` | 吊销 |
 
 每用户最多 10 个有效 Token。
 
@@ -187,7 +187,7 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/pages/page-xxx"
 
 ## 注意事项
 
-1. **更新文档前必须先 `GET /api/wiki/page/:pageId` 拿最新 `baseRevNo` 和 `content`**，基于最新内容修改，避免覆盖他人改动。
+1. **更新文档前必须先 `GET /wiki/page/:pageId` 拿最新 `baseRevNo` 和 `content`**，基于最新内容修改，避免覆盖他人改动。
 2. 正文为 Markdown 纯文本；请求体 JSON 中换行写 `\n`。
 3. Token 等同用户身份，仅保存在环境变量或本地配置，不要打印到日志、写进代码或提交仓库。
 4. 创建文档需要目标空间的创建权限（公共空间所有人可建；他人私有空间不可）。
