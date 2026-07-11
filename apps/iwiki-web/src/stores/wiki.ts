@@ -36,8 +36,12 @@ export interface WikiSpace {
   teamId?: string;
 }
 
+export type AccessRequestType = 'view' | 'edit';
+
 export interface AccessRequest {
   id: string;
+  type: AccessRequestType;
+  message: string;
   pageId: string;
   pageTitle: string;
   pageVisibility: PageVisibility;
@@ -49,6 +53,7 @@ export interface AccessRequest {
   approverName: string;
   status: 'pending' | 'approved' | 'rejected';
   createdAt: string;
+  lastNotifiedAt?: string | null;
   approvalPath: string;
   pagePath: string;
 }
@@ -292,11 +297,20 @@ export const useWikiStore = defineStore('wiki', () => {
     return pendingRequestPageIds.value.has(pageId);
   }
 
-  async function requestAccess(pageId: string) {
-    const { request } = await api.requestAccess(pageId);
+  async function requestAccess(
+    pageId: string,
+    options: { type?: AccessRequestType; message?: string } = {}
+  ) {
+    const { request } = await api.requestAccess(pageId, options);
     upsertAccessRequest(request);
-    pendingRequestPageIds.value.add(pageId);
+    if (request.type !== 'edit') pendingRequestPageIds.value.add(pageId);
     return request;
+  }
+
+  async function remindAccessRequest(requestId: string) {
+    const { sentTo, request } = await api.remindAccessRequest(requestId);
+    upsertAccessRequest(request);
+    return sentTo;
   }
 
   function upsertAccessRequest(request: AccessRequest) {
@@ -310,7 +324,9 @@ export const useWikiStore = defineStore('wiki', () => {
       const { requests } = await api.getMyAccessRequests();
       myAccessRequests.value = requests;
       pendingRequestPageIds.value = new Set(
-        requests.filter((r) => r.status === 'pending').map((r) => r.pageId)
+        requests
+          .filter((r) => r.status === 'pending' && r.type !== 'edit')
+          .map((r) => r.pageId)
       );
     } catch {
       myAccessRequests.value = [];
@@ -341,7 +357,15 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function getAccessRequestForPage(pageId: string) {
-    return myAccessRequests.value.find((r) => r.pageId === pageId && r.status === 'pending');
+    return myAccessRequests.value.find(
+      (r) => r.pageId === pageId && r.status === 'pending' && r.type !== 'edit'
+    );
+  }
+
+  function getEditRequestForPage(pageId: string) {
+    return myAccessRequests.value.find(
+      (r) => r.pageId === pageId && r.type === 'edit' && r.status === 'pending'
+    );
   }
 
   async function recordPageView(pageId: string) {
@@ -423,7 +447,12 @@ export const useWikiStore = defineStore('wiki', () => {
     pageId: string,
     baseRevNo: number,
     draftContent: string,
-    meta?: { title?: string; visibility?: PageVisibility; allowedUserIds?: string[] }
+    meta?: {
+      title?: string;
+      visibility?: PageVisibility;
+      allowedUserIds?: string[];
+      editorUserIds?: string[];
+    }
   ) {
     const result = await api.saveWikiPage(pageId, {
       baseRevNo,
@@ -431,6 +460,7 @@ export const useWikiStore = defineStore('wiki', () => {
       title: meta?.title,
       visibility: meta?.visibility,
       allowedUserIds: meta?.allowedUserIds,
+      editorUserIds: meta?.editorUserIds,
     });
     if (result.conflict) {
       return {
@@ -490,7 +520,8 @@ export const useWikiStore = defineStore('wiki', () => {
     parentId: string | null = null,
     visibility?: PageVisibility,
     allowedUserIds: string[] = [],
-    content = ''
+    content = '',
+    editorUserIds: string[] = []
   ) {
     const space = getSpace(spaceId);
     const vis = visibility ?? (space?.isPersonal ? 'private' : 'public');
@@ -500,6 +531,7 @@ export const useWikiStore = defineStore('wiki', () => {
       parentId,
       visibility: vis,
       allowedUserIds,
+      editorUserIds,
       content,
     });
     pages.value.push(page);
@@ -589,11 +621,13 @@ export const useWikiStore = defineStore('wiki', () => {
     getAccessiblePages,
     hasPendingRequest,
     requestAccess,
+    remindAccessRequest,
     loadMyAccessRequests,
     loadPendingApprovals,
     approveAccessRequest,
     rejectAccessRequest,
     getAccessRequestForPage,
+    getEditRequestForPage,
     recordPageView,
     getRecentRead,
     updatePage,

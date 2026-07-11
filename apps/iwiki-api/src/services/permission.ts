@@ -193,19 +193,23 @@ export function setPageEditors(pageId: string, userIds: string[]) {
   }
 }
 
-/** 保留创建者，并累积记录所有实际编辑过文档的用户 */
+/**
+ * 记录文档可编辑成员。
+ * - 显式传入 explicitIds（成员管理 UI 保存）：以传入列表为准（始终保留创建者与本次保存者），可移除成员；
+ * - 未传入：保持累积语义，把本次保存者记入编辑者。
+ */
 export function recordPageEditors(
   pageId: string,
   creatorId: string,
   publishingUserId: string,
   explicitIds?: string[]
 ) {
-  const existing = getPageEditorIds(pageId);
-  const merged = new Set([creatorId, publishingUserId, ...existing]);
   if (explicitIds) {
-    for (const id of explicitIds) merged.add(id);
+    setPageEditors(pageId, [...new Set([creatorId, publishingUserId, ...explicitIds])]);
+    return;
   }
-  setPageEditors(pageId, [...merged]);
+  const existing = getPageEditorIds(pageId);
+  setPageEditors(pageId, [...new Set([creatorId, publishingUserId, ...existing])]);
 }
 
 export function getPageEditorsForDisplay(

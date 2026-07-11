@@ -135,6 +135,12 @@ export const api = {
     return request<{ users: { id: string; name: string }[] }>('/auth/users');
   },
 
+  searchUsers(q: string) {
+    return request<{ users: { id: string; name: string; avatarUrl?: string }[] }>(
+      `/auth/users/search?q=${encodeURIComponent(q)}`
+    );
+  },
+
   bootstrap() {
     return request<{
       user: import('@/stores/wiki').WikiUser;
@@ -194,6 +200,7 @@ export const api = {
     parentId?: string | null;
     visibility?: string;
     allowedUserIds?: string[];
+    editorUserIds?: string[];
     content?: string;
   }) {
     return request<{ page: import('@/stores/wiki').WikiPage }>('/pages', {
@@ -296,6 +303,7 @@ export const api = {
     title?: string;
     visibility?: string;
     allowedUserIds?: string[];
+    editorUserIds?: string[];
   }) {
     const { ok, status, body: data } = await wikiCollabFetch<{
       code: number;
@@ -343,9 +351,16 @@ export const api = {
     }>(`/wiki/page/${pageId}/resolve-conflict`, { method: 'POST', body: JSON.stringify(body) });
   },
 
-  requestAccess(pageId: string) {
+  requestAccess(pageId: string, body: { type?: 'view' | 'edit'; message?: string } = {}) {
     return request<{ request: import('@/stores/wiki').AccessRequest }>(
       `/permissions/${pageId}/access-requests`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+  },
+
+  remindAccessRequest(requestId: string) {
+    return request<{ ok: boolean; sentTo: number; request: import('@/stores/wiki').AccessRequest }>(
+      `/permissions/access-requests/${requestId}/remind`,
       { method: 'POST' }
     );
   },
@@ -374,6 +389,23 @@ export const api = {
       `/permissions/access-requests/${requestId}/reject`,
       { method: 'POST' }
     );
+  },
+
+  listApiTokens() {
+    return request<{ tokens: ApiTokenInfo[] }>('/tokens');
+  },
+
+  createApiToken(name: string) {
+    return request<{ token: ApiTokenInfo & { token: string } }>('/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  revokeApiToken(tokenId: string) {
+    return request<{ ok: boolean }>(`/tokens/${encodeURIComponent(tokenId)}`, {
+      method: 'DELETE',
+    });
   },
 
   askAi(
@@ -670,6 +702,13 @@ export type RagSettingsStatus = {
   rerankModel: string;
   apiBaseUrl: string;
   indexedChunks: number;
+};
+
+export type ApiTokenInfo = {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 };
 
 export type AdminUser = {

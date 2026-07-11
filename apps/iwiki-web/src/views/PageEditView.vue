@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UserMultiSelect from '@/components/UserMultiSelect.vue';
 import { usePageEditor } from '@/composables/wiki/usePageEditor';
 
 const {
@@ -10,7 +11,9 @@ const {
   title,
   content,
   visibility,
-  allowedUsers,
+  editorMembers,
+  viewerMembers,
+  creatorId,
   draftSavedAt,
   published,
   hasDraft,
@@ -78,24 +81,40 @@ const {
         />
       </div>
 
-      <details class="edit-page__perm iwiki-surface">
-        <summary class="edit-page__perm-summary">可见性 · {{ wiki.visibilityLabel(visibility) }}</summary>
+      <details class="edit-page__perm iwiki-surface" :open="isNew">
+        <summary class="edit-page__perm-summary">
+          权限设置 · {{ wiki.visibilityLabel(visibility) }} · {{ editorMembers.length }} 名可编辑成员
+        </summary>
         <div class="edit-page__perm-body">
-          <div class="edit-page__perm-row">
-            <label v-for="opt in visibilityOptions" :key="opt" class="edit-page__radio">
-              <input v-model="visibility" type="radio" :value="opt" />
-              {{ wiki.visibilityLabel(opt) }}
-            </label>
+          <div class="edit-page__perm-group">
+            <h3 class="edit-page__perm-label">可见性</h3>
+            <div class="edit-page__perm-row">
+              <label v-for="opt in visibilityOptions" :key="opt" class="edit-page__radio">
+                <input v-model="visibility" type="radio" :value="opt" />
+                {{ wiki.visibilityLabel(opt) }}
+              </label>
+            </div>
+            <UserMultiSelect
+              v-if="visibility !== 'public'"
+              v-model="viewerMembers"
+              label="可查看成员"
+              placeholder="搜索用户名，添加可查看的成员…"
+            />
+            <p v-if="visibility === 'restricted'" class="edit-page__hint">
+              未授权用户访问时将看到申请权限入口
+            </p>
           </div>
-          <SlInput
-            v-if="visibility !== 'public'"
-            v-model="allowedUsers"
-            label="授权用户 ID（逗号分隔）"
-            placeholder="user-oauth-561"
-          />
-          <p v-if="visibility === 'restricted'" class="edit-page__hint">
-            未授权用户访问时将看到申请权限入口
-          </p>
+          <div class="edit-page__perm-group">
+            <h3 class="edit-page__perm-label">可编辑成员</h3>
+            <UserMultiSelect
+              v-model="editorMembers"
+              :locked-ids="[creatorId]"
+              placeholder="搜索用户名，添加可编辑的成员…"
+            />
+            <p class="edit-page__hint">
+              可编辑成员可直接修改本文档；其他用户可在文档页发起编辑申请，由创建者或管理员审批。
+            </p>
+          </div>
         </div>
       </details>
     </div>
@@ -260,6 +279,22 @@ const {
 .edit-page__perm-body {
   padding: 0 1.125rem 1.125rem;
   border-top: 1px solid var(--iwiki-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.edit-page__perm-group {
+  padding-top: 0.875rem;
+}
+.edit-page__perm-group + .edit-page__perm-group {
+  border-top: 1px dashed var(--iwiki-border-subtle);
+}
+.edit-page__perm-label {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--iwiki-muted-fg);
+  text-transform: none;
 }
 .edit-page__perm-row {
   display: flex;
@@ -280,5 +315,19 @@ const {
   color: var(--iwiki-muted-fg);
   margin: 0.625rem 0 0;
   line-height: 1.5;
+}
+@media (max-width: 640px) {
+  .edit-page__inner {
+    padding: 1rem 1rem 2rem;
+  }
+  .edit-page__title {
+    font-size: 1.5rem;
+  }
+  .edit-page__editor :deep(.sl-md-editor) {
+    min-height: 20rem;
+  }
+  .edit-page__editor :deep(.sl-md-editor__textarea) {
+    min-height: 16rem;
+  }
 }
 </style>

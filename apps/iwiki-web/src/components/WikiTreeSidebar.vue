@@ -410,6 +410,10 @@ function onRootContextMenu(e: MouseEvent) {
     left: 0;
     top: 0;
     z-index: 50;
+    width: min(var(--iwiki-sidebar-w), 85vw);
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
     transform: translateX(-100%);
     transition: transform 0.25s var(--iwiki-ease);
     box-shadow: var(--iwiki-shadow-lg);

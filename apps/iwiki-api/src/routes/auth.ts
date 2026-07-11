@@ -154,6 +154,19 @@ router.get('/users', authMiddleware, requirePlatformAdmin, (_req, res) => {
   res.json({ users });
 });
 
+/** 轻量用户搜索（所有登录用户可用），仅返回 id/name/avatar */
+router.get('/users/search', authMiddleware, (req, res) => {
+  const q = String(req.query.q ?? '').trim().toLowerCase();
+  const rows = db
+    .prepare('SELECT id, name, avatar_url FROM users ORDER BY name')
+    .all() as { id: string; name: string; avatar_url: string }[];
+  const users = rows
+    .filter((u) => !q || u.name.toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
+    .slice(0, 20)
+    .map((u) => ({ id: u.id, name: u.name, avatarUrl: u.avatar_url?.trim() || undefined }));
+  res.json({ users });
+});
+
 router.get('/me', (req, res) => {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) {

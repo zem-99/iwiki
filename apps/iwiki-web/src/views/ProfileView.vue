@@ -2,6 +2,7 @@
 import { useRouter } from 'vue-router';
 import AddDocButton from '@/components/AddDocButton.vue';
 import { useProfilePage } from '@/composables/wiki/useProfilePage';
+import { useApiTokens } from '@/composables/wiki/useApiTokens';
 import { useUserAvatar } from '@/composables/useUserAvatar';
 
 const router = useRouter();
@@ -9,6 +10,11 @@ const {
   wiki,
   activeTab,
   actionLoading,
+  remindLoading,
+  remindDone,
+  remindError,
+  handleRemind,
+  requestTypeLabel,
   myDocuments,
   recentRead,
   myRequests,
@@ -25,6 +31,22 @@ const {
   handleReject,
   switchTab,
 } = useProfilePage();
+
+const {
+  tokens,
+  tokensLoading,
+  tokenName,
+  createLoading,
+  createError,
+  revokeLoading,
+  createdToken,
+  showTokenModal,
+  tokenCopied,
+  handleCreateToken,
+  handleRevokeToken,
+  closeTokenModal,
+  markTokenCopied,
+} = useApiTokens();
 
 const avatarUrl = useUserAvatar();
 </script>
@@ -81,6 +103,12 @@ const avatarUrl = useUserAvatar();
             <div class="profile-access__main">
               <div class="profile-access__head">
                 <h3 class="profile-access__title">{{ req.pageTitle }}</h3>
+                <span
+                  class="profile-access__type"
+                  :class="{ 'profile-access__type--edit': req.type === 'edit' }"
+                >
+                  {{ requestTypeLabel(req.type) }}
+                </span>
                 <span class="profile-access__status" :class="statusClass(req.status)">
                   {{ statusLabel(req.status) }}
                 </span>
@@ -92,6 +120,9 @@ const avatarUrl = useUserAvatar();
                 审批人：<strong>{{ req.approverName }}</strong>
                 <span class="profile-access__time"> · {{ req.createdAt }}</span>
               </p>
+              <p v-if="remindError?.id === req.id" class="profile-access__error">
+                {{ remindError.message }}
+              </p>
             </div>
             <div class="profile-access__actions">
               <SlButton
@@ -102,6 +133,19 @@ const avatarUrl = useUserAvatar();
                 查看文档
               </SlButton>
               <template v-else-if="req.status === 'pending'">
+                <SlButton
+                  size="sm"
+                  :disabled="remindLoading === req.id"
+                  @click="handleRemind(req.id)"
+                >
+                  {{
+                    remindLoading === req.id
+                      ? '发送中…'
+                      : remindDone === req.id
+                        ? '已发送提醒'
+                        : '发送邮件提醒'
+                  }}
+                </SlButton>
                 <SlButton size="sm" variant="secondary" @click="copyText(approvalUrl(req))">
                   复制审批链接
                 </SlButton>
@@ -118,6 +162,12 @@ const avatarUrl = useUserAvatar();
             <div class="profile-access__main">
               <div class="profile-access__head">
                 <h3 class="profile-access__title">{{ req.pageTitle }}</h3>
+                <span
+                  class="profile-access__type"
+                  :class="{ 'profile-access__type--edit': req.type === 'edit' }"
+                >
+                  {{ requestTypeLabel(req.type) }}
+                </span>
                 <span class="profile-access__status profile-access__status--pending">待处理</span>
               </div>
               <p class="profile-access__meta">{{ req.spaceName }} · {{ wiki.visibilityLabel(req.pageVisibility) }}</p>
@@ -125,6 +175,7 @@ const avatarUrl = useUserAvatar();
                 申请人：<strong>{{ req.userName }}</strong>
                 <span class="profile-access__time"> · {{ req.createdAt }}</span>
               </p>
+              <p v-if="req.message" class="profile-access__message">留言：{{ req.message }}</p>
             </div>
             <div class="profile-access__actions">
               <SlButton
@@ -173,6 +224,48 @@ const avatarUrl = useUserAvatar();
       <p v-else class="iwiki-empty">还没有文档，点击右上角 + 添加</p>
     </section>
 
+    <section class="profile-section">
+      <h2 class="iwiki-section-label">API Token</h2>
+      <div class="profile-tokens iwiki-surface">
+        <p class="profile-tokens__desc">
+          用于脚本或 AI 助手调用 iWiki 开放 API（请求头 <code>Authorization: Bearer iwk_...</code>），
+          与你本人拥有相同的文档权限。使用说明见
+          <code>docs/skills/iwiki-api/SKILL.md</code>。
+        </p>
+        <form class="profile-tokens__form" @submit.prevent="handleCreateToken">
+          <SlInput
+            v-model="tokenName"
+            placeholder="Token 名称，如：Cursor 助手"
+            class="profile-tokens__input"
+          />
+          <SlButton size="sm" :disabled="createLoading || !tokenName.trim()" @click="handleCreateToken">
+            {{ createLoading ? '创建中…' : '创建 Token' }}
+          </SlButton>
+        </form>
+        <p v-if="createError" class="profile-tokens__error">{{ createError }}</p>
+        <ul v-if="tokens.length" class="profile-tokens__list">
+          <li v-for="t in tokens" :key="t.id" class="profile-tokens__item">
+            <div class="profile-tokens__info">
+              <span class="profile-tokens__name">{{ t.name }}</span>
+              <span class="profile-tokens__meta">
+                创建于 {{ t.createdAt.slice(0, 10) }} ·
+                {{ t.lastUsedAt ? `最近使用 ${t.lastUsedAt.slice(0, 10)}` : '从未使用' }}
+              </span>
+            </div>
+            <SlButton
+              size="sm"
+              variant="secondary"
+              :disabled="revokeLoading === t.id"
+              @click="handleRevokeToken(t.id)"
+            >
+              {{ revokeLoading === t.id ? '吊销中…' : '吊销' }}
+            </SlButton>
+          </li>
+        </ul>
+        <p v-else-if="!tokensLoading" class="profile-tokens__empty">暂无 Token</p>
+      </div>
+    </section>
+
     <section v-if="recentRead.length" class="profile-section">
       <h2 class="iwiki-section-label">最近阅读</h2>
       <ul class="iwiki-list">
@@ -192,6 +285,19 @@ const avatarUrl = useUserAvatar();
         </li>
       </ul>
     </section>
+
+    <SlModal :model-value="showTokenModal" title="Token 创建成功" width="480px" @update:model-value="closeTokenModal">
+      <template v-if="createdToken">
+        <p class="profile-tokens__modal-warn">
+          请立即复制并妥善保存，<strong>该 Token 只显示这一次</strong>，关闭后无法再次查看。
+        </p>
+        <SlCopyField :label="createdToken.name" :value="createdToken.token" @copy="markTokenCopied" />
+        <p v-if="tokenCopied" class="profile-tokens__modal-copied">已复制到剪贴板</p>
+      </template>
+      <template #footer>
+        <SlButton @click="closeTokenModal">我已保存</SlButton>
+      </template>
+    </SlModal>
   </div>
 </template>
 
@@ -316,6 +422,31 @@ const avatarUrl = useUserAvatar();
 .profile-access__status--pending { background: #fef3c7; color: #b45309; }
 .profile-access__status--approved { background: #ecfdf5; color: #059669; }
 .profile-access__status--rejected { background: #fef2f2; color: #dc2626; }
+.profile-access__type {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--iwiki-muted);
+  color: var(--iwiki-muted-fg);
+}
+.profile-access__type--edit {
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
+}
+.profile-access__message {
+  margin: 0.375rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  background: var(--iwiki-muted);
+  padding: 0.375rem 0.625rem;
+  border-radius: var(--iwiki-radius);
+}
+.profile-access__error {
+  margin: 0.375rem 0 0;
+  font-size: 0.75rem;
+  color: #dc2626;
+}
 .profile-access__meta {
   margin: 0 0 0.25rem;
   font-size: 0.8125rem;
@@ -381,5 +512,77 @@ const avatarUrl = useUserAvatar();
   opacity: 0;
   transition: opacity var(--iwiki-duration) var(--iwiki-ease),
               transform var(--iwiki-duration) var(--iwiki-ease);
+}
+.profile-tokens { padding: 1rem 1.125rem; }
+.profile-tokens__desc {
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  line-height: 1.6;
+}
+.profile-tokens__desc code {
+  font-size: 0.75rem;
+  background: var(--iwiki-muted);
+  padding: 0.0625rem 0.3125rem;
+  border-radius: 4px;
+}
+.profile-tokens__form {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.profile-tokens__input { flex: 1; min-width: 0; }
+.profile-tokens__error {
+  margin: 0.5rem 0 0;
+  font-size: 0.75rem;
+  color: #dc2626;
+}
+.profile-tokens__list {
+  list-style: none;
+  margin: 0.875rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.profile-tokens__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--iwiki-border-subtle);
+}
+.profile-tokens__info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.profile-tokens__name {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.profile-tokens__meta {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+}
+.profile-tokens__empty {
+  margin: 0.875rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--iwiki-muted-fg);
+}
+.profile-tokens__modal-warn {
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--iwiki-radius);
+  line-height: 1.6;
+}
+.profile-tokens__modal-copied {
+  margin: 0.5rem 0 0;
+  font-size: 0.75rem;
+  color: #059669;
 }
 </style>

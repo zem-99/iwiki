@@ -13,11 +13,15 @@ const showConfirm = ref(false);
 const submitting = ref(false);
 const error = ref('');
 const submitted = ref(false);
+const message = ref('');
 const lastRequest = ref<AccessRequest | null>(null);
+const remindState = ref<'idle' | 'sending' | 'sent'>('idle');
+const remindError = ref('');
 
 const space = computed(() => wiki.getSpace(props.page.spaceId));
 const pending = computed(() => wiki.hasPendingRequest(props.page.id));
 const existingRequest = computed(() => wiki.getAccessRequestForPage(props.page.id));
+const currentRequest = computed(() => lastRequest.value ?? existingRequest.value ?? null);
 
 const approvalFullUrl = computed(() => {
   const path = lastRequest.value?.approvalPath ?? existingRequest.value?.approvalPath;
@@ -33,13 +37,33 @@ async function confirmRequest() {
   submitting.value = true;
   error.value = '';
   try {
-    lastRequest.value = await wiki.requestAccess(props.page.id);
+    lastRequest.value = await wiki.requestAccess(props.page.id, {
+      type: 'view',
+      message: message.value.trim(),
+    });
     submitted.value = true;
     showConfirm.value = false;
   } catch (e) {
     error.value = e instanceof Error ? e.message : '申请失败';
   } finally {
     submitting.value = false;
+  }
+}
+
+async function sendRemind() {
+  const req = currentRequest.value;
+  if (!req || remindState.value === 'sending') return;
+  remindState.value = 'sending';
+  remindError.value = '';
+  try {
+    await wiki.remindAccessRequest(req.id);
+    remindState.value = 'sent';
+    setTimeout(() => {
+      remindState.value = 'idle';
+    }, 3000);
+  } catch (e) {
+    remindError.value = e instanceof Error ? e.message : '发送失败';
+    remindState.value = 'idle';
   }
 }
 
@@ -94,9 +118,18 @@ function goProfile() {
             <p class="perm-gate__link-label">审批链接（发给审批人）</p>
             <code class="perm-gate__link">{{ approvalFullUrl }}</code>
             <div class="perm-gate__link-actions">
+              <SlButton
+                v-if="currentRequest"
+                size="sm"
+                :disabled="remindState === 'sending'"
+                @click="sendRemind"
+              >
+                {{ remindState === 'sending' ? '发送中…' : remindState === 'sent' ? '已发送提醒' : '发送邮件提醒' }}
+              </SlButton>
               <SlButton size="sm" variant="secondary" @click="copyApprovalLink">复制链接</SlButton>
               <SlButton size="sm" variant="secondary" @click="goProfile">在我的查看进度</SlButton>
             </div>
+            <p v-if="remindError" class="perm-gate__remind-error">{{ remindError }}</p>
           </div>
         </template>
 
@@ -114,6 +147,12 @@ function goProfile() {
         <li><span>可见性</span><strong>{{ wiki.visibilityLabel(page.visibility) }}</strong></li>
         <li><span>审批人</span><strong>{{ page.editor }}</strong></li>
       </ul>
+      <SlTextarea
+        v-model="message"
+        label="留言（可选）"
+        placeholder="说明申请原因，便于审批人处理"
+        :rows="3"
+      />
       <SlAlert v-if="error" variant="error">{{ error }}</SlAlert>
       <template #footer>
         <SlButton variant="secondary" :disabled="submitting" @click="showConfirm = false">取消</SlButton>
@@ -238,6 +277,11 @@ function goProfile() {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+.perm-gate__remind-error {
+  margin: 0.5rem 0 0;
+  font-size: 0.75rem;
+  color: #dc2626;
 }
 .perm-gate__modal-text {
   margin: 0 0 0.75rem;

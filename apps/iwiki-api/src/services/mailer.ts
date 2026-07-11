@@ -1,0 +1,254 @@
+import nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
+import { loadEnvFile } from '../config/load-env.js';
+
+loadEnvFile();
+
+type SmtpProfile = {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+};
+
+/** 解析 smtp.163.com:465 或 smtp.qq.com:25 */
+function parseSmtpAddr(addr: string): { host: string; port: number } | null {
+  const trimmed = addr.trim();
+  if (!trimmed) return null;
+  const colon = trimmed.lastIndexOf(':');
+  if (colon > 0) {
+    const host = trimmed.slice(0, colon).trim();
+    const port = Number(trimmed.slice(colon + 1));
+    if (host && port > 0) return { host, port };
+  }
+  return { host: trimmed, port: 465 };
+}
+
+function resolveSecure(port: number, explicit?: string): boolean {
+  if (explicit !== undefined && explicit !== '') {
+    return explicit !== 'false';
+  }
+  return port === 465;
+}
+
+/** 读取一组 SMTP 配置（主账号 SMTP_EMAIL_* 或通知账号 SMTP_NOTICE_*） */
+function loadSmtpProfile(kind: 'primary' | 'notice'): SmtpProfile | null {
+  const isPrimary = kind === 'primary';
+  const user =
+    (isPrimary ? process.env.SMTP_EMAIL_USERNAME : process.env.SMTP_NOTICE_EMAIL_USERNAME) ??
+    (isPrimary ? process.env.SMTP_USER : '') ??
+    '';
+  const pass =
+    (isPrimary ? process.env.SMTP_EMAIL_PASSWORD : process.env.SMTP_NOTICE_EMAIL_PASSWORD) ??
+    (isPrimary ? process.env.SMTP_PASS : '') ??
+    '';
+  const addr = (isPrimary ? process.env.SMTP_ADDR : process.env.SMTP_NOTICE_ADDR) ?? '';
+  const hostEnv = (isPrimary ? process.env.SMTP_HOST : process.env.SMTP_NOTICE_HOST) ?? '';
+  const parsed = parseSmtpAddr(addr);
+  const host = hostEnv || parsed?.host || '';
+  const port =
+    (isPrimary && process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : 0) ||
+    parsed?.port ||
+    465;
+  const from =
+    (isPrimary ? process.env.SMTP_FROM : process.env.SMTP_NOTICE_FROM) ?? user;
+  if (!host || !user || !pass) return null;
+  return {
+    host,
+    port,
+    secure: resolveSecure(port, isPrimary ? process.env.SMTP_SECURE : process.env.SMTP_NOTICE_SECURE),
+    user,
+    pass,
+    from,
+  };
+}
+
+const primaryProfile = loadSmtpProfile('primary');
+const noticeProfile = loadSmtpProfile('notice');
+const activeProfile = primaryProfile ?? noticeProfile;
+
+export const mailConfig = {
+  host: activeProfile?.host ?? '',
+  port: activeProfile?.port ?? 465,
+  secure: activeProfile?.secure ?? true,
+  user: activeProfile?.user ?? '',
+  pass: activeProfile?.pass ?? '',
+  from: activeProfile?.from ?? '',
+  /** 生成邮件中前端链接，如生产 https://ssemarket.cn/iwiki、本地 http://localhost:5173 */
+  publicWebUrl: (process.env.PUBLIC_WEB_URL ?? 'http://localhost:5173').replace(/\/$/, ''),
+  /** 生成邮件中后端一键审批链接，默认与 PUBLIC_API_URL / 本地 3001 对应 */
+  publicApiUrl: (process.env.PUBLIC_API_URL ?? 'http://localhost:3001').replace(/\/$/, ''),
+};
+
+export function isMailConfigured(): boolean {
+  return Boolean(activeProfile?.host && activeProfile.user && activeProfile.pass && activeProfile.from);
+}
+
+const transporters = new Map<'primary' | 'notice', Transporter>();
+
+function getTransporter(kind: 'primary' | 'notice' = 'primary'): Transporter {
+  const profile = kind === 'primary' ? primaryProfile : noticeProfile;
+  const key = profile === primaryProfile ? 'primary' : 'notice';
+  const resolved = profile ?? activeProfile;
+  if (!resolved) {
+    throw new Error('未配置邮件服务');
+  }
+  const cacheKey = profile ? key : (primaryProfile ? 'primary' : 'notice');
+  let transporter = transporters.get(cacheKey);
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: resolved.host,
+      port: resolved.port,
+      secure: resolved.secure,
+      auth: { user: resolved.user, pass: resolved.pass },
+      ...(resolved.port === 25 || resolved.port === 587
+        ? { requireTLS: !resolved.secure }
+        : {}),
+    });
+    transporters.set(cacheKey, transporter);
+  }
+  return transporter;
+}
+
+/** 审批提醒发给审批人：优先主账号；审批结果通知申请人：优先通知账号，否则主账号 */
+function pickTransporterFor(kind: 'approval' | 'result'): Transporter {
+  if (kind === 'result' && noticeProfile) {
+    return getTransporter('notice');
+  }
+  return getTransporter(primaryProfile ? 'primary' : 'notice');
+}
+
+function fromAddress(profile: SmtpProfile): string {
+  return `"iWiki" <${profile.from}>`;
+}
+
+export async function sendMail(
+  to: string | string[],
+  subject: string,
+  html: string,
+  options: { kind?: 'approval' | 'result' } = {}
+) {
+  if (!isMailConfigured()) {
+    throw new Error('未配置邮件服务');
+  }
+  const recipients = (Array.isArray(to) ? to : [to]).filter(Boolean);
+  if (!recipients.length) return;
+  const kind = options.kind ?? 'approval';
+  const profile =
+    kind === 'result' && noticeProfile
+      ? noticeProfile
+      : primaryProfile ?? noticeProfile!;
+  await pickTransporterFor(kind).sendMail({
+    from: fromAddress(profile),
+    to: recipients.join(', '),
+    subject,
+    html,
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const REQUEST_TYPE_LABEL: Record<string, string> = { view: '查看', edit: '编辑' };
+
+export type ApprovalMailData = {
+  applicantName: string;
+  pageTitle: string;
+  requestType: string;
+  message: string;
+  createdAt: string;
+  approveUrl: string;
+  rejectUrl: string;
+  detailUrl: string;
+};
+
+function mailShell(title: string, bodyHtml: string): string {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:24px;background:#f3f4f6;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
+    <div style="padding:20px 28px;background:#1d4ed8;color:#ffffff;">
+      <div style="font-size:13px;opacity:.85;letter-spacing:.05em;">iWiki · 软工学院知识库</div>
+      <div style="font-size:18px;font-weight:700;margin-top:4px;">${escapeHtml(title)}</div>
+    </div>
+    <div style="padding:24px 28px;color:#111827;font-size:14px;line-height:1.7;">
+      ${bodyHtml}
+    </div>
+    <div style="padding:14px 28px;background:#f9fafb;border-top:1px solid #e5e7eb;color:#9ca3af;font-size:12px;">
+      此邮件由 iWiki 系统自动发送，请勿直接回复。
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+function infoTable(rows: [string, string][]): string {
+  const tr = rows
+    .map(
+      ([k, v]) => `<tr>
+        <td style="padding:6px 12px 6px 0;color:#6b7280;white-space:nowrap;vertical-align:top;">${escapeHtml(k)}</td>
+        <td style="padding:6px 0;color:#111827;">${escapeHtml(v)}</td>
+      </tr>`
+    )
+    .join('');
+  return `<table style="border-collapse:collapse;margin:12px 0;font-size:14px;">${tr}</table>`;
+}
+
+/** 审批请求邮件（发给文档创建人 / 平台管理员） */
+export function buildApprovalRequestMail(data: ApprovalMailData): { subject: string; html: string } {
+  const typeLabel = REQUEST_TYPE_LABEL[data.requestType] ?? data.requestType;
+  const subject = `[iWiki] ${data.applicantName} 申请${typeLabel}权限：${data.pageTitle}`;
+  const rows: [string, string][] = [
+    ['申请人', data.applicantName],
+    ['文档', data.pageTitle],
+    ['申请类型', `${typeLabel}权限`],
+    ['申请时间', data.createdAt],
+  ];
+  if (data.message.trim()) rows.push(['留言', data.message.trim()]);
+
+  const body = `
+    <p style="margin:0 0 4px;"><strong>${escapeHtml(data.applicantName)}</strong> 请求获得文档的<strong>${escapeHtml(typeLabel)}权限</strong>，等待你的审批。</p>
+    ${infoTable(rows)}
+    <div style="margin:20px 0 8px;">
+      <a href="${data.approveUrl}" style="display:inline-block;padding:10px 28px;background:#059669;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;margin-right:12px;">通过</a>
+      <a href="${data.rejectUrl}" style="display:inline-block;padding:10px 28px;background:#dc2626;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">拒绝</a>
+    </div>
+    <p style="margin:16px 0 0;color:#6b7280;font-size:12px;">
+      按钮 72 小时内有效，点击后无需登录即可完成审批；也可以登录 iWiki 在
+      <a href="${data.detailUrl}" style="color:#1d4ed8;">「待我审批」</a>中处理。
+    </p>`;
+  return { subject, html: mailShell('权限申请待审批', body) };
+}
+
+/** 审批结果邮件（发给申请人） */
+export function buildApprovalResultMail(data: {
+  applicantName: string;
+  pageTitle: string;
+  requestType: string;
+  approved: boolean;
+  pageUrl: string;
+}): { subject: string; html: string } {
+  const typeLabel = REQUEST_TYPE_LABEL[data.requestType] ?? data.requestType;
+  const verdict = data.approved ? '已通过' : '已被拒绝';
+  const subject = `[iWiki] 你的${typeLabel}权限申请${verdict}：${data.pageTitle}`;
+  const body = `
+    <p style="margin:0 0 4px;">${escapeHtml(data.applicantName)}，你好：</p>
+    <p style="margin:0 0 4px;">你对文档 <strong>${escapeHtml(data.pageTitle)}</strong> 的<strong>${escapeHtml(typeLabel)}权限</strong>申请
+      <strong style="color:${data.approved ? '#059669' : '#dc2626'};">${verdict}</strong>。</p>
+    ${
+      data.approved
+        ? `<div style="margin:20px 0 8px;">
+             <a href="${data.pageUrl}" style="display:inline-block;padding:10px 28px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">打开文档</a>
+           </div>`
+        : `<p style="margin:12px 0 0;color:#6b7280;">如有疑问可联系文档创建人。</p>`
+    }`;
+  return { subject, html: mailShell(`权限申请${verdict}`, body) };
+}

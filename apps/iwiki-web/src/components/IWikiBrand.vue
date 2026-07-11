@@ -26,6 +26,7 @@ defineProps<{ onBlue?: boolean }>();
   gap: 0.625rem;
   text-decoration: none;
   flex-shrink: 0;
+  min-width: 0;
 }
 .iwiki-brand__logo {
   width: 2rem;
@@ -40,7 +41,14 @@ defineProps<{ onBlue?: boolean }>();
   font-family: 'Plus Jakarta Sans', 'Noto Sans SC', sans-serif;
   line-height: 1;
   letter-spacing: -0.04em;
+  white-space: nowrap;
 }
+/*
+ * background-clip: text 只在元素自身盒子内绘制背景，
+ * 斜体 i 的字形会外扩超出 inline box，超出部分没有渐变可显示，
+ * 视觉上像被 logo / 后面的 "Wiki" 遮挡。
+ * 用 padding 把绘制区域撑大到覆盖字形，再用负 margin 收回占位。
+ */
 .iwiki-brand__i {
   font-size: 1.375rem;
   font-weight: 800;
@@ -49,7 +57,8 @@ defineProps<{ onBlue?: boolean }>();
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  margin-right: -1px;
+  padding: 0.1em 0.16em 0.1em 0.06em;
+  margin: -0.1em -0.14em -0.1em -0.06em;
 }
 .iwiki-brand__wiki {
   font-size: 1.25rem;
@@ -58,6 +67,8 @@ defineProps<{ onBlue?: boolean }>();
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  padding: 0.1em 0.08em 0.1em 0.04em;
+  margin: -0.1em -0.08em -0.1em -0.04em;
 }
 .iwiki-brand--on-blue .iwiki-brand__i,
 .iwiki-brand--on-blue .iwiki-brand__wiki {

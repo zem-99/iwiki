@@ -126,6 +126,52 @@ export function initSchema() {
   ensurePageEditorsTable();
   ensurePageRagChunksTable();
   ensureWikiCollabTables();
+  ensureAccessRequestColumns();
+  ensureEmailActionTokensTable();
+  ensureApiTokensTable();
+}
+
+function ensureApiTokensTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS api_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
+  `);
+}
+
+function ensureAccessRequestColumns() {
+  const cols = db.prepare('PRAGMA table_info(access_requests)').all() as { name: string }[];
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('type')) {
+    db.exec(`ALTER TABLE access_requests ADD COLUMN type TEXT NOT NULL DEFAULT 'view'`);
+  }
+  if (!names.has('message')) {
+    db.exec(`ALTER TABLE access_requests ADD COLUMN message TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!names.has('last_notified_at')) {
+    db.exec(`ALTER TABLE access_requests ADD COLUMN last_notified_at TEXT`);
+  }
+}
+
+function ensureEmailActionTokensTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS email_action_tokens (
+      token_hash TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL REFERENCES access_requests(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_email_action_tokens_request ON email_action_tokens(request_id);
+  `);
 }
 
 function ensureWikiCollabTables() {
@@ -185,6 +231,14 @@ function ensurePageRagChunksTable() {
     );
     CREATE INDEX IF NOT EXISTS idx_page_rag_chunks_page ON page_rag_chunks(page_id);
   `);
+  const cols = db.prepare('PRAGMA table_info(page_rag_chunks)').all() as { name: string }[];
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('heading')) {
+    db.exec(`ALTER TABLE page_rag_chunks ADD COLUMN heading TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!names.has('chunk_version')) {
+    db.exec(`ALTER TABLE page_rag_chunks ADD COLUMN chunk_version INTEGER NOT NULL DEFAULT 1`);
+  }
 }
 
 function ensurePageEditorsTable() {
@@ -270,6 +324,8 @@ export function resetDatabase() {
   db.exec('PRAGMA foreign_keys = OFF');
   const tables = [
     'page_views',
+    'api_tokens',
+    'email_action_tokens',
     'access_grants',
     'access_requests',
     'page_drafts',

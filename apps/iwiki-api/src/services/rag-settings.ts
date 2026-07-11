@@ -1,4 +1,5 @@
 import { db } from '../db/init.js';
+import { RAG_CHUNK_VERSION } from './rag-chunk.js';
 
 const KEY_API = 'siliconflow_api_key';
 const KEY_EMBEDDING_MODEL = 'rag_embedding_model';
@@ -63,6 +64,9 @@ export function getRagSettingsForAdmin() {
   const fromEnv = isSiliconFlowEnvLocked();
   const apiKey = getSiliconFlowApiKey();
   const chunkCount = db.prepare('SELECT COUNT(*) as c FROM page_rag_chunks').get() as { c: number };
+  const staleCount = db
+    .prepare('SELECT COUNT(*) as c FROM page_rag_chunks WHERE chunk_version < ?')
+    .get(RAG_CHUNK_VERSION) as { c: number };
 
   return {
     configured: Boolean(apiKey),
@@ -73,6 +77,9 @@ export function getRagSettingsForAdmin() {
     rerankModel: getRerankModel(),
     apiBaseUrl: SILICONFLOW_API_BASE,
     indexedChunks: chunkCount.c,
+    chunkVersion: RAG_CHUNK_VERSION,
+    staleChunks: staleCount.c,
+    needsReindex: staleCount.c > 0,
   };
 }
 

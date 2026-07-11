@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import DocNavPanel from '@/components/DocNavPanel.vue';
+import EditRequestButton from '@/components/EditRequestButton.vue';
 import PermissionGate from '@/components/PermissionGate.vue';
 import { usePageReader } from '@/composables/wiki/usePageReader';
 import { formatPageEditorsSummary } from '@/utils/page-editors';
@@ -84,6 +85,7 @@ function openEditorsModal() {
           >
             编辑
           </SlButton>
+          <EditRequestButton v-else :page="page" class="doc-article__edit" />
         </header>
 
         <div class="doc-article__body iwiki-prose">
@@ -234,5 +236,13 @@ function openEditorsModal() {
     align-items: stretch;
   }
   .doc-article__edit { align-self: flex-start; }
+  /* 宽表格/代码块等在窄屏内横向滚动，不撑破页面 */
+  .doc-article { min-width: 0; }
+  .doc-article__body { overflow-x: auto; }
+}
+@media (max-width: 640px) {
+  .doc-page__scroll { padding: 1.25rem 1rem 4rem; }
+  .doc-article__title { font-size: 1.375rem; }
+  .doc-article__breadcrumb { margin-bottom: 1rem; }
 }
 </style>

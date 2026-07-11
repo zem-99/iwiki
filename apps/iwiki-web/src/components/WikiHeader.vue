@@ -276,4 +276,13 @@ function logout() {
   .wiki-header__username { display: none; }
   .wiki-header__menu-btn { display: flex; }
 }
+@media (max-width: 640px) {
+  .wiki-header__inner {
+    gap: 0.5rem;
+    padding: 0 0.75rem;
+  }
+  .wiki-header__mobile-link {
+    padding: 0.75rem;
+  }
+}
 </style>

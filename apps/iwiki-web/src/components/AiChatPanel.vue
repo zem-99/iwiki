@@ -47,6 +47,10 @@ const historyRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 const stickToBottom = ref(true);
 let scrollRaf = 0;
+/** 流式期间节流后的 markdown 文本，避免每个 chunk 都全量重渲染 */
+const streamingDisplay = ref('');
+let streamRenderTimer: number | null = null;
+let pendingStreamContent = '';
 const abortRef = ref<AbortController | null>(null);
 const aiAvailable = ref<boolean | null>(null);
 const thinkingExpanded = ref<Record<string, boolean>>({});
@@ -229,6 +233,25 @@ function scrollToBottom(force = false) {
   });
 }
 
+const STREAM_RENDER_INTERVAL = 120;
+
+function queueStreamRender(content: string) {
+  pendingStreamContent = content;
+  if (streamRenderTimer !== null) return;
+  streamRenderTimer = window.setTimeout(() => {
+    streamRenderTimer = null;
+    streamingDisplay.value = pendingStreamContent;
+  }, STREAM_RENDER_INTERVAL);
+}
+
+function flushStreamRender() {
+  if (streamRenderTimer !== null) {
+    window.clearTimeout(streamRenderTimer);
+    streamRenderTimer = null;
+  }
+  streamingDisplay.value = pendingStreamContent;
+}
+
 watch(
   () => wiki.currentUser.id,
   (id) => {
@@ -279,7 +302,8 @@ watch(
   () => {
     const last = messages.value.at(-1);
     if (!last || last.role !== 'assistant') return 0;
-    return (last.content?.length ?? 0) + (last.thinking?.length ?? 0);
+    // 跟随实际渲染出的内容（节流后）滚动，而不是每个 chunk 都滚一次
+    return streamingDisplay.value.length + (last.thinking?.length ?? 0);
   },
   () => {
     if (streaming.value) scrollToBottom();
@@ -313,6 +337,8 @@ async function send() {
   persistHomeChatIfNeeded();
 
   streaming.value = true;
+  streamingDisplay.value = '';
+  pendingStreamContent = '';
   abortRef.value?.abort();
   const controller = new AbortController();
   abortRef.value = controller;
@@ -338,6 +364,8 @@ async function send() {
             thinkingExpanded.value[assistantId] = false;
           }
           appendToMessage(assistantId, 'content', content);
+          const updated = findMessage(assistantId);
+          if (updated) queueStreamRender(updated.content);
         },
         onThinking(content) {
           appendToMessage(assistantId, 'thinking', content);
@@ -355,6 +383,7 @@ async function send() {
       appendMessage({ id: `err-${Date.now()}`, role: 'assistant', content: errText });
     }
   } finally {
+    flushStreamRender();
     const msg = findMessage(assistantId);
     if (msg) {
       msg.streaming = false;
@@ -365,7 +394,10 @@ async function send() {
     streaming.value = false;
     abortRef.value = null;
     persistHomeChatIfNeeded();
-    nextTick(() => inputRef.value?.focus());
+    nextTick(() => {
+      scrollToBottom();
+      inputRef.value?.focus();
+    });
   }
 }
 
@@ -432,6 +464,11 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('mousedown', onDocumentPointerDown, true);
+  if (streamRenderTimer !== null) {
+    window.clearTimeout(streamRenderTimer);
+    streamRenderTimer = null;
+  }
+  cancelAnimationFrame(scrollRaf);
 });
 </script>
 
@@ -463,6 +500,7 @@ onUnmounted(() => {
       'ai-panel--hero': isHero,
       'ai-panel--hero-chatting': heroChatting,
       'ai-panel--float': isFloat,
+      'ai-panel--chatting': showHistory,
     }"
   >
     <button
@@ -642,8 +680,8 @@ onUnmounted(() => {
 
                 <div v-if="msg.content" class="ai-msg__bubble">
                   <SlMarkdownView
-                    v-if="msg.role === 'assistant' && !msg.streaming"
-                    :content="msg.content"
+                    v-if="msg.role === 'assistant'"
+                    :content="msg.streaming && streaming ? streamingDisplay : msg.content"
                     class="ai-msg__markdown"
                   />
                   <span v-else class="ai-msg__text">{{ msg.content }}</span>
@@ -775,11 +813,16 @@ onUnmounted(() => {
   flex-direction: column;
   animation: ai-float-in 0.25s var(--iwiki-ease);
 }
+.ai-panel--float.ai-panel--chatting {
+  /* 有对话时固定面板高度，避免流式输出把面板一点点撑高 */
+  height: min(36rem, calc(100vh - 5rem));
+}
 .ai-panel--float .ai-panel__body {
   flex: 1;
   min-height: 0;
 }
 .ai-panel--float .ai-panel__history {
+  height: auto;
   max-height: none;
   flex: 1;
 }
@@ -1016,11 +1059,13 @@ onUnmounted(() => {
 .ai-panel__history {
   flex: 1;
   min-height: 0;
-  max-height: 22rem;
+  /* 固定高度：流式期间内容增长只在容器内滚动，不再把页面撑开导致抖动 */
+  height: 22rem;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scroll-behavior: auto;
+  scrollbar-gutter: stable;
   padding: 1rem;
   display: flex;
   flex-direction: column;
@@ -1038,22 +1083,21 @@ onUnmounted(() => {
   font-size: 0.75rem;
 }
 .ai-panel--hero .ai-panel__history {
-  max-height: 24rem;
+  height: 24rem;
 }
+/* 仅淡入淡出，去掉 max-height 动画避免流式期间高度跳变 */
 .ai-history-enter-active,
 .ai-history-leave-active {
-  transition: opacity 0.22s var(--iwiki-ease), max-height 0.28s var(--iwiki-ease);
+  transition: opacity 0.22s var(--iwiki-ease);
   overflow: hidden;
 }
 .ai-history-enter-from,
 .ai-history-leave-to {
   opacity: 0;
-  max-height: 0;
 }
 .ai-history-enter-to,
 .ai-history-leave-from {
   opacity: 1;
-  max-height: 28rem;
 }
 
 .ai-msg {
@@ -1384,6 +1428,42 @@ onUnmounted(() => {
 @media (max-width: 640px) {
   .ai-panel__compact-hint { display: none; }
   .ai-panel__hint { display: none; }
-  .ai-panel--float { width: calc(100vw - 1.5rem); right: 0.75rem; bottom: 0.75rem; }
+  /* 手机上浮动面板改为底部全宽抽屉，接近全屏，避免窄小难用 */
+  .ai-panel--float {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: none;
+    max-height: calc(100vh - 3rem);
+    max-height: calc(100dvh - 3rem);
+    border-radius: var(--iwiki-radius-lg) var(--iwiki-radius-lg) 0 0;
+  }
+  .ai-panel--float.ai-panel--chatting {
+    height: calc(100vh - 3rem);
+    height: calc(100dvh - 3rem);
+  }
+  .ai-panel__history {
+    height: 18rem;
+    padding: 0.875rem 0.75rem;
+  }
+  .ai-panel--hero .ai-panel__history {
+    height: 20rem;
+  }
+  .ai-panel--float .ai-panel__history {
+    height: auto;
+  }
+  .ai-panel__composer {
+    padding: 0.75rem 0.75rem 0.875rem;
+  }
+  .ai-panel__composer-tip { display: none; }
+  .ai-msg__body {
+    max-width: 100%;
+  }
+  .ai-float-trigger {
+    right: 1rem;
+    bottom: 1rem;
+    padding: 0.75rem 1rem 0.75rem 0.875rem;
+  }
 }
 </style>

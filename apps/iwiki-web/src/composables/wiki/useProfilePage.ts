@@ -16,6 +16,9 @@ export function useProfilePage() {
     route.query.tab === 'approvals' ? 'approvals' : 'requests'
   );
   const actionLoading = ref<string | null>(null);
+  const remindLoading = ref<string | null>(null);
+  const remindDone = ref<string | null>(null);
+  const remindError = ref<{ id: string; message: string } | null>(null);
 
   const myDocuments = computed(() => wiki.getMyDocuments());
   const recentRead = computed(() => wiki.getRecentRead(5));
@@ -73,6 +76,30 @@ export function useProfilePage() {
     }
   }
 
+  async function handleRemind(requestId: string) {
+    if (remindLoading.value) return;
+    remindLoading.value = requestId;
+    remindError.value = null;
+    try {
+      await wiki.remindAccessRequest(requestId);
+      remindDone.value = requestId;
+      setTimeout(() => {
+        if (remindDone.value === requestId) remindDone.value = null;
+      }, 3000);
+    } catch (e) {
+      remindError.value = {
+        id: requestId,
+        message: e instanceof Error ? e.message : '发送失败',
+      };
+    } finally {
+      remindLoading.value = null;
+    }
+  }
+
+  function requestTypeLabel(type: string) {
+    return type === 'edit' ? '编辑' : '查看';
+  }
+
   function switchTab(tab: 'requests' | 'approvals') {
     activeTab.value = tab;
     router.replace({ name: 'profile', query: { tab } });
@@ -90,6 +117,11 @@ export function useProfilePage() {
     wiki,
     activeTab,
     actionLoading,
+    remindLoading,
+    remindDone,
+    remindError,
+    handleRemind,
+    requestTypeLabel,
     myDocuments,
     recentRead,
     myRequests,

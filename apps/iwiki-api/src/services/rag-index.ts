@@ -1,7 +1,7 @@
 import { nanoid } from 'nanoid';
 import { db } from '../db/init.js';
 import { mapPage } from './permission.js';
-import { buildChunkTexts } from './rag-chunk.js';
+import { buildPageChunks, RAG_CHUNK_VERSION } from './rag-chunk.js';
 import { isRagVectorConfigured } from './rag-settings.js';
 import { createEmbeddings } from './siliconflow.js';
 
@@ -13,6 +13,8 @@ export type RagChunkRow = {
   text: string;
   embedding: string;
   updated_at: string;
+  heading: string;
+  chunk_version: number;
 };
 
 export type StoredRagChunk = {
@@ -21,6 +23,8 @@ export type StoredRagChunk = {
   chunkIndex: number;
   title: string;
   text: string;
+  heading: string;
+  chunkVersion: number;
   embedding: number[];
 };
 
@@ -43,18 +47,18 @@ export async function indexPage(pageId: string, title: string, content: string):
 
   if (!isRagVectorConfigured()) return 0;
 
-  const chunkTexts = buildChunkTexts(title, content);
-  if (!chunkTexts.length) return 0;
+  const chunks = buildPageChunks(title, content);
+  if (!chunks.length) return 0;
 
   const now = new Date().toISOString();
   let indexed = 0;
 
-  for (let start = 0; start < chunkTexts.length; start += EMBED_BATCH) {
-    const batch = chunkTexts.slice(start, start + EMBED_BATCH);
-    const vectors = await createEmbeddings(batch);
+  for (let start = 0; start < chunks.length; start += EMBED_BATCH) {
+    const batch = chunks.slice(start, start + EMBED_BATCH);
+    const vectors = await createEmbeddings(batch.map((c) => c.embedText));
     const insert = db.prepare(
-      `INSERT INTO page_rag_chunks (id, page_id, chunk_index, title, text, embedding, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO page_rag_chunks (id, page_id, chunk_index, title, text, embedding, updated_at, heading, chunk_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     for (let i = 0; i < batch.length; i++) {
@@ -64,9 +68,11 @@ export async function indexPage(pageId: string, title: string, content: string):
         pageId,
         chunkIndex,
         title,
-        batch[i]!,
+        batch[i]!.text,
         JSON.stringify(vectors[i] ?? []),
-        now
+        now,
+        batch[i]!.heading,
+        RAG_CHUNK_VERSION
       );
       indexed += 1;
     }
@@ -102,6 +108,14 @@ export async function reindexAllPages(): Promise<{ pages: number; chunks: number
   return { pages: rows.length, chunks };
 }
 
+/** 分块策略版本低于当前版本的旧索引块数量（>0 说明需要重建全部索引） */
+export function countStaleChunks(): number {
+  const row = db
+    .prepare('SELECT COUNT(*) as c FROM page_rag_chunks WHERE chunk_version < ?')
+    .get(RAG_CHUNK_VERSION) as { c: number };
+  return row.c;
+}
+
 export function loadChunksForPages(pageIds: string[]): StoredRagChunk[] {
   if (!pageIds.length) return [];
 
@@ -117,6 +131,8 @@ export function loadChunksForPages(pageIds: string[]): StoredRagChunk[] {
       chunkIndex: row.chunk_index,
       title: row.title,
       text: row.text,
+      heading: row.heading ?? '',
+      chunkVersion: row.chunk_version ?? 1,
       embedding: parseEmbedding(row.embedding),
     }))
     .filter((row) => row.embedding.length > 0);

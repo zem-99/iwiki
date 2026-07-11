@@ -6,6 +6,7 @@ import {
   mapPage,
   mapSpace,
 } from './permission.js';
+import { buildContextPrefix, chunkMarkdownStructured } from './rag-chunk.js';
 import {
   cosineSimilarity,
   getPageMapForIds,
@@ -14,9 +15,30 @@ import {
 import { isRagVectorConfigured } from './rag-settings.js';
 import { createEmbeddings, rerankDocuments } from './siliconflow.js';
 
+/** 向量粗排候选数 */
+const VECTOR_TOP_K = 24;
+/** 关键词粗排候选数 */
+const KEYWORD_TOP_K = 24;
+/** RRF 融合后送入 rerank 的候选数 */
+const RERANK_CANDIDATES = 24;
+/** rerank 保留数上限 */
+const RERANK_TOP_N = 8;
+/** rerank 相关性阈值，低于该值的片段丢弃（宁缺毋滥） */
+const RERANK_MIN_SCORE = 0.3;
+/** RRF 常数 */
+const RRF_K = 60;
+/** 单个上下文块的最大字符数 */
+const CONTEXT_BLOCK_MAX = 1600;
+
 export function excerpt(content: string, max = 400): string {
-  const plain = content.replace(/[#*`[\]()>-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const plain = content.replace(/[#*`[\]()>|-]/g, ' ').replace(/\s+/g, ' ').trim();
   return plain.length > max ? `${plain.slice(0, max)}…` : plain;
+}
+
+/** 保留原始 Markdown 的截断（供上下文块使用，不破坏代码/表格） */
+function clipText(text: string, max: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max)}…` : trimmed;
 }
 
 export function getAccessiblePages(userId: string) {
@@ -34,15 +56,72 @@ export function getAccessiblePages(userId: string) {
 function tokenize(text: string): string[] {
   const lower = text.toLowerCase();
   const latin = lower.match(/[a-z0-9]{2,}/g) ?? [];
-  const cjk = lower.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
-  const cjkBigrams: string[] = [];
+  const cjk = lower.match(/[\u4e00-\u9fff]+/g) ?? [];
+  const cjkTokens: string[] = [];
   for (const seg of cjk) {
-    for (let i = 0; i < seg.length - 1; i++) {
-      cjkBigrams.push(seg.slice(i, i + 2));
+    if (seg.length <= 2) {
+      cjkTokens.push(seg);
+      continue;
     }
-    if (seg.length === 1) cjkBigrams.push(seg);
+    for (let i = 0; i < seg.length - 1; i++) {
+      cjkTokens.push(seg.slice(i, i + 2));
+    }
   }
-  return [...new Set([...latin, ...cjk, ...cjkBigrams])];
+  return [...new Set([...latin, ...cjkTokens])];
+}
+
+function countOccurrences(hay: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let pos = hay.indexOf(needle);
+  while (pos !== -1) {
+    count += 1;
+    pos = hay.indexOf(needle, pos + needle.length);
+  }
+  return count;
+}
+
+type ScorableChunk = {
+  pageId: string;
+  chunkIndex: number;
+  title: string;
+  heading: string;
+  text: string;
+};
+
+/** BM25 风格的关键词打分（字符级长度归一，中文按 bigram 命中） */
+function bm25Scores(chunks: ScorableChunk[], tokens: string[]): number[] {
+  const n = chunks.length;
+  if (!n || !tokens.length) return new Array(n).fill(0);
+
+  const K1 = 1.2;
+  const B = 0.75;
+  const lowered = chunks.map((c) => ({
+    text: c.text.toLowerCase(),
+    title: c.title.toLowerCase(),
+    heading: c.heading.toLowerCase(),
+  }));
+  const avgLen = lowered.reduce((s, c) => s + c.text.length, 0) / n || 1;
+
+  const scores = new Array<number>(n).fill(0);
+  for (const token of tokens) {
+    const tfs = lowered.map((c) => countOccurrences(c.text, token));
+    const df = tfs.filter((tf) => tf > 0).length;
+    if (!df) continue;
+    const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5));
+
+    for (let i = 0; i < n; i++) {
+      const tf = tfs[i]!;
+      if (tf > 0) {
+        const norm = tf / (tf + K1 * (1 - B + (B * lowered[i]!.text.length) / avgLen));
+        scores[i] += idf * norm * (K1 + 1);
+      }
+      // 标题 / 章节命中加权
+      if (lowered[i]!.title.includes(token)) scores[i] += idf * 1.5;
+      if (lowered[i]!.heading.includes(token)) scores[i] += idf * 0.8;
+    }
+  }
+  return scores;
 }
 
 function scorePage(page: ReturnType<typeof mapPage>, tokens: string[]) {
@@ -62,6 +141,12 @@ export type RagCitation = {
   spaceId: string;
   title: string;
   excerpt: string;
+  /** 命中片段所在章节路径（可空） */
+  heading?: string;
+  /** 检索相关性分数（vector 模式为 rerank 分，keyword 模式为归一化关键词分） */
+  score?: number;
+  /** 该引用在 prompt 中的来源编号（与回答中 [n] 对应） */
+  sourceIndex?: number;
 };
 
 export type RagRetrieveResult = {
@@ -71,20 +156,107 @@ export type RagRetrieveResult = {
   mode: 'vector' | 'keyword';
 };
 
-function buildResultFromPages(
-  pages: ReturnType<typeof mapPage>[],
-  mode: 'vector' | 'keyword'
-): RagRetrieveResult {
-  const citations = pages.map((page) => ({
-    pageId: page.id,
-    spaceId: page.spaceId,
-    title: page.title,
-    excerpt: excerpt(page.content, 120),
-  }));
+type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
-  const contextBlocks = pages.map(
-    (page) => `### ${page.title} (id: ${page.id})\n${excerpt(page.content, 900)}`
-  );
+type RetrieveOptions = {
+  scope?: 'global' | 'document';
+  pageId?: string;
+  searchQuery?: string;
+  history?: ChatTurn[];
+};
+
+/** 问题过短时拼接最近的用户提问，补全指代上下文 */
+function buildRetrievalQuery(question: string, options: RetrieveOptions): string {
+  const base = [question, options.searchQuery].filter(Boolean).join(' ').trim();
+  if (question.trim().length >= 12 || !options.history?.length) return base;
+
+  const priorUserTurns = options.history
+    .filter((m) => m.role === 'user' && m.content.trim())
+    .slice(-2)
+    .map((m) => m.content.trim().slice(0, 200));
+  return priorUserTurns.length ? [...priorUserTurns, base].join('\n') : base;
+}
+
+type PickedChunk = ScorableChunk & { score: number };
+
+/**
+ * 组装最终结果：同页相邻块合并 → 按分数排序 → 生成带来源编号的上下文块和引用
+ */
+function buildResultFromChunks(
+  picked: PickedChunk[],
+  mode: 'vector' | 'keyword'
+): Pick<RagRetrieveResult, 'citations' | 'contextBlocks' | 'mode'> {
+  // 同一文档内 chunkIndex 相邻（差 ≤ 1）的块合并
+  const byPage = new Map<string, PickedChunk[]>();
+  for (const c of picked) {
+    const list = byPage.get(c.pageId) ?? [];
+    list.push(c);
+    byPage.set(c.pageId, list);
+  }
+
+  type Group = {
+    pageId: string;
+    title: string;
+    heading: string;
+    text: string;
+    score: number;
+  };
+  const groups: Group[] = [];
+
+  for (const list of byPage.values()) {
+    list.sort((a, b) => a.chunkIndex - b.chunkIndex);
+    let current: (Group & { lastIndex: number }) | null = null;
+    for (const c of list) {
+      if (current && c.chunkIndex - current.lastIndex <= 1) {
+        current.text = `${current.text}\n\n${c.text}`;
+        current.score = Math.max(current.score, c.score);
+        current.lastIndex = c.chunkIndex;
+      } else {
+        if (current) groups.push(current);
+        current = {
+          pageId: c.pageId,
+          title: c.title,
+          heading: c.heading,
+          text: c.text,
+          score: c.score,
+          lastIndex: c.chunkIndex,
+        };
+      }
+    }
+    if (current) groups.push(current);
+  }
+
+  groups.sort((a, b) => b.score - a.score);
+
+  const pageMap = getPageMapForIds([...new Set(groups.map((g) => g.pageId))]);
+  const citations: RagCitation[] = [];
+  const contextBlocks: string[] = [];
+  const pageSourceIndex = new Map<string, number>();
+
+  for (const group of groups) {
+    const page = pageMap.get(group.pageId);
+    if (!page) continue;
+
+    let sourceIndex = pageSourceIndex.get(page.id);
+    if (sourceIndex === undefined) {
+      sourceIndex = citations.length + 1;
+      pageSourceIndex.set(page.id, sourceIndex);
+      citations.push({
+        pageId: page.id,
+        spaceId: page.spaceId,
+        title: page.title,
+        excerpt: excerpt(group.text, 120),
+        heading: group.heading || undefined,
+        score: Math.round(group.score * 1000) / 1000,
+        sourceIndex,
+      });
+    }
+
+    const label = buildContextPrefix(page.title, group.heading);
+    contextBlocks.push(
+      `【来源 ${sourceIndex}】${label}\n${clipText(group.text, CONTEXT_BLOCK_MAX)}`
+    );
+  }
 
   return { citations, contextBlocks, mode };
 }
@@ -92,54 +264,82 @@ function buildResultFromPages(
 function retrieveWithKeywords(
   userId: string,
   question: string,
-  options: {
-    scope?: 'global' | 'document';
-    pageId?: string;
-    searchQuery?: string;
-  }
+  options: RetrieveOptions
 ): RagRetrieveResult {
-  const { scope = 'global', pageId, searchQuery } = options;
+  const { scope = 'global', pageId } = options;
   let candidates = getAccessiblePages(userId);
 
   if (scope === 'document' && pageId) {
     candidates = candidates.filter((p) => p.id === pageId);
   }
 
-  const qTokens = tokenize(question);
-  const searchTokens = searchQuery ? tokenize(searchQuery) : [];
-  const allTokens = [...new Set([...qTokens, ...searchTokens])];
+  const scopePage = scope === 'document' ? candidates[0] : undefined;
+  const query = buildRetrievalQuery(question, options);
+  const tokens = tokenize(query);
 
-  const ranked = candidates
-    .map((page) => ({ page, score: scorePage(page, allTokens) }))
+  // 先按页面粗筛，再对命中页面做结构分块 + BM25 精排
+  const rankedPages = candidates
+    .map((page) => ({ page, score: scorePage(page, tokens) }))
     .sort((a, b) => b.score - a.score || b.page.viewCount - a.page.viewCount);
-
-  const top = (allTokens.length ? ranked.filter((r) => r.score > 0) : ranked)
-    .slice(0, 6)
+  const topPages = (tokens.length ? rankedPages.filter((r) => r.score > 0) : rankedPages)
+    .slice(0, 12)
     .map((r) => r.page);
 
+  const chunks: ScorableChunk[] = [];
+  for (const page of topPages) {
+    const raw = chunkMarkdownStructured(page.content);
+    if (!raw.length) {
+      chunks.push({ pageId: page.id, chunkIndex: 0, title: page.title, heading: '', text: page.title });
+      continue;
+    }
+    raw.forEach((c, i) => {
+      chunks.push({ pageId: page.id, chunkIndex: i, title: page.title, heading: c.heading, text: c.text });
+    });
+  }
+
+  const scores = bm25Scores(chunks, tokens);
+  const maxScore = Math.max(...scores, 0);
+  const picked: PickedChunk[] = chunks
+    .map((chunk, i) => ({ ...chunk, score: maxScore > 0 ? scores[i]! / maxScore : 0 }))
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, RERANK_TOP_N);
+
+  // 完全无关键词命中时退回页面级结果（每页取首块），避免空手而归
+  if (!picked.length && topPages.length && !tokens.length) {
+    for (const page of topPages.slice(0, 4)) {
+      const raw = chunkMarkdownStructured(page.content);
+      picked.push({
+        pageId: page.id,
+        chunkIndex: 0,
+        title: page.title,
+        heading: raw[0]?.heading ?? '',
+        text: raw[0]?.text ?? page.title,
+        score: 0,
+      });
+    }
+  }
+
   return {
-    ...buildResultFromPages(top, 'keyword'),
-    scopePage: scope === 'document' ? candidates[0] : undefined,
+    ...buildResultFromChunks(picked, 'keyword'),
+    scopePage,
   };
 }
 
 async function retrieveWithVectors(
   userId: string,
   question: string,
-  options: {
-    scope?: 'global' | 'document';
-    pageId?: string;
-    searchQuery?: string;
-  }
+  options: RetrieveOptions
 ): Promise<RagRetrieveResult> {
-  const { scope = 'global', pageId, searchQuery } = options;
+  const { scope = 'global', pageId } = options;
   let candidates = getAccessiblePages(userId);
 
   if (scope === 'document' && pageId) {
     candidates = candidates.filter((p) => p.id === pageId);
   }
 
-  const query = [question, searchQuery].filter(Boolean).join(' ').trim();
+  const scopePage = scope === 'document' ? candidates[0] : undefined;
+  const query = buildRetrievalQuery(question, options);
   const pageIds = candidates.map((p) => p.id);
   const chunks = loadChunksForPages(pageIds);
 
@@ -149,63 +349,68 @@ async function retrieveWithVectors(
 
   const [queryVector] = await createEmbeddings([query]);
 
-  const scored = chunks
-    .map((chunk) => ({
-      chunk,
-      score: cosineSimilarity(queryVector, chunk.embedding),
-    }))
+  // 1) 向量召回
+  const vectorRanked = chunks
+    .map((chunk, i) => ({ i, score: cosineSimilarity(queryVector!, chunk.embedding) }))
     .sort((a, b) => b.score - a.score)
-    .slice(0, 24);
+    .slice(0, VECTOR_TOP_K);
 
-  const rerankInput = scored.map((item) => item.chunk.text);
-  const reranked = await rerankDocuments(query, rerankInput, 8);
-  const pickedChunks = reranked.length
-    ? reranked.map((r) => scored[r.index]?.chunk).filter(Boolean)
-    : scored.slice(0, 6).map((s) => s.chunk);
+  // 2) 关键词召回（BM25）
+  const tokens = tokenize(query);
+  const kwScores = bm25Scores(chunks, tokens);
+  const keywordRanked = kwScores
+    .map((score, i) => ({ i, score }))
+    .filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, KEYWORD_TOP_K);
 
-  const uniquePageIds = [...new Set(pickedChunks.map((c) => c!.pageId))];
-  const pageMap = getPageMapForIds(uniquePageIds);
+  // 3) RRF 融合去重
+  const rrf = new Map<number, number>();
+  for (const [rank, r] of vectorRanked.entries()) {
+    rrf.set(r.i, (rrf.get(r.i) ?? 0) + 1 / (RRF_K + rank + 1));
+  }
+  for (const [rank, r] of keywordRanked.entries()) {
+    rrf.set(r.i, (rrf.get(r.i) ?? 0) + 1 / (RRF_K + rank + 1));
+  }
+  const fused = [...rrf.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, RERANK_CANDIDATES)
+    .map(([i]) => chunks[i]!);
 
-  const citations: RagCitation[] = [];
-  const contextBlocks: string[] = [];
-  const seenPages = new Set<string>();
+  // 4) rerank（输入携带「标题 > 章节」上下文）
+  const rerankInput = fused.map((chunk) =>
+    clipText(`${buildContextPrefix(chunk.title, chunk.heading)}\n${chunk.text}`, 2000)
+  );
+  const reranked = await rerankDocuments(query, rerankInput, RERANK_TOP_N);
 
-  for (const chunk of pickedChunks) {
-    if (!chunk) continue;
-    const page = pageMap.get(chunk.pageId);
-    if (!page) continue;
-
-    if (!seenPages.has(page.id)) {
-      seenPages.add(page.id);
-      citations.push({
-        pageId: page.id,
-        spaceId: page.spaceId,
-        title: page.title,
-        excerpt: excerpt(chunk.text, 120),
-      });
+  let picked: PickedChunk[];
+  if (reranked.length) {
+    // 5) 阈值过滤，宁缺毋滥
+    picked = [];
+    for (const r of reranked) {
+      if (r.relevanceScore < RERANK_MIN_SCORE) continue;
+      const chunk = fused[r.index];
+      if (chunk) picked.push({ ...chunk, score: r.relevanceScore });
     }
-
-    contextBlocks.push(
-      `### ${page.title} (id: ${page.id}) · 片段 ${chunk.chunkIndex + 1}\n${excerpt(chunk.text, 900)}`
-    );
+  } else {
+    // rerank 返回空时退回融合排序前 6
+    const cosineByIndex = new Map(vectorRanked.map((r) => [r.i, r.score]));
+    picked = fused.slice(0, 6).map((chunk) => ({
+      ...chunk,
+      score: cosineByIndex.get(chunks.indexOf(chunk)) ?? 0,
+    }));
   }
 
   return {
-    citations,
-    contextBlocks,
-    scopePage: scope === 'document' ? candidates[0] : undefined,
-    mode: 'vector',
+    ...buildResultFromChunks(picked, 'vector'),
+    scopePage,
   };
 }
 
 export async function retrieveForQuestion(
   userId: string,
   question: string,
-  options: {
-    scope?: 'global' | 'document';
-    pageId?: string;
-    searchQuery?: string;
-  } = {}
+  options: RetrieveOptions = {}
 ): Promise<RagRetrieveResult> {
   if (isRagVectorConfigured()) {
     try {
@@ -218,16 +423,20 @@ export async function retrieveForQuestion(
 }
 
 export function buildRagSystemPrompt(contextBlocks: string[]) {
-  const docs =
-    contextBlocks.length > 0
-      ? contextBlocks.join('\n\n---\n\n')
-      : '（当前未检索到相关文档片段）';
+  if (!contextBlocks.length) {
+    return `你是 sse-iwiki 的智能助手，基于知识库文档回答用户问题。
 
-  return `你是 sse-iwiki 的智能助手。请基于用户有权限访问的知识库文档回答问题。
-- 优先使用下方「参考文档」中的信息；若无相关内容，请如实说明。
+本次检索**未找到**与问题相关的文档片段。请如实告知用户「知识库中没有找到相关内容」，可以建议用户换个说法或补充关键词，但不要凭空编造答案。回答使用简体中文。`;
+  }
+
+  const docs = contextBlocks.join('\n\n---\n\n');
+
+  return `你是 sse-iwiki 的智能助手，基于知识库文档回答用户问题。
+
+规则：
+- **只依据**下方「参考文档」中的内容回答；文档未涉及的内容，请如实说明知识库中未找到，不要编造。
+- 每个片段开头的【来源 n】是来源编号。引用某片段的信息时，在对应句子或要点末尾标注 [n]，如 [1]。
 - 回答使用简体中文，条理清晰，必要时使用 Markdown 列表或表格。
-- 不要编造文档中不存在的内容。
-- 引用信息时尽量对应文档标题。
 
 ## 参考文档
 

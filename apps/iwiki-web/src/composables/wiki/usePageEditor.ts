@@ -22,7 +22,9 @@ export function usePageEditor() {
   const title = ref('');
   const content = ref('');
   const visibility = ref<PageVisibility>('public');
-  const allowedUsers = ref('');
+  const editorMembers = ref<{ id: string; name: string }[]>([]);
+  const viewerMembers = ref<{ id: string; name: string }[]>([]);
+  const creatorId = computed(() => page.value?.editorId ?? '');
   const draftSavedAt = ref<string | null>(null);
   const published = ref(false);
   const hasDraft = ref(false);
@@ -31,11 +33,21 @@ export function usePageEditor() {
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
 
+  function nameForUser(id: string): string {
+    const fromEditors = page.value?.editors?.find((u) => u.id === id)?.name;
+    return fromEditors ?? id;
+  }
+
+  function toMembers(ids: string[]): { id: string; name: string }[] {
+    return [...new Set(ids.filter(Boolean))].map((id) => ({ id, name: nameForUser(id) }));
+  }
+
   function parseAllowedIds() {
-    return allowedUsers.value
-      .split(/[,，\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    return viewerMembers.value.map((u) => u.id);
+  }
+
+  function editorMemberIds() {
+    return editorMembers.value.map((u) => u.id).filter((id) => id !== creatorId.value);
   }
 
   async function loadEditor() {
@@ -48,21 +60,21 @@ export function usePageEditor() {
       title.value = info.title || p.title;
       content.value = info.content;
       visibility.value = p.visibility;
-      allowedUsers.value = p.allowedUserIds.join(', ');
     } catch {
       title.value = p.title;
       content.value = p.content;
       visibility.value = p.visibility;
-      allowedUsers.value = p.allowedUserIds.join(', ');
       baseRevNo.value = 0;
     }
+    viewerMembers.value = toMembers(p.allowedUserIds.filter((id) => id !== p.editorId));
+    editorMembers.value = toMembers([p.editorId, ...(p.editorUserIds ?? [])]);
 
     const draft = await wiki.loadDraft(pageId.value);
     if (draft) {
       title.value = draft.title;
       content.value = draft.content;
       visibility.value = draft.visibility;
-      allowedUsers.value = draft.allowedUserIds.join(', ');
+      viewerMembers.value = toMembers(draft.allowedUserIds.filter((id) => id !== p.editorId));
       hasDraft.value = true;
       draftSavedAt.value = draft.updatedAt;
     } else {
@@ -109,6 +121,7 @@ export function usePageEditor() {
         title: title.value,
         visibility: visibility.value,
         allowedUserIds: parseAllowedIds(),
+        editorUserIds: editorMemberIds(),
       }
     );
 
@@ -199,7 +212,9 @@ export function usePageEditor() {
   }
 
   watch(pageId, loadEditor, { immediate: true });
-  watch([title, content, visibility, allowedUsers], scheduleDraftSave);
+  watch([title, content, visibility, viewerMembers, editorMembers], scheduleDraftSave, {
+    deep: true,
+  });
 
   onBeforeUnmount(() => {
     if (draftTimer) clearTimeout(draftTimer);
@@ -216,7 +231,9 @@ export function usePageEditor() {
     title,
     content,
     visibility,
-    allowedUsers,
+    editorMembers,
+    viewerMembers,
+    creatorId,
     draftSavedAt,
     published,
     hasDraft,

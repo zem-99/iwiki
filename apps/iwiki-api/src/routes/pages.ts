@@ -151,6 +151,7 @@ router.post('/', authMiddleware, (req, res) => {
     parentId = null,
     visibility = 'public',
     allowedUserIds = [],
+    editorUserIds = [],
     content = '',
   } = req.body as {
     spaceId?: string;
@@ -158,6 +159,7 @@ router.post('/', authMiddleware, (req, res) => {
     parentId?: string | null;
     visibility?: Visibility;
     allowedUserIds?: string[];
+    editorUserIds?: string[];
     content?: string;
   };
   if (!spaceId || !title?.trim()) {
@@ -195,7 +197,7 @@ router.post('/', authMiddleware, (req, res) => {
     now
   );
   setAllowedUsers('page', id, allowed);
-  recordPageEditors(id, userId, userId);
+  recordPageEditors(id, userId, userId, editorUserIds);
   db.prepare('UPDATE spaces SET updated_at = ? WHERE id = ?').run(now, spaceId);
   const page = mapPage(
     db.prepare('SELECT * FROM pages WHERE id = ?').get(id) as Parameters<typeof mapPage>[0]

@@ -362,6 +362,20 @@ function suggestPrompt(text: string) {
 @media (max-width: 560px) {
   .spaces-page__inner {
     padding: 1rem 1rem 1.5rem;
+    gap: 1rem;
+  }
+  .spaces-page__head {
+    flex-wrap: wrap;
+  }
+  .spaces-page__ai {
+    padding: 0.75rem 0.875rem 0.75rem;
+  }
+  /* 提示词与列表行加大触控区域 */
+  .spaces-page__prompt {
+    padding: 0.5rem 0.75rem;
+  }
+  .spaces-page__doc-row {
+    padding: 0.875rem 1rem;
   }
 }
 </style>

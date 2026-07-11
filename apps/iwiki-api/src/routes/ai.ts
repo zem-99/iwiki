@@ -94,6 +94,7 @@ function buildChatMessages(
     scope: options.scope,
     pageId: options.pageId,
     searchQuery: options.searchQuery,
+    history: options.history,
   }).then(({ citations, contextBlocks, scopePage }) => {
     if (options.scope === 'document' && options.pageId && !scopePage) {
       return { error: '无权访问该文档' as const, status: 403 as const };

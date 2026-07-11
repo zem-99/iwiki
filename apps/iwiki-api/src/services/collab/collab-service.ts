@@ -65,6 +65,7 @@ export type SavePageInput = {
   title?: string;
   visibility?: Visibility;
   allowedUserIds?: string[];
+  editorUserIds?: string[];
 };
 
 export type SavePageResult =
@@ -141,7 +142,7 @@ export function savePageWithMerge(input: SavePageInput): Promise<SavePageResult>
       setAllowedUsers('page', input.pageId, allowed);
     }
 
-    recordPageEditors(input.pageId, page.editorId, input.userId);
+    recordPageEditors(input.pageId, page.editorId, input.userId, input.editorUserIds);
     db.prepare('DELETE FROM page_drafts WHERE page_id = ? AND user_id = ?').run(
       input.pageId,
       input.userId

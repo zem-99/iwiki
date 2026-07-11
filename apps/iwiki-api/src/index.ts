@@ -17,8 +17,11 @@ import aiRoutes from './routes/ai.js';
 import bootstrapRoutes from './routes/bootstrap.js';
 import adminRoutes from './routes/admin.js';
 import wikiCollabRoutes from './routes/wiki-collab.js';
+import tokensRoutes from './routes/tokens.js';
 import { oauthConfig } from './config/oauth.js';
 import { runCollabMaintenance } from './services/collab/maintenance.js';
+import { countStaleChunks } from './services/rag-index.js';
+import { isRagVectorConfigured } from './services/rag-settings.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -63,6 +66,7 @@ app.use('/api/posts', postsRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/wiki/page', wikiCollabRoutes);
+app.use('/api/tokens', tokensRoutes);
 app.use('/api', bootstrapRoutes);
 
 if (staticDir && existsSync(staticDir)) {
@@ -92,4 +96,12 @@ app.listen(PORT, () => {
   console.log(`OAuth API:    ${oauthConfig.apiBaseUrl}/api/auth/connect/*`);
   runCollabMaintenance();
   setInterval(runCollabMaintenance, 60 * 60 * 1000);
+  if (isRagVectorConfigured()) {
+    const stale = countStaleChunks();
+    if (stale > 0) {
+      console.warn(
+        `[rag] 检测到 ${stale} 个旧版本索引块（分块策略已升级），请在管理后台执行「重建全部索引」`
+      );
+    }
+  }
 });
