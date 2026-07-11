@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useWikiStore, type WikiPage } from '@/stores/wiki';
+import { useWikiStore, type PageApprover, type WikiPage } from '@/stores/wiki';
 
 const props = defineProps<{ page: WikiPage }>();
 
@@ -13,13 +13,65 @@ const error = ref('');
 const remindState = ref<'idle' | 'sending' | 'sent'>('idle');
 const remindError = ref('');
 
+const showRemindModal = ref(false);
+const approvers = ref<PageApprover[]>([]);
+const approversLoading = ref(false);
+const selectedApproverIds = ref<string[]>([]);
+
 const pendingRequest = computed(() => wiki.getEditRequestForPage(props.page.id));
+
+const roleLabel = (a: PageApprover) =>
+  a.roles.includes('creator') ? '创建者' : a.roles.includes('admin') ? '管理员' : '';
+
+async function loadApprovers() {
+  approversLoading.value = true;
+  try {
+    const list = await wiki.loadPageApprovers(props.page.id);
+    approvers.value = list;
+    // 默认选中创建者（有邮箱时）
+    const creator = list.find((a) => a.roles.includes('creator') && a.hasEmail);
+    selectedApproverIds.value = creator ? [creator.id] : [];
+  } catch {
+    approvers.value = [];
+    selectedApproverIds.value = [];
+  } finally {
+    approversLoading.value = false;
+  }
+}
+
+function openApply() {
+  error.value = '';
+  message.value = '';
+  showModal.value = true;
+  void loadApprovers();
+}
+
+function toggleApprover(id: string) {
+  const idx = selectedApproverIds.value.indexOf(id);
+  if (idx >= 0) selectedApproverIds.value.splice(idx, 1);
+  else selectedApproverIds.value.push(id);
+}
 
 async function submitRequest() {
   submitting.value = true;
   error.value = '';
   try {
-    await wiki.requestAccess(props.page.id, { type: 'edit', message: message.value.trim() });
+    const req = await wiki.requestAccess(props.page.id, {
+      type: 'edit',
+      message: message.value.trim(),
+    });
+    // 申请成功后，向所选审批人发送邮件提醒（best-effort，不阻断申请）
+    if (selectedApproverIds.value.length) {
+      try {
+        await wiki.remindAccessRequest(req.id, selectedApproverIds.value);
+        remindState.value = 'sent';
+        setTimeout(() => {
+          remindState.value = 'idle';
+        }, 3000);
+      } catch (e) {
+        remindError.value = e instanceof Error ? e.message : '邮件发送失败，可稍后重试';
+      }
+    }
     showModal.value = false;
     message.value = '';
   } catch (e) {
@@ -29,14 +81,26 @@ async function submitRequest() {
   }
 }
 
+async function openRemind() {
+  if (!pendingRequest.value) return;
+  remindError.value = '';
+  showRemindModal.value = true;
+  await loadApprovers();
+}
+
 async function sendRemind() {
   const req = pendingRequest.value;
   if (!req || remindState.value === 'sending') return;
+  if (!selectedApproverIds.value.length) {
+    remindError.value = '请至少选择一位审批人';
+    return;
+  }
   remindState.value = 'sending';
   remindError.value = '';
   try {
-    await wiki.remindAccessRequest(req.id);
+    await wiki.remindAccessRequest(req.id, selectedApproverIds.value);
     remindState.value = 'sent';
+    showRemindModal.value = false;
     setTimeout(() => {
       remindState.value = 'idle';
     }, 3000);
@@ -55,32 +119,87 @@ async function sendRemind() {
         size="sm"
         variant="secondary"
         :disabled="remindState === 'sending'"
-        @click="sendRemind"
+        @click="openRemind"
       >
         {{ remindState === 'sending' ? '发送中…' : remindState === 'sent' ? '已发送提醒' : '发送邮件提醒' }}
       </SlButton>
-      <span v-if="remindError" class="edit-req__error">{{ remindError }}</span>
+      <span v-if="remindError && !showRemindModal" class="edit-req__error">{{ remindError }}</span>
     </template>
-    <SlButton v-else size="sm" variant="secondary" @click="showModal = true">
+    <SlButton v-else size="sm" variant="secondary" @click="openApply">
       申请编辑
     </SlButton>
 
-    <SlModal v-model="showModal" title="申请编辑权限" width="420px">
+    <SlModal v-model="showModal" title="申请编辑权限" width="440px">
       <p class="edit-req__modal-text">
-        将向文档创建人 <strong>{{ page.editor }}</strong> 与平台管理员发送
-        <strong>{{ page.title }}</strong> 的编辑权限申请。
+        申请获得《<strong>{{ page.title }}</strong>》的编辑权限，选择要通知的审批人：
       </p>
+
+      <p v-if="approversLoading" class="edit-req__hint">加载审批人…</p>
+      <ul v-else-if="approvers.length" class="edit-req__approvers">
+        <li v-for="a in approvers" :key="a.id" class="edit-req__approver">
+          <label
+            class="edit-req__approver-label"
+            :class="{ 'edit-req__approver-label--disabled': !a.hasEmail }"
+          >
+            <input
+              type="checkbox"
+              :checked="selectedApproverIds.includes(a.id)"
+              :disabled="!a.hasEmail"
+              @change="toggleApprover(a.id)"
+            />
+            <span class="edit-req__approver-name">{{ a.name }}</span>
+            <span v-if="roleLabel(a)" class="edit-req__approver-role">{{ roleLabel(a) }}</span>
+            <span v-if="!a.hasEmail" class="edit-req__approver-noemail">未设置邮箱</span>
+          </label>
+        </li>
+      </ul>
+      <p v-else class="edit-req__hint">暂无可通知的审批人，提交后可在「我的申请」中跟进。</p>
+
       <SlTextarea
         v-model="message"
         label="留言（可选）"
         placeholder="说明申请原因，便于审批人处理"
         :rows="3"
       />
+      <p class="edit-req__hint">
+        勾选的审批人会收到邮件提醒；不勾选也可提交，审批人可在「待我审批」中处理。
+      </p>
       <SlAlert v-if="error" variant="error" class="edit-req__alert">{{ error }}</SlAlert>
       <template #footer>
         <SlButton variant="secondary" :disabled="submitting" @click="showModal = false">取消</SlButton>
         <SlButton :disabled="submitting" @click="submitRequest">
           {{ submitting ? '提交中…' : '提交申请' }}
+        </SlButton>
+      </template>
+    </SlModal>
+
+    <SlModal v-model="showRemindModal" title="选择审批人" width="420px">
+      <p class="edit-req__modal-text">选择要发送邮件提醒的审批人（仅列出可审批本文档的用户）。</p>
+      <p v-if="approversLoading" class="edit-req__hint">加载审批人…</p>
+      <ul v-else-if="approvers.length" class="edit-req__approvers">
+        <li v-for="a in approvers" :key="a.id" class="edit-req__approver">
+          <label class="edit-req__approver-label" :class="{ 'edit-req__approver-label--disabled': !a.hasEmail }">
+            <input
+              type="checkbox"
+              :checked="selectedApproverIds.includes(a.id)"
+              :disabled="!a.hasEmail"
+              @change="toggleApprover(a.id)"
+            />
+            <span class="edit-req__approver-name">{{ a.name }}</span>
+            <span v-if="roleLabel(a)" class="edit-req__approver-role">{{ roleLabel(a) }}</span>
+            <span v-if="!a.hasEmail" class="edit-req__approver-noemail">未设置邮箱</span>
+          </label>
+        </li>
+      </ul>
+      <p v-else class="edit-req__hint">未找到可发送邮件的审批人。</p>
+      <SlAlert v-if="remindError" variant="error" class="edit-req__alert">{{ remindError }}</SlAlert>
+      <template #footer>
+        <SlButton variant="secondary" @click="showRemindModal = false">取消</SlButton>
+        <SlButton
+          :disabled="remindState === 'sending' || !selectedApproverIds.length"
+          @click="sendRemind"
+        >
+          {{ remindState === 'sending' ? '发送中…' : '发送提醒' }}
         </SlButton>
       </template>
     </SlModal>
@@ -113,5 +232,49 @@ async function sendRemind() {
 }
 .edit-req__alert {
   margin-top: 0.75rem;
+}
+.edit-req__hint {
+  margin: 0.5rem 0;
+  font-size: 0.8125rem;
+  color: var(--iwiki-muted-fg);
+}
+.edit-req__approvers {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.edit-req__approver-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--iwiki-radius);
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+.edit-req__approver-label:hover {
+  background: var(--iwiki-muted);
+}
+.edit-req__approver-label--disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.edit-req__approver-name {
+  color: var(--iwiki-fg);
+}
+.edit-req__approver-role {
+  font-size: 0.6875rem;
+  color: var(--iwiki-primary);
+  background: var(--iwiki-primary-soft);
+  padding: 0.0625rem 0.375rem;
+  border-radius: 999px;
+}
+.edit-req__approver-noemail {
+  margin-left: auto;
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
 }
 </style>

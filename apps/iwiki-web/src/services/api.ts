@@ -358,10 +358,19 @@ export const api = {
     );
   },
 
-  remindAccessRequest(requestId: string) {
+  getPageApprovers(pageId: string) {
+    return request<{ approvers: import('@/stores/wiki').PageApprover[] }>(
+      `/permissions/${pageId}/approvers`
+    );
+  },
+
+  remindAccessRequest(requestId: string, approverIds?: string[]) {
     return request<{ ok: boolean; sentTo: number; request: import('@/stores/wiki').AccessRequest }>(
       `/permissions/access-requests/${requestId}/remind`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        body: JSON.stringify(approverIds?.length ? { approverIds } : {}),
+      }
     );
   },
 

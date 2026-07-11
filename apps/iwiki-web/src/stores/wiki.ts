@@ -58,6 +58,13 @@ export interface AccessRequest {
   pagePath: string;
 }
 
+export interface PageApprover {
+  id: string;
+  name: string;
+  hasEmail: boolean;
+  roles: ('creator' | 'admin')[];
+}
+
 export interface ReadRecord {
   pageId: string;
   spaceId: string;
@@ -307,10 +314,15 @@ export const useWikiStore = defineStore('wiki', () => {
     return request;
   }
 
-  async function remindAccessRequest(requestId: string) {
-    const { sentTo, request } = await api.remindAccessRequest(requestId);
+  async function remindAccessRequest(requestId: string, approverIds?: string[]) {
+    const { sentTo, request } = await api.remindAccessRequest(requestId, approverIds);
     upsertAccessRequest(request);
     return sentTo;
+  }
+
+  async function loadPageApprovers(pageId: string) {
+    const { approvers } = await api.getPageApprovers(pageId);
+    return approvers;
   }
 
   function upsertAccessRequest(request: AccessRequest) {
@@ -622,6 +634,7 @@ export const useWikiStore = defineStore('wiki', () => {
     hasPendingRequest,
     requestAccess,
     remindAccessRequest,
+    loadPageApprovers,
     loadMyAccessRequests,
     loadPendingApprovals,
     approveAccessRequest,

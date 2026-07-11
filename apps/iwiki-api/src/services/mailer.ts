@@ -66,7 +66,8 @@ function loadSmtpProfile(kind: 'primary' | 'notice'): SmtpProfile | null {
 }
 
 const primaryProfile = loadSmtpProfile('primary');
-const noticeProfile = loadSmtpProfile('notice');
+/** 仅当未配置主账号时才回退到 SMTP_NOTICE_* */
+const noticeProfile = primaryProfile ? null : loadSmtpProfile('notice');
 const activeProfile = primaryProfile ?? noticeProfile;
 
 export const mailConfig = {
@@ -86,62 +87,39 @@ export function isMailConfigured(): boolean {
   return Boolean(activeProfile?.host && activeProfile.user && activeProfile.pass && activeProfile.from);
 }
 
-const transporters = new Map<'primary' | 'notice', Transporter>();
+let transporter: Transporter | null = null;
 
-function getTransporter(kind: 'primary' | 'notice' = 'primary'): Transporter {
-  const profile = kind === 'primary' ? primaryProfile : noticeProfile;
-  const key = profile === primaryProfile ? 'primary' : 'notice';
-  const resolved = profile ?? activeProfile;
-  if (!resolved) {
+function getTransporter(): Transporter {
+  if (!activeProfile) {
     throw new Error('未配置邮件服务');
   }
-  const cacheKey = profile ? key : (primaryProfile ? 'primary' : 'notice');
-  let transporter = transporters.get(cacheKey);
   if (!transporter) {
     transporter = nodemailer.createTransport({
-      host: resolved.host,
-      port: resolved.port,
-      secure: resolved.secure,
-      auth: { user: resolved.user, pass: resolved.pass },
-      ...(resolved.port === 25 || resolved.port === 587
-        ? { requireTLS: !resolved.secure }
+      host: activeProfile.host,
+      port: activeProfile.port,
+      secure: activeProfile.secure,
+      auth: { user: activeProfile.user, pass: activeProfile.pass },
+      ...(activeProfile.port === 25 || activeProfile.port === 587
+        ? { requireTLS: !activeProfile.secure }
         : {}),
     });
-    transporters.set(cacheKey, transporter);
   }
   return transporter;
-}
-
-/** 审批提醒发给审批人：优先主账号；审批结果通知申请人：优先通知账号，否则主账号 */
-function pickTransporterFor(kind: 'approval' | 'result'): Transporter {
-  if (kind === 'result' && noticeProfile) {
-    return getTransporter('notice');
-  }
-  return getTransporter(primaryProfile ? 'primary' : 'notice');
 }
 
 function fromAddress(profile: SmtpProfile): string {
   return `"iWiki" <${profile.from}>`;
 }
 
-export async function sendMail(
-  to: string | string[],
-  subject: string,
-  html: string,
-  options: { kind?: 'approval' | 'result' } = {}
-) {
-  if (!isMailConfigured()) {
+/** 所有邮件（审批提醒、审批结果）均走同一 SMTP 账号（优先 SMTP_EMAIL_*） */
+export async function sendMail(to: string | string[], subject: string, html: string) {
+  if (!isMailConfigured() || !activeProfile) {
     throw new Error('未配置邮件服务');
   }
   const recipients = (Array.isArray(to) ? to : [to]).filter(Boolean);
   if (!recipients.length) return;
-  const kind = options.kind ?? 'approval';
-  const profile =
-    kind === 'result' && noticeProfile
-      ? noticeProfile
-      : primaryProfile ?? noticeProfile!;
-  await pickTransporterFor(kind).sendMail({
-    from: fromAddress(profile),
+  await getTransporter().sendMail({
+    from: fromAddress(activeProfile),
     to: recipients.join(', '),
     subject,
     html,

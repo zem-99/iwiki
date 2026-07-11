@@ -103,35 +103,83 @@ function pageWebUrl(spaceId: string, pageId: string): string {
   return `${mailConfig.publicWebUrl}/space/${spaceId}/page/${pageId}`;
 }
 
-/** 审批人邮箱：文档创建人 + 平台管理员（去重、有 email 的） */
-export function getApproverEmails(pageEditorId: string): string[] {
-  const emails = new Set<string>();
+export type Approver = {
+  id: string;
+  name: string;
+  /** 是否设置了邮箱（未设置无法作为邮件收件人） */
+  hasEmail: boolean;
+  /** creator=文档创建人，admin=平台管理员 */
+  roles: ('creator' | 'admin')[];
+};
+
+/** 该文档可选的审批人：文档创建人 + 平台管理员（去重、含是否有邮箱） */
+export function getPageApprovers(pageEditorId: string): Approver[] {
+  const map = new Map<string, Approver>();
   const creator = getUserById(pageEditorId);
-  if (creator?.email?.trim()) emails.add(creator.email.trim());
+  if (creator) {
+    map.set(creator.id, {
+      id: creator.id,
+      name: creator.name,
+      hasEmail: Boolean(creator.email?.trim()),
+      roles: ['creator'],
+    });
+  }
   const adminRows = db
     .prepare(
-      `SELECT u.email FROM users u
-       INNER JOIN platform_admins pa ON pa.oauth_id = u.oauth_id
-       WHERE u.email IS NOT NULL AND u.email != ''`
+      `SELECT u.id, u.name, u.email FROM users u
+       INNER JOIN platform_admins pa ON pa.oauth_id = u.oauth_id`
     )
-    .all() as { email: string }[];
-  for (const r of adminRows) emails.add(r.email.trim());
+    .all() as { id: string; name: string; email?: string }[];
+  for (const r of adminRows) {
+    const existing = map.get(r.id);
+    if (existing) {
+      if (!existing.roles.includes('admin')) existing.roles.push('admin');
+    } else {
+      map.set(r.id, {
+        id: r.id,
+        name: r.name,
+        hasEmail: Boolean(r.email?.trim()),
+        roles: ['admin'],
+      });
+    }
+  }
+  return [...map.values()];
+}
+
+/**
+ * 审批人邮箱（去重、有 email 的）。
+ * - 传入 approverIds 时仅取其中合法的审批人（避免申请人指定任意邮箱）；
+ * - 未指定时默认只发给文档创建人。
+ */
+export function getApproverEmails(pageEditorId: string, approverIds?: string[]): string[] {
+  const approvers = getPageApprovers(pageEditorId);
+  // 未指定：默认只发给创建者
+  const allowIds = approverIds?.length ? new Set(approverIds) : new Set([pageEditorId]);
+  const emails = new Set<string>();
+  for (const a of approvers) {
+    if (!allowIds.has(a.id)) continue;
+    const user = getUserById(a.id);
+    if (user?.email?.trim()) emails.add(user.email.trim());
+  }
   return [...emails].filter(Boolean);
 }
 
-/** 发送审批提醒邮件（含一键通过/拒绝链接），返回收件人数 */
-export async function sendApprovalRequestMail(request: AccessRequestRow): Promise<number> {
+/** 发送审批提醒邮件（含一键通过/拒绝链接），返回收件人数；approverIds 指定发给谁 */
+export async function sendApprovalRequestMail(
+  request: AccessRequestRow,
+  approverIds?: string[]
+): Promise<number> {
   if (!isMailConfigured()) {
     throw new Error('未配置邮件服务');
   }
   const detail = mapAccessRequestDetail(request);
-  const recipients = getApproverEmails(detail.approverId);
+  const recipients = getApproverEmails(detail.approverId, approverIds);
   if (!recipients.length) {
-    throw new Error('审批人均未设置邮箱，无法发送提醒');
+    throw new Error('所选审批人均未设置邮箱，无法发送提醒');
   }
   const approveToken = createEmailActionToken(request.id, 'approve');
   const rejectToken = createEmailActionToken(request.id, 'reject');
-  const actionBase = `${mailConfig.publicApiUrl}/api/permissions/email-action?token=`;
+  const actionBase = `${mailConfig.publicApiUrl}/permissions/email-action?token=`;
 
   const { subject, html } = buildApprovalRequestMail({
     applicantName: detail.userName,
@@ -165,7 +213,7 @@ export function notifyApplicantResult(request: AccessRequestRow, approved: boole
     approved,
     pageUrl: pageWebUrl(detail.spaceId, detail.pageId),
   });
-  sendMail(email, subject, html, { kind: 'result' }).catch((e) => {
+  sendMail(email, subject, html).catch((e) => {
     console.error('[mail] 审批结果邮件发送失败:', e instanceof Error ? e.message : e);
   });
 }

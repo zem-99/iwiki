@@ -2,7 +2,7 @@
 import { appFullUrl } from '@/utils/app-path';
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { useWikiStore, type AccessRequest, type WikiPage } from '@/stores/wiki';
+import { useWikiStore, type AccessRequest, type PageApprover, type WikiPage } from '@/stores/wiki';
 
 const props = defineProps<{ page: WikiPage }>();
 
@@ -17,6 +17,14 @@ const message = ref('');
 const lastRequest = ref<AccessRequest | null>(null);
 const remindState = ref<'idle' | 'sending' | 'sent'>('idle');
 const remindError = ref('');
+
+const showRemindModal = ref(false);
+const approvers = ref<PageApprover[]>([]);
+const approversLoading = ref(false);
+const selectedApproverIds = ref<string[]>([]);
+
+const roleLabel = (a: PageApprover) =>
+  a.roles.includes('creator') ? '创建者' : a.roles.includes('admin') ? '管理员' : '';
 
 const space = computed(() => wiki.getSpace(props.page.spaceId));
 const pending = computed(() => wiki.hasPendingRequest(props.page.id));
@@ -33,14 +41,48 @@ function statusLabel(status: string) {
   return { pending: '待审批', approved: '已通过', rejected: '已拒绝' }[status] ?? status;
 }
 
+async function loadApprovers() {
+  approversLoading.value = true;
+  try {
+    const list = await wiki.loadPageApprovers(props.page.id);
+    approvers.value = list;
+    const creator = list.find((a) => a.roles.includes('creator') && a.hasEmail);
+    selectedApproverIds.value = creator ? [creator.id] : [];
+  } catch {
+    approvers.value = [];
+    selectedApproverIds.value = [];
+  } finally {
+    approversLoading.value = false;
+  }
+}
+
+function openConfirm() {
+  error.value = '';
+  message.value = '';
+  showConfirm.value = true;
+  void loadApprovers();
+}
+
 async function confirmRequest() {
   submitting.value = true;
   error.value = '';
   try {
-    lastRequest.value = await wiki.requestAccess(props.page.id, {
+    const req = await wiki.requestAccess(props.page.id, {
       type: 'view',
       message: message.value.trim(),
     });
+    lastRequest.value = req;
+    if (selectedApproverIds.value.length) {
+      try {
+        await wiki.remindAccessRequest(req.id, selectedApproverIds.value);
+        remindState.value = 'sent';
+        setTimeout(() => {
+          remindState.value = 'idle';
+        }, 3000);
+      } catch (e) {
+        remindError.value = e instanceof Error ? e.message : '邮件发送失败，可稍后重试';
+      }
+    }
     submitted.value = true;
     showConfirm.value = false;
   } catch (e) {
@@ -50,14 +92,32 @@ async function confirmRequest() {
   }
 }
 
+async function openRemind() {
+  if (!currentRequest.value) return;
+  remindError.value = '';
+  showRemindModal.value = true;
+  await loadApprovers();
+}
+
+function toggleApprover(id: string) {
+  const idx = selectedApproverIds.value.indexOf(id);
+  if (idx >= 0) selectedApproverIds.value.splice(idx, 1);
+  else selectedApproverIds.value.push(id);
+}
+
 async function sendRemind() {
   const req = currentRequest.value;
   if (!req || remindState.value === 'sending') return;
+  if (!selectedApproverIds.value.length) {
+    remindError.value = '请至少选择一位审批人';
+    return;
+  }
   remindState.value = 'sending';
   remindError.value = '';
   try {
-    await wiki.remindAccessRequest(req.id);
+    await wiki.remindAccessRequest(req.id, selectedApproverIds.value);
     remindState.value = 'sent';
+    showRemindModal.value = false;
     setTimeout(() => {
       remindState.value = 'idle';
     }, 3000);
@@ -122,7 +182,7 @@ function goProfile() {
                 v-if="currentRequest"
                 size="sm"
                 :disabled="remindState === 'sending'"
-                @click="sendRemind"
+                @click="openRemind"
               >
                 {{ remindState === 'sending' ? '发送中…' : remindState === 'sent' ? '已发送提醒' : '发送邮件提醒' }}
               </SlButton>
@@ -133,20 +193,37 @@ function goProfile() {
           </div>
         </template>
 
-        <SlButton v-else @click="showConfirm = true">申请查看权限</SlButton>
+        <SlButton v-else @click="openConfirm">申请查看权限</SlButton>
       </div>
     </article>
 
-    <SlModal v-model="showConfirm" title="确认申请访问权限" width="420px">
+    <SlModal v-model="showConfirm" title="申请查看权限" width="440px">
       <p class="perm-gate__modal-text">
-        将向文档负责人 <strong>{{ page.editor }}</strong> 发送访问申请：
+        申请查看《<strong>{{ page.title }}</strong>》（{{ space?.name }} ·
+        {{ wiki.visibilityLabel(page.visibility) }}），选择要通知的审批人：
       </p>
-      <ul class="perm-gate__modal-list">
-        <li><span>文档</span><strong>{{ page.title }}</strong></li>
-        <li><span>空间</span><strong>{{ space?.name }}</strong></li>
-        <li><span>可见性</span><strong>{{ wiki.visibilityLabel(page.visibility) }}</strong></li>
-        <li><span>审批人</span><strong>{{ page.editor }}</strong></li>
+
+      <p v-if="approversLoading" class="perm-gate__remind-hint">加载审批人…</p>
+      <ul v-else-if="approvers.length" class="perm-gate__approvers">
+        <li v-for="a in approvers" :key="a.id">
+          <label
+            class="perm-gate__approver"
+            :class="{ 'perm-gate__approver--disabled': !a.hasEmail }"
+          >
+            <input
+              type="checkbox"
+              :checked="selectedApproverIds.includes(a.id)"
+              :disabled="!a.hasEmail"
+              @change="toggleApprover(a.id)"
+            />
+            <span class="perm-gate__approver-name">{{ a.name }}</span>
+            <span v-if="roleLabel(a)" class="perm-gate__approver-role">{{ roleLabel(a) }}</span>
+            <span v-if="!a.hasEmail" class="perm-gate__approver-noemail">未设置邮箱</span>
+          </label>
+        </li>
       </ul>
+      <p v-else class="perm-gate__remind-hint">暂无可通知的审批人，提交后可在「我的申请」中跟进。</p>
+
       <SlTextarea
         v-model="message"
         label="留言（可选）"
@@ -158,6 +235,40 @@ function goProfile() {
         <SlButton variant="secondary" :disabled="submitting" @click="showConfirm = false">取消</SlButton>
         <SlButton :disabled="submitting" @click="confirmRequest">
           {{ submitting ? '提交中…' : '确认申请' }}
+        </SlButton>
+      </template>
+    </SlModal>
+
+    <SlModal v-model="showRemindModal" title="选择审批人" width="420px">
+      <p class="perm-gate__modal-text">选择要发送邮件提醒的审批人（仅列出可审批本文档的用户）。</p>
+      <p v-if="approversLoading" class="perm-gate__remind-hint">加载审批人…</p>
+      <ul v-else-if="approvers.length" class="perm-gate__approvers">
+        <li v-for="a in approvers" :key="a.id">
+          <label
+            class="perm-gate__approver"
+            :class="{ 'perm-gate__approver--disabled': !a.hasEmail }"
+          >
+            <input
+              type="checkbox"
+              :checked="selectedApproverIds.includes(a.id)"
+              :disabled="!a.hasEmail"
+              @change="toggleApprover(a.id)"
+            />
+            <span class="perm-gate__approver-name">{{ a.name }}</span>
+            <span v-if="roleLabel(a)" class="perm-gate__approver-role">{{ roleLabel(a) }}</span>
+            <span v-if="!a.hasEmail" class="perm-gate__approver-noemail">未设置邮箱</span>
+          </label>
+        </li>
+      </ul>
+      <p v-else class="perm-gate__remind-hint">未找到可发送邮件的审批人。</p>
+      <SlAlert v-if="remindError" variant="error">{{ remindError }}</SlAlert>
+      <template #footer>
+        <SlButton variant="secondary" @click="showRemindModal = false">取消</SlButton>
+        <SlButton
+          :disabled="remindState === 'sending' || !selectedApproverIds.length"
+          @click="sendRemind"
+        >
+          {{ remindState === 'sending' ? '发送中…' : '发送提醒' }}
         </SlButton>
       </template>
     </SlModal>
@@ -305,6 +416,50 @@ function goProfile() {
   border-bottom: 1px solid var(--iwiki-border-subtle);
 }
 .perm-gate__modal-list span {
+  color: var(--iwiki-muted-fg);
+}
+.perm-gate__remind-hint {
+  margin: 0.5rem 0;
+  font-size: 0.8125rem;
+  color: var(--iwiki-muted-fg);
+}
+.perm-gate__approvers {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.perm-gate__approver {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: var(--iwiki-radius);
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+.perm-gate__approver:hover {
+  background: var(--iwiki-muted);
+}
+.perm-gate__approver--disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.perm-gate__approver-name {
+  color: var(--iwiki-fg);
+}
+.perm-gate__approver-role {
+  font-size: 0.6875rem;
+  color: var(--iwiki-primary);
+  background: var(--iwiki-primary-soft);
+  padding: 0.0625rem 0.375rem;
+  border-radius: 999px;
+}
+.perm-gate__approver-noemail {
+  margin-left: auto;
+  font-size: 0.6875rem;
   color: var(--iwiki-muted-fg);
 }
 </style>

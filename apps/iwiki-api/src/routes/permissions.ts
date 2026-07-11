@@ -14,6 +14,7 @@ import { isPlatformAdmin } from '../services/platform-admin.js';
 import {
   applyAccessRequestDecision,
   getAccessRequestRow,
+  getPageApprovers,
   mapAccessRequestDetail,
   notifyApplicantResult,
   sendApprovalRequestMail,
@@ -131,7 +132,18 @@ router.post('/:pageId/access-requests', authMiddleware, (req, res) => {
   res.status(201).json({ request: mapAccessRequestDetail(created) });
 });
 
-/** 申请人发送/重发邮件提醒审批人（5 分钟频率限制） */
+/** 某文档可选的审批人列表（文档创建人 + 平台管理员），供申请人选择发给谁 */
+router.get('/:pageId/approvers', authMiddleware, (req, res) => {
+  const row = getPageRow(req.params.pageId);
+  if (!row) {
+    res.status(404).json({ error: '页面不存在' });
+    return;
+  }
+  const page = mapPage(row);
+  res.json({ approvers: getPageApprovers(page.editorId) });
+});
+
+/** 申请人发送/重发邮件提醒审批人（5 分钟频率限制），可指定发给哪些审批人 */
 router.post('/access-requests/:requestId/remind', authMiddleware, async (req, res) => {
   const request = getAccessRequestRow(req.params.requestId);
   if (!request) {
@@ -158,8 +170,12 @@ router.post('/access-requests/:requestId/remind', authMiddleware, async (req, re
       return;
     }
   }
+  const { approverIds } = req.body as { approverIds?: string[] };
+  const cleanIds = Array.isArray(approverIds)
+    ? approverIds.filter((id): id is string => typeof id === 'string' && !!id)
+    : undefined;
   try {
-    const sentTo = await sendApprovalRequestMail(request);
+    const sentTo = await sendApprovalRequestMail(request, cleanIds);
     res.json({ ok: true, sentTo, request: mapAccessRequestDetail(getAccessRequestRow(request.id)!) });
   } catch (e) {
     res.status(502).json({ error: e instanceof Error ? e.message : '邮件发送失败' });
