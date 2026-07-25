@@ -1,4 +1,3 @@
-import { spawn } from 'child_process';
 import { existsSync, rmSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { nanoid } from 'nanoid';
@@ -18,6 +17,7 @@ import { completeChat, resolveCodeWikiModelId } from './code-wiki-llm.js';
 import { getCodeWikiWorkDir } from './code-wiki-paths.js';
 import { CODE_WIKI_SPACE_ID } from './code-wiki-space.js';
 import { appPath } from './public-url.js';
+import { fetchRepoArchive } from './code-wiki-fetch.js';
 import {
   classifyProject,
   exploreApis,
@@ -51,55 +51,6 @@ import {
   upsertWriteSubsteps,
   type ProgressDetail,
 } from './code-wiki-progress.js';
-
-function runCmd(
-  cmd: string,
-  args: string[],
-  cwd: string,
-  timeoutMs = 120_000
-): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd, windowsHide: true });
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => {
-      child.kill();
-      resolve({ code: -1, stdout, stderr: stderr + '\n[timeout]' });
-    }, timeoutMs);
-    child.stdout?.on('data', (d) => {
-      stdout += String(d);
-    });
-    child.stderr?.on('data', (d) => {
-      stderr += String(d);
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code: code ?? 1, stdout, stderr });
-    });
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ code: 1, stdout, stderr: err.message });
-    });
-  });
-}
-
-async function cloneRepo(repoUrl: string, dest: string): Promise<{ branch: string; commit: string }> {
-  if (existsSync(dest)) {
-    rmSync(dest, { recursive: true, force: true });
-  }
-  mkdirSync(dest, { recursive: true });
-  const clone = await runCmd('git', ['clone', '--depth', '1', repoUrl, dest], process.cwd(), 180_000);
-  if (clone.code !== 0) {
-    const msg = (clone.stderr || clone.stdout || 'clone failed').slice(0, 500);
-    throw new Error(`无法拉取仓库，请检查链接是否可公开访问：${msg}`);
-  }
-  const branchRes = await runCmd('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dest);
-  const commitRes = await runCmd('git', ['rev-parse', 'HEAD'], dest);
-  return {
-    branch: branchRes.stdout.trim() || 'main',
-    commit: commitRes.stdout.trim() || '',
-  };
-}
 
 type WikiPlanPage = {
   title: string;
@@ -399,13 +350,13 @@ function ensureCorePages(plan: WikiPlan, hasApi: boolean): WikiPlan {
       kind,
     });
   };
-  ensure('features', '项目功能', 'features', '完整功能清单与如何实现', null);
+  ensure('features', '项目功能', 'features', '按模版：产品定位 + 功能目录 + 分块能力/实现/证据', null);
   ensure('architecture', '技术架构', 'architecture', '分层、模块、数据流与内核', null);
   ensure('core-impl', '内核与关键实现', 'general', '核心模块如何实现：入口、符号、调用流', 'architecture');
   ensure('data-flow', '数据流与状态', 'general', '关键数据如何流动与持久化', 'architecture');
   ensure('build-deploy', '构建与部署', 'general', '构建脚本、环境与部署', null);
   if (hasApi) {
-    ensure('api', 'API 文档', 'api', '接口入参出参与鉴权', null);
+    ensure('api', 'API 文档', 'api', '按模版：总览目录 + 分章 METHOD path + JSON 入参出参', null);
   }
   return enforceWikiHierarchy({ ...plan, pages: normalizePlanPages(pages) });
 }
@@ -904,16 +855,16 @@ export async function runCodeWikiPipeline(
         }
       : null;
 
-    // —— clone ——
+    // —— clone（下载公开源码包并解压，不依赖本机 git） ——
     if (!shouldSkipPhase(cp, 'clone')) {
-      detail = setStep(detail, 'clone', 'running', '正在 git clone…');
+      detail = setStep(detail, 'clone', 'running', '正在下载公开源码压缩包…');
       persistProgress(id, detail, {
         status: mode === 'update' ? 'updating' : 'cloning',
         errorMessage: null,
         modelId,
       });
       beat();
-      const cloned = await cloneRepo(row.repo_url, repoDir);
+      const cloned = await fetchRepoArchive(row.repo_url, repoDir);
       branch = cloned.branch;
       commit = cloned.commit;
       cp = saveCheckpoint(work, {
@@ -926,13 +877,18 @@ export async function runCodeWikiPipeline(
         commit,
         updatedAt: new Date().toISOString(),
       });
-      detail = setStep(detail, 'clone', 'done', `${branch} @ ${commit.slice(0, 12)}`);
+      detail = setStep(
+        detail,
+        'clone',
+        'done',
+        `${branch}${commit ? ` @ ${commit.slice(0, 12)}` : ''}（zip）`
+      );
       persistProgress(id, detail, { defaultBranch: branch, headCommit: commit });
     } else if (!existsSync(repoDir)) {
-      // 断点在 clone 之后但仓库目录丢失 → 重新 clone
-      detail = setStep(detail, 'clone', 'running', '工作目录缺失，重新克隆…');
+      // 断点在 clone 之后但仓库目录丢失 → 重新下载
+      detail = setStep(detail, 'clone', 'running', '工作目录缺失，重新下载源码包…');
       persistProgress(id, detail);
-      const cloned = await cloneRepo(row.repo_url, repoDir);
+      const cloned = await fetchRepoArchive(row.repo_url, repoDir);
       branch = cloned.branch;
       commit = cloned.commit;
       cp = saveCheckpoint(work, {
@@ -941,7 +897,12 @@ export async function runCodeWikiPipeline(
         branch,
         commit,
       });
-      detail = setStep(detail, 'clone', 'done', `${branch} @ ${commit.slice(0, 12)}`);
+      detail = setStep(
+        detail,
+        'clone',
+        'done',
+        `${branch}${commit ? ` @ ${commit.slice(0, 12)}` : ''}（zip）`
+      );
     }
 
     // —— scan ——
@@ -1173,7 +1134,7 @@ export async function runCodeWikiPipeline(
         };
         detail = setStep(detail, 'api', 'skipped', '无 HTTP API，跳过');
       } else {
-        detail = setStep(detail, 'api', 'running', '全量分批抽取 API 入参/出参…');
+        detail = setStep(detail, 'api', 'running', 'tool agent 扫描路由并追读 handler…');
         persistProgress(id, detail);
         const api = await exploreApis(
           row.repo_name,
@@ -1707,7 +1668,7 @@ export async function runCodeWikiPipeline(
     }
     // 可恢复错误：保持非 ready，由队列重新认领续跑；仅明确不可恢复时标 failed
     const fatal =
-      /无法拉取仓库|未找到可分析的源码|模型未配置|不支持的模型|模型未配置可用/.test(message);
+      /无法下载公开源码包|无法拉取仓库|未找到可分析的源码|模型未配置|不支持的模型|模型未配置可用/.test(message);
     cwWarn(
       `pipeline ${fatal ? 'fatal' : 'interrupt'} wiki=${id}: ${message.slice(0, 300)}`
     );

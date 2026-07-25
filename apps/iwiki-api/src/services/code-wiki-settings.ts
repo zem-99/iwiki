@@ -1,4 +1,5 @@
 import { db } from '../db/init.js';
+import { getGiteeGitCredentialForAdmin } from './code-wiki-git-credentials.js';
 import { isPlatformAdmin } from './platform-admin.js';
 
 const QUOTA_KEY = 'code_wiki_quota_default';
@@ -142,5 +143,8 @@ export function getCodeWikiSettingsForAdmin() {
   return {
     defaultQuota: getCodeWikiDefaultQuota(),
     users: listCodeWikiUserQuotas(),
+    gitCredentials: {
+      gitee: getGiteeGitCredentialForAdmin(),
+    },
   };
 }

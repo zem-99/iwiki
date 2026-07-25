@@ -28,7 +28,7 @@
 |------|------|------|
 | 空间模型 | 固定空间 `space-code-wiki`（「代码仓库 Wiki」） | 避免每仓一个空间；全员可浏览 |
 | 编辑归属 | `pages.editor_id` = 登记用户 | 生成者可编辑；他人默认只读（视空间/页权限配置） |
-| Git 范围 | 任意链接，尝试 `git clone` | 失败则明确提示（私有仓需本机凭据） |
+| Git 范围 | 公开仓免登录拉取；可选平台 Gitee 账号鉴权重试 | Docker 无本机 `git`；Gitee 网页 ZIP 有验证码 |
 | 删除语义 | 删登记 = 递归删 Wiki 树 + 清工作目录 | 避免孤儿文档 |
 | 更新策略 | 手动触发；当前为**删旧树后全量重生成** | 实现简单、结果一致；真正按 file hash 增量尚未做 |
 | 默认模型 | `deepseek-v4-flash`（DeepSeek 已配置时） | 速度与费用；用户可在弹窗改选 |
@@ -52,7 +52,7 @@
                                              │        ▼         │
                                              │  code-wiki-      │
                                              │  pipeline        │
-                                             │   ├ clone (git)  │
+                                             │   ├ fetch (zip/git)│
                                              │   ├ filter       │
                                              │   ├ explore*     │
                                              │   ├ plan/write   │
@@ -62,7 +62,7 @@
                       ┌───────────────────────────────┼──────────────┐
                       ▼                               ▼              ▼
                SQLite code_wikis              pages @ space-     工作目录
-               + progress_detail              code-wiki          (临时 clone)
+               + progress_detail              code-wiki          (临时源码树)
 ```
 
 **平台解耦**：仅依赖 iWiki 自身的 pages / RAG / AI Chat；不硬耦合 TQPD、Deploy 等其它平台。
@@ -77,17 +77,35 @@
 
 | 步骤 id | 做什么 | 关键实现 |
 |---------|--------|----------|
-| `clone` | `git clone --depth 1` | `child_process.spawn`；超时杀进程 |
+| `clone` | 拉取公开源码到工作目录（不依赖本机 `git` 二进制） | `code-wiki-fetch.ts` |
 | `scan` | 递归扫仓库，忽略资源/依赖，读入源码（默认尽量全量） | `code-wiki-filter.ts` |
-| `classify` | LLM + 启发式判断项目类型、是否含 HTTP API | `classifyProject` |
-| `features` | 全量分批探索业务功能 | `exploreFeatures` |
-| `architecture` | 全量分批探索分层、模块、数据流 | `exploreArchitecture` |
-| `api` | 有 API 则全量分批抽 method/path/入参/出参；否则 `skipped` | `exploreApis` |
+| `classify` | LLM tool agent + 启发式判断项目类型、是否含 HTTP API | `classifyProject` |
+| `features` | 全量分批；每批 tool agent 自主 `read_file`/`grep` | `exploreFeatures` |
+| `architecture` | 全量分批；每批 tool agent 追读入口/中间件 | `exploreArchitecture` |
+| `api` | 有 API 则 tool agent 发现路由 + 分批追读 handler；否则 `skipped` | `exploreApis` |
+| `impl`（实现深潜） | 对内核/关键模块 tool agent 追读中段实现 | `exploreImplementations` |
 | `plan` | 按探索记忆规划多层级目录（强制含功能/架构/API） | `planWiki` |
-| `write` | 核心页由探索 JSON 渲染；其它页 Writer+Verifier | `writePageDoc` |
+| `write` | 核心页由探索 JSON 按固定模版渲染（功能/API，见 `docs/templates/`）；其它页 Writer+Verifier | `writePageDoc` + `render*Markdown` |
 | `publish` | 插入 pages 树、写索引页、异步 RAG 索引、删 clone | `insertPage` + `indexPageAsync` |
 
 每一步都会更新 `code_wikis.progress_detail`（JSON 清单）与 `stage_message` / `progress`，前端约 2s 轮询一次。
+
+### 4.1.1 源码如何拉取（`code-wiki-fetch.ts`）
+
+生产/Docker 往往没有 `git` 命令，且 **Gitee 网页「下载 ZIP」会返回验证码 HTML**（HTTP 200 但不是 zip），不能当压缩包解压。
+
+当前策略：
+
+| 平台 | 优先方式 | 说明 |
+|------|----------|------|
+| GitHub | `codeload` / `archive` ZIP | 校验文件头为 `PK`；拒绝 `text/html` |
+| GitLab | `/-/archive/...zip` | 同上 |
+| Gitee | **不走网页 ZIP** | 用 `isomorphic-git` 经 HTTPS Smart HTTP 浅克隆（`depth: 1`） |
+| 通用 | 匿名失败后鉴权重试 | 若管理员配置了平台 Gitee 账号/私人令牌 |
+
+管理员配置入口：**平台管理 → CodeWiki 源码拉取账号**（或环境变量 `CODE_WIKI_GITEE_USERNAME` / `CODE_WIKI_GITEE_TOKEN`）。公开仓一般无需配置；私有仓或匿名限流时再用。
+
+克隆成功后删除工作树内 `.git`，后续扫描只读文件树。
 
 ### 4.2 源码过滤（为何能控住成本与幻觉面）
 
@@ -224,7 +242,7 @@ flowchart TD
 - **模块**：同名合并 responsibility / path
 - **接口**：键为 `METHOD path`，补全更完整的 summary / 入参 / 出参
 
-单文件片段截断约 1.5k～2.5k 字符（按 Agent 略有不同），避免单批爆上下文。
+探索批次默认走 **tool agent**（`list_dir` / `grep` / `read_file`）：提示词只给文件清单与短头，由模型自主打开关键行；失败时才回退「截断片段 + 单轮补全」。API 另有路由发现 + handler 分批深挖。
 
 #### 4.3.4 提示词如何串成「链路」
 
@@ -483,52 +501,26 @@ ${sample}
 
 ---
 
-#### 4.6.4 API（接口入参/出参）— `exploreApis`（每批一次；无 HTTP API 则跳过）
+#### 4.6.4 API（接口入参/出参）— `exploreApis`（tool agent；无 HTTP API 则跳过）
 
 **在链路中的位置**：内容探索主路径第 3 环（条件执行）；挖「对外接口契约」。
 
-**目的**：抽取 HTTP 接口，写清 method、path、鉴权、入参、出参与证据路径。
+**目的**：抽取 HTTP 接口，写清 method、path、鉴权、入参、出参与证据路径。  
+**实现**：不再只靠「每文件截前 N 字」的单轮补全；改为两阶段 tool agent（`list_dir` / `grep` / `read_file`）：
 
-**System**
+1. **路由发现**：启发式扫路由注册 + agent `grep`/`read_file` 补全 method/path/鉴权分组  
+2. **Handler 追读**：按批（默认 5，`CODE_WIKI_API_ENRICH_BATCH`）对每个接口强制追读 **controller/handler** 附近行与绑定结构体；禁止只凭 `service/interfaces` 填入参出参  
+3. 失败时回退旧「片段分批」路径  
+
+合并时优先保留非「源码未体现」字段，且 `evidencePath` 优先 controller/handler 而非 interfaces。
+
+**深挖 System（摘要）**
 
 ```text
-你是 API 文档工程师。只输出 JSON。必须根据源码写出 method、path、入参、出参；不确定写「源码未体现」。禁止编造不存在的接口。
-```
-
-**User**
-
-```text
-仓库：${repoName}
-项目：${profile.projectType}
-批次 ${i+1}/${batches.length}。已发现接口：${METHOD path, … 或 「（无）」}
-
-源码：
-${sample}
-
-输出：
-{
-  "basePath": "/api 或 null",
-  "endpoints": [
-    {
-      "method": "GET|POST|PUT|PATCH|DELETE",
-      "path": "/api/...",
-      "summary": "一句话说明",
-      "auth": "鉴权方式或 源码未体现",
-      "request": {
-        "pathParams": "…",
-        "query": "字段: 类型/说明",
-        "headers": "…",
-        "body": "JSON 字段说明"
-      },
-      "response": {
-        "success": "成功响应字段",
-        "errors": "错误码/结构"
-      },
-      "evidencePath": "源码路径"
-    }
-  ],
-  "notes": "本批备注"
-}
+你是 API 文档工程师（tool agent）。对每个接口必须：
+1) grep path 或 handler；2) read_file 打开 HTTP handler 附近行；
+3) 继续读取 Bind/DTO/struct 与 json tag；4) 根据路由组写鉴权。
+禁止只根据 service/interfaces 填入参出参。最终只输出 JSON。
 ```
 
 ---
@@ -703,7 +695,7 @@ ${draft 截断至约 12000 字}
 | Profile「我的 CodeWiki」→ 新建 | `CodeWikiRegisterModal`：URL + 模型 → 入队 → 进度页 |
 | `CodeWikiProgressView` | 轮询详情；渲染 `progressDetail.steps`；完成可打开 Wiki；失败可重试 |
 | Profile 列表 | 配额、申请提高配额（邮件审批）、更新、删除、打开 |
-| 管理后台 | CodeWiki 默认配额 + 按用户调整配额 |
+| 管理后台 | CodeWiki 默认配额 + 按用户调整配额；**可选**配置 Gitee 拉取账号 |
 
 同 URL 已存在且为 `failed` 时再次登记会自动按更新逻辑重新入队。
 
@@ -719,6 +711,8 @@ ${draft 截断至约 12000 字}
 | `apps/iwiki-api/src/services/code-wiki-queue.ts` | **持久化**任务队列 worker |
 | `apps/iwiki-api/src/services/code-wiki-checkpoint.ts` | 断点续跑 checkpoint |
 | `apps/iwiki-api/src/services/code-wiki-pipeline.ts` | 端到端流水线 |
+| `apps/iwiki-api/src/services/code-wiki-fetch.ts` | 公开仓 ZIP / isomorphic-git 浅克隆；可选 Gitee 鉴权 |
+| `apps/iwiki-api/src/services/code-wiki-git-credentials.ts` | 平台 Gitee 拉取账号存取 |
 | `apps/iwiki-api/src/services/code-wiki-explore.ts` | 类型/功能/架构/API 探索与 Markdown 渲染 |
 | `apps/iwiki-api/src/services/code-wiki-progress.ts` | 进度清单结构与百分比 |
 | `apps/iwiki-api/src/services/code-wiki-filter.ts` | 仓库扫描与过滤 |
@@ -787,6 +781,7 @@ ${draft 截断至约 12000 字}
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| v1.8 | 2026-07-25 | 源码拉取改为 ZIP + isomorphic-git；Gitee 验证码说明；平台账号配置 |
 | v1.7 | 2026-07-25 | 记录「指定分支分析」后续方案（§11.2） |
 | v1.6 | 2026-07-25 | 记录 git 增量后续方案；Pro 模型 3 次限额说明 |
 | v1.5 | 2026-07-23 | 文档优先初探 survey；说明非一股脑喂文件、无 README 策略 |

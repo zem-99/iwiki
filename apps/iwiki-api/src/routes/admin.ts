@@ -27,6 +27,10 @@ import {
   setCodeWikiDefaultQuota,
   setUserCodeWikiQuota,
 } from '../services/code-wiki-settings.js';
+import {
+  clearGiteeGitCredential,
+  setGiteeGitCredential,
+} from '../services/code-wiki-git-credentials.js';
 import { reindexAllPages } from '../services/rag-index.js';
 import { getDefaultTeamId } from '../services/default-team.js';
 import { deletePageById, getPageAdminInfo } from '../services/page-admin.js';
@@ -175,6 +179,38 @@ router.put('/settings/code-wiki', (req, res) => {
     res.json({ defaultQuota: n, users: getCodeWikiSettingsForAdmin().users });
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
+  }
+});
+
+/** CodeWiki：平台 Gitee 拉取账号（私人令牌或密码，供私有仓 / 鉴权克隆预留） */
+router.put('/settings/code-wiki/git-credentials', (req, res) => {
+  const { username, secret, password } = req.body as {
+    username?: string;
+    secret?: string;
+    password?: string;
+  };
+  const secretValue = (secret ?? password)?.trim();
+  if (!username?.trim() || !secretValue) {
+    res.status(400).json({ error: '请填写 Gitee 用户名，以及密码或私人令牌' });
+    return;
+  }
+  try {
+    const gitee = setGiteeGitCredential(
+      { username: username.trim(), secret: secretValue },
+      req.user!.id
+    );
+    res.json({ ...getCodeWikiSettingsForAdmin(), gitCredentials: { gitee } });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
+  }
+});
+
+router.delete('/settings/code-wiki/git-credentials', (_req, res) => {
+  try {
+    const gitee = clearGiteeGitCredential();
+    res.json({ ...getCodeWikiSettingsForAdmin(), gitCredentials: { gitee } });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '清除失败' });
   }
 });
 

@@ -1,4 +1,4 @@
-/** Markdown ↔ HTML（编辑器所见即所得用，覆盖常用块/行内语法） */
+/** Markdown ↔ HTML（编辑器所见即所得用，覆盖常用块/行内语法 + GFM 表格） */
 
 function escapeHtml(text: string) {
   return text
@@ -37,16 +37,131 @@ function inlineMd(text: string): string {
   return s;
 }
 
+function parseTableRow(line: string): string[] {
+  const t = line.trim();
+  const inner = t.startsWith('|') ? t.slice(1) : t;
+  const trimmed = inner.endsWith('|') ? inner.slice(0, -1) : inner;
+  return trimmed.split('|').map((c) => c.trim());
+}
+
+function isTableSep(line: string): boolean {
+  const cells = parseTableRow(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+function isTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.includes('|') && !isTableSep(t) && parseTableRow(t).length >= 2;
+}
+
+function renderTableHtml(rows: string[]): string {
+  if (!rows.length) return '';
+  const bodySrc = rows.slice(1).filter((r) => !isTableSep(r));
+  const header = parseTableRow(rows[0]);
+  const thead = `<thead><tr>${header.map((c) => `<th>${inlineMd(c)}</th>`).join('')}</tr></thead>`;
+  const tbody = bodySrc.length
+    ? `<tbody>${bodySrc
+        .map((row) => {
+          const cells = parseTableRow(row);
+          while (cells.length < header.length) cells.push('');
+          return `<tr>${cells
+            .slice(0, header.length)
+            .map((c) => `<td>${inlineMd(c)}</td>`)
+            .join('')}</tr>`;
+        })
+        .join('')}</tbody>`
+    : '<tbody><tr>' + header.map(() => '<td><br></td>').join('') + '</tr></tbody>';
+  return `<div class="sl-md-table-wrap"><table class="sl-md-table">${thead}${tbody}</table></div>`;
+}
+
+/**
+ * 文本是否含「块级」Markdown 结构（用于大段粘贴：有结构才逐行建块，否则用少 DOM 的 br 方案）。
+ */
+export function hasMarkdownStructure(text: string): boolean {
+  const src = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  return (
+    /^(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)/m.test(src) ||
+    /^\|.+\|/m.test(src) ||
+    /^---+$/m.test(src.trim()) ||
+    /\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|!\[[^\]]*\]\([^)]+\)/.test(src)
+  );
+}
+
+/**
+ * 文本是否像 Markdown（粘贴 / 当前行自动渲染用）。
+ * 宽松：多行、标题、列表、表格、代码围栏、引用、常见行内标记。
+ */
+export function looksLikeMarkdown(text: string): boolean {
+  const src = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (!src.trim()) return false;
+  if (src.includes('\n')) return true;
+  return hasMarkdownStructure(src);
+}
+
+/** 纯文本大段：用 br 合并，避免上万个 <p> 卡死 */
+export function plainTextToEditableHtml(src: string): string {
+  if (!src.trim()) return '<p><br></p>';
+  const lines = src.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const CHUNK = 80;
+  const parts: string[] = [];
+  for (let i = 0; i < lines.length; i += CHUNK) {
+    const slice = lines.slice(i, i + CHUNK);
+    const body = slice.map((l) => (l ? inlineMd(l) : '')).join('<br>');
+    parts.push(`<p>${body || '<br>'}</p>`);
+  }
+  return parts.join('') || '<p><br></p>';
+}
+
+/** 当前块文本是否应触发「源码 → 渲染」 */
+export function looksLikeMarkdownBlock(text: string): boolean {
+  const src = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trimEnd();
+  if (!src.trim()) return false;
+  const lines = src.split('\n');
+  return lines.some(
+    (line) =>
+      /^(#{1,6})\s+\S/.test(line) ||
+      /^[-*+]\s+\S/.test(line) ||
+      /^\d+\.\s+\S/.test(line) ||
+      /^>\s+\S/.test(line) ||
+      isTableRow(line) ||
+      isTableSep(line) ||
+      /^```/.test(line) ||
+      /^---+$/.test(line.trim()) ||
+      /\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|!\[[^\]]*\]\([^)]+\)/.test(line)
+  );
+}
+
+function renderCodeBlockHtml(lang: string, body: string): string {
+  const safeLang = escapeAttr(lang || '');
+  const label = escapeHtml(lang || 'code');
+  const lines = body.replace(/\n$/, '').split('\n');
+  const gutter = lines.map((_, i) => `<span>${i + 1}</span>`).join('');
+  // 代码区用 &#10; 保行：contenteditable 下 textContent 仍可读换行
+  const codeText = escapeHtml(lines.join('\n'));
+  return (
+    `<div class="sl-md-codeblock"${safeLang ? ` data-lang="${safeLang}"` : ''}>` +
+    `<div class="sl-md-codeblock__bar" contenteditable="false">` +
+    `<span class="sl-md-code-lang">${label}</span>` +
+    `</div>` +
+    `<div class="sl-md-codeblock__body">` +
+    `<div class="sl-md-codeblock__gutter" contenteditable="false" aria-hidden="true">${gutter}</div>` +
+    `<pre data-lang="${safeLang}"><code>${codeText || '\n'}</code></pre>` +
+    `</div></div>`
+  );
+}
+
 /** Markdown → 可 contenteditable 的 HTML */
 export function markdownToEditableHtml(src: string): string {
   if (!src.trim()) return '<p><br></p>';
-  const lines = src.replace(/\r\n/g, '\n').split('\n');
+  const lines = src.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const out: string[] = [];
   let inCode = false;
   let codeLang = '';
   let codeBuf: string[] = [];
   let listType: 'ul' | 'ol' | null = null;
   let listItems: string[] = [];
+  let tableBuf: string[] = [];
+  let quoteBuf: string[] = [];
 
   const flushList = () => {
     if (!listType) return;
@@ -58,12 +173,26 @@ export function markdownToEditableHtml(src: string): string {
     listItems = [];
   };
 
-  for (const line of lines) {
+  const flushTable = () => {
+    if (!tableBuf.length) return;
+    out.push(renderTableHtml(tableBuf));
+    tableBuf = [];
+  };
+
+  const flushQuote = () => {
+    if (!quoteBuf.length) return;
+    out.push(
+      `<blockquote>${quoteBuf.map((t) => `<p>${inlineMd(t)}</p>`).join('')}</blockquote>`
+    );
+    quoteBuf = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
     if (inCode) {
       if (line.startsWith('```')) {
-        out.push(
-          `<pre data-lang="${escapeAttr(codeLang)}"><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`
-        );
+        out.push(renderCodeBlockHtml(codeLang, codeBuf.join('\n')));
         codeBuf = [];
         codeLang = '';
         inCode = false;
@@ -72,15 +201,41 @@ export function markdownToEditableHtml(src: string): string {
       }
       continue;
     }
+
     if (line.startsWith('```')) {
       flushList();
+      flushTable();
+      flushQuote();
       inCode = true;
       codeLang = line.slice(3).trim();
       continue;
     }
 
+    // 表格：连续 | 行（含分隔行）
+    if (isTableRow(line) || (tableBuf.length && isTableSep(line))) {
+      flushList();
+      flushQuote();
+      tableBuf.push(line);
+      const next = lines[i + 1];
+      if (!next || !(isTableRow(next) || isTableSep(next))) {
+        flushTable();
+      }
+      continue;
+    }
+    flushTable();
+
+    const quote = line.match(/^>\s?(.*)$/);
+    if (quote) {
+      flushList();
+      quoteBuf.push(quote[1]);
+      const next = lines[i + 1];
+      if (!next || !/^>\s?/.test(next)) flushQuote();
+      continue;
+    }
+    flushQuote();
+
     const ol = line.match(/^\d+\.\s+(.*)$/);
-    const ul = line.match(/^[-*]\s+(.*)$/);
+    const ul = line.match(/^[-*+]\s+(.*)$/);
     if (ol || ul) {
       const nextType = ol ? 'ol' : 'ul';
       const text = (ol ? ol[1] : ul![1]) as string;
@@ -101,10 +256,6 @@ export function markdownToEditableHtml(src: string): string {
       out.push('<hr>');
       continue;
     }
-    if (line.startsWith('> ')) {
-      out.push(`<blockquote><p>${inlineMd(line.slice(2))}</p></blockquote>`);
-      continue;
-    }
     const imgOnly = line.trim().match(/^!\[(.*)\]\(([^)\s]+)\)$/);
     if (imgOnly) {
       out.push(
@@ -119,8 +270,10 @@ export function markdownToEditableHtml(src: string): string {
     out.push(`<p>${inlineMd(line)}</p>`);
   }
   flushList();
-  if (inCode && codeBuf.length) {
-    out.push(`<pre><code>${escapeHtml(codeBuf.join('\n'))}</code></pre>`);
+  flushTable();
+  flushQuote();
+  if (inCode) {
+    out.push(renderCodeBlockHtml(codeLang, codeBuf.join('\n')));
   }
   return out.join('') || '<p><br></p>';
 }
@@ -164,7 +317,15 @@ function blockToMd(el: HTMLElement): string {
   if (tag === 'h5') return `##### ${inlineChildren(el).trim()}\n\n`;
   if (tag === 'h6') return `###### ${inlineChildren(el).trim()}\n\n`;
   if (tag === 'p') {
-    const t = inlineChildren(el).replace(/\n+/g, ' ').trim();
+    let s = '';
+    for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === Node.ELEMENT_NODE && (child as HTMLElement).tagName.toLowerCase() === 'br') {
+        s += '\n';
+      } else {
+        s += textOf(child);
+      }
+    }
+    const t = s.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
     return t ? `${t}\n\n` : '';
   }
   if (tag === 'blockquote') {
@@ -174,7 +335,7 @@ function blockToMd(el: HTMLElement): string {
       .join('\n');
     return `${inner
       .split('\n')
-      .map((l) => `> ${l}`)
+      .map((l) => (l.startsWith('>') ? l : `> ${l}`))
       .join('\n')}\n\n`;
   }
   if (tag === 'ul') {
@@ -195,12 +356,42 @@ function blockToMd(el: HTMLElement): string {
   }
   if (tag === 'pre') {
     const code = el.querySelector('code');
-    const lang = el.getAttribute('data-lang') || '';
+    const lang =
+      el.getAttribute('data-lang') ||
+      el.closest('.sl-md-codeblock')?.getAttribute('data-lang') ||
+      '';
     const body = (code?.textContent ?? el.textContent ?? '').replace(/\n$/, '');
     return `\`\`\`${lang}\n${body}\n\`\`\`\n\n`;
   }
   if (tag === 'hr') return '---\n\n';
-  if (tag === 'div' || tag === 'section' || tag === 'article') {
+  if (tag === 'table') {
+    const rows = Array.from(el.querySelectorAll('tr'));
+    if (!rows.length) return '';
+    const cells = (tr: Element) =>
+      Array.from(tr.querySelectorAll('th,td')).map((c) =>
+        (c.textContent || '').trim().replace(/\|/g, '\\|')
+      );
+    const head = cells(rows[0]);
+    if (!head.length) return '';
+    const lines = [
+      `| ${head.join(' | ')} |`,
+      `| ${head.map(() => '---').join(' | ')} |`,
+      ...rows.slice(1).map((r) => {
+        const cs = cells(r);
+        while (cs.length < head.length) cs.push('');
+        return `| ${cs.slice(0, head.length).join(' | ')} |`;
+      }),
+    ];
+    return `${lines.join('\n')}\n\n`;
+  }
+  if (tag === 'div' || tag === 'section' || tag === 'article' || tag === 'figure') {
+    if (el.classList.contains('sl-md-codeblock')) {
+      const pre = el.querySelector('pre');
+      if (pre) return blockToMd(pre as HTMLElement);
+    }
+    // 表格包装等
+    const table = el.querySelector(':scope > table');
+    if (table) return blockToMd(table as HTMLElement);
     return Array.from(el.childNodes)
       .map((n) => {
         if (n.nodeType === Node.ELEMENT_NODE) return blockToMd(n as HTMLElement);
@@ -211,20 +402,6 @@ function blockToMd(el: HTMLElement): string {
       })
       .join('');
   }
-  if (tag === 'table') {
-    const rows = Array.from(el.querySelectorAll('tr'));
-    if (!rows.length) return '';
-    const cells = (tr: Element) =>
-      Array.from(tr.querySelectorAll('th,td')).map((c) => (c.textContent || '').trim());
-    const head = cells(rows[0]);
-    const lines = [
-      `| ${head.join(' | ')} |`,
-      `| ${head.map(() => '---').join(' | ')} |`,
-      ...rows.slice(1).map((r) => `| ${cells(r).join(' | ')} |`),
-    ];
-    return `${lines.join('\n')}\n\n`;
-  }
-  // 裸 img
   if (tag === 'img') {
     return `${textOf(el)}\n\n`;
   }
@@ -244,4 +421,18 @@ export function editableHtmlToMarkdown(root: HTMLElement): string {
     }
   }
   return md.replace(/\n{3,}/g, '\n\n').trim() + (md.trim() ? '\n' : '');
+}
+
+/** 默认空代码块 */
+export function defaultCodeBlockMarkdown(lang = ''): string {
+  return `\`\`\`${lang}\n\n\`\`\`\n`;
+}
+
+/** 默认插入的 2×3 示例表（含表头） */
+export function defaultTableMarkdown(): string {
+  return `| 列1 | 列2 | 列3 |
+| --- | --- | --- |
+|  |  |  |
+|  |  |  |
+`;
 }

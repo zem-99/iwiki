@@ -49,6 +49,12 @@ const {
   filteredCodeWikiUsers,
   saveCodeWikiUserQuota,
   clearCodeWikiUserQuota,
+  codeWikiGitCred,
+  codeWikiGiteeUsername,
+  codeWikiGiteeSecret,
+  codeWikiGitCredSaving,
+  saveCodeWikiGitCredentials,
+  clearCodeWikiGitCredentials,
   pageLookupId,
   pageLookup,
   pageLookupLoading,
@@ -440,6 +446,72 @@ const {
           </ul>
           <p v-else class="iwiki-empty">没有匹配的用户</p>
         </div>
+      </section>
+
+      <section class="admin-section iwiki-surface">
+        <h2 class="iwiki-section-label">CodeWiki 源码拉取账号</h2>
+        <p class="admin-hint">
+          公开仓一般无需配置（走 Git 协议匿名浅克隆）。配置后可用于私有仓、或匿名失败时的鉴权重试；后续也可扩展为 Fork 后再拉。
+          推荐填写 Gitee「私人令牌」而非登录密码。
+        </p>
+        <div class="admin-ai-status admin-ai-status--sub">
+          <span
+            class="admin-ai-status__dot"
+            :class="codeWikiGitCred?.configured ? 'admin-ai-status__dot--ok' : 'admin-ai-status__dot--off'"
+          />
+          <span v-if="codeWikiGitCred?.configured">
+            已配置 · {{ codeWikiGitCred.username }}
+            <template v-if="codeWikiGitCred.maskedSecret">
+              （{{ codeWikiGitCred.maskedSecret }}）
+            </template>
+            <span v-if="codeWikiGitCred.source === 'env'" class="admin-ai-status__tag">来自 .env</span>
+          </span>
+          <span v-else>未配置</span>
+        </div>
+        <p v-if="codeWikiGitCred?.envLocked" class="admin-hint admin-hint--warn">
+          当前由环境变量 <code>CODE_WIKI_GITEE_USERNAME</code> /
+          <code>CODE_WIKI_GITEE_TOKEN</code> 提供。
+        </p>
+        <form
+          v-else
+          class="admin-form admin-form--stack"
+          @submit.prevent="saveCodeWikiGitCredentials"
+        >
+          <SlInput
+            v-model="codeWikiGiteeUsername"
+            placeholder="Gitee 用户名"
+            autocomplete="off"
+          />
+          <SlInput
+            v-model="codeWikiGiteeSecret"
+            type="password"
+            placeholder="密码或私人令牌"
+            autocomplete="off"
+          />
+          <div class="admin-form__actions">
+            <SlButton
+              type="submit"
+              size="sm"
+              :disabled="
+                codeWikiGitCredSaving ||
+                !codeWikiGiteeUsername.trim() ||
+                !codeWikiGiteeSecret.trim()
+              "
+            >
+              {{ codeWikiGitCredSaving ? '保存中…' : '保存 Gitee 账号' }}
+            </SlButton>
+            <SlButton
+              v-if="codeWikiGitCred?.source === 'database'"
+              type="button"
+              size="sm"
+              variant="secondary"
+              :disabled="codeWikiGitCredSaving"
+              @click="clearCodeWikiGitCredentials"
+            >
+              清除
+            </SlButton>
+          </div>
+        </form>
       </section>
 
       <section class="admin-section iwiki-surface">

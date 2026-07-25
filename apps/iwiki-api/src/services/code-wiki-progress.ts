@@ -15,14 +15,14 @@ export type ProgressDetail = {
 };
 
 export const BASE_PROGRESS_STEPS: Omit<ProgressStep, 'status'>[] = [
-  { id: 'clone', label: '克隆仓库' },
+  { id: 'clone', label: '获取源码' },
   { id: 'scan', label: '扫描源码并过滤资源' },
   { id: 'survey', label: '文档优先初探（README/docs）' },
   { id: 'classify', label: '判断项目类型与技术栈' },
   { id: 'features', label: '探索业务功能（含如何实现）' },
   { id: 'architecture', label: '探索技术架构与内核模块' },
   { id: 'impl', label: '深潜模块/内核实现机制' },
-  { id: 'api', label: '分析 HTTP API（入参/出参）' },
+  { id: 'api', label: '分析 HTTP API（追读 handler）' },
   { id: 'review', label: 'Reviewer 覆盖度评审与补探' },
   { id: 'plan', label: '规划专业 Wiki 目录' },
   { id: 'write', label: '撰写并校验文档' },

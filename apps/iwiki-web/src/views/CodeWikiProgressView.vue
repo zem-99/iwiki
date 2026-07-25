@@ -7,7 +7,7 @@ import { computeCodeWikiDisplayProgress } from '@/utils/code-wiki-progress';
 
 const STATUS_LABEL: Record<string, string> = {
   pending: '排队中',
-  cloning: '克隆中',
+  cloning: '获取源码中',
   analyzing: '分析中',
   writing: '撰写中',
   indexing: '索引中',
@@ -99,7 +99,7 @@ const phases = computed<FlowPhase[]>(() => {
     {
       id: 'prep',
       title: '准备',
-      subtitle: '克隆 · 扫描 · 文档初探 · 定型',
+      subtitle: '下载源码 · 扫描 · 文档初探 · 定型',
       kind: 'linear',
       nodes: [pick('clone'), pick('scan'), pick('survey'), pick('classify')],
     },

@@ -1,7 +1,7 @@
 # sse-iwiki API 参考
 
 > **产品**：sse-iwiki  
-> **版本**：v3.0  
+> **版本**：v3.3  
 > **Base URL**：生产 `https://ssemarket.cn/iwiki-api` · 本地 `http://localhost:3001`  
 > **鉴权**：除 OAuth 与健康检查外，请求头 `Authorization: Bearer <token>`（登录会话 token 或 API Token，见第 11 节）
 
@@ -281,7 +281,7 @@ AI 助手使用指南（含 curl / PowerShell 示例、协作保存 409 冲突�
 
 粘贴 Git 地址后异步克隆、过滤资源文件；Agent **自行判断项目类型**，依次探索功能 / 技术架构 /（若有）HTTP API 入参出参，再经 Writer + Verifier 生成专业 Markdown，写入全局空间 `space-code-wiki`（`editorId` = 生成者）。删除登记时级联删除文档树。
 
-依赖：本机 `git`、已配置的 AI Chat。**默认模型 `deepseek-v4-flash`**（DeepSeek 可用时），也可在登记时传 `modelId` 选择其它已配置模型。
+依赖：已配置的 AI Chat Key。**默认模型 `deepseek-v4-flash`**（DeepSeek 可用时），也可在登记时传 `modelId`。源码拉取**不依赖本机 `git`**：GitHub 优先 ZIP；Gitee 用 `isomorphic-git` 浅克隆（网页 ZIP 有人机验证，不可用）。可选管理员配置平台 Gitee 账号做鉴权重试。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -297,7 +297,8 @@ AI 助手使用指南（含 curl / PowerShell 示例、协作保存 409 冲突�
 | POST | `/api/code-wiki/quota-requests` | 发起配额申请，body `{ "requestedQuota", "message?" }` |
 | POST | `/api/code-wiki/quota-requests/:id/remind` | 向所选管理员发邮件，body `{ "approverIds?" }` |
 | POST | `/api/code-wiki/quota-requests/:id/approve\|reject` | 管理员站内审批 |
-| GET/PUT | `/api/admin/settings/code-wiki` | 管理员：默认配额 `defaultQuota`；GET 另含 `users` 配额一览 |
+| GET/PUT | `/api/admin/settings/code-wiki` | 管理员：默认配额 `defaultQuota`；GET 另含 `users`、`gitCredentials.gitee` |
+| PUT/DELETE | `/api/admin/settings/code-wiki/git-credentials` | 管理员：保存/清除平台 Gitee 拉取账号，body `{ "username", "secret" }`（secret 可为私人令牌） |
 | PUT | `/api/admin/settings/code-wiki/users/:userId` | 管理员：设置用户专属配额 `{ "quota": number }`；传 `null` 清除覆盖 |
 
 配额申请邮件一键审批复用 `GET /api/permissions/email-action?token=`（token `kind=code_wiki_quota`）。
@@ -314,6 +315,7 @@ AI 助手使用指南（含 curl / PowerShell 示例、协作保存 409 冲突�
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| v3.3 | 2026-07-25 | CodeWiki 拉取不再依赖本机 git；git-credentials 管理接口 |
 | v3.2 | 2026-07-23 | 新增 CodeWiki API |
 | v3.1 | 2026-07-11 | 新增 API Token 与开放 API Skill 文档 |
 | v3.0 | 2026-07-06 | sse-iwiki；新增 `/api/wiki/page` 三路合并 API |

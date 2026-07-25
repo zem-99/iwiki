@@ -15,6 +15,7 @@ iWiki 是软工学院的知识库平台。用户在个人页（Profile → API T
 - **鉴权**：所有请求带请求头 `Authorization: Bearer <token>`，Token 形如 `iwk_<48位hex>`。
 - **格式**：请求/响应均为 JSON，`Content-Type: application/json`。
 - 下文示例统一用环境变量表示：`$BASE`（Base URL）、`$TOKEN`（用户提供的 Token）。**不要把 Token 写进代码或提交到仓库。**
+- **本地记录**：若用户未当场粘贴 Token，可读仓库内 `iwiki/.env.local`（已被 `*.local` ignore）中的 `IWIKI_TOKEN` / `IWIKI_BASE` / `IWIKI_SPACE_ID`；用完勿在回复中回显完整 Token。
 
 连通性自检：
 

@@ -621,17 +621,42 @@ export const api = {
     return request<{
       defaultQuota: number;
       users: CodeWikiUserQuota[];
+      gitCredentials?: {
+        gitee: CodeWikiGitCredentialStatus;
+      };
     }>('/admin/settings/code-wiki');
   },
 
   saveAdminCodeWikiSettings(defaultQuota: number) {
-    return request<{ defaultQuota: number; users?: CodeWikiUserQuota[] }>(
-      '/admin/settings/code-wiki',
-      {
-        method: 'PUT',
-        body: JSON.stringify({ defaultQuota }),
-      }
-    );
+    return request<{
+      defaultQuota: number;
+      users?: CodeWikiUserQuota[];
+      gitCredentials?: {
+        gitee: CodeWikiGitCredentialStatus;
+      };
+    }>('/admin/settings/code-wiki', {
+      method: 'PUT',
+      body: JSON.stringify({ defaultQuota }),
+    });
+  },
+
+  saveAdminCodeWikiGitCredentials(username: string, secret: string) {
+    return request<{
+      defaultQuota: number;
+      users?: CodeWikiUserQuota[];
+      gitCredentials: { gitee: CodeWikiGitCredentialStatus };
+    }>('/admin/settings/code-wiki/git-credentials', {
+      method: 'PUT',
+      body: JSON.stringify({ username, secret }),
+    });
+  },
+
+  clearAdminCodeWikiGitCredentials() {
+    return request<{
+      defaultQuota: number;
+      users?: CodeWikiUserQuota[];
+      gitCredentials: { gitee: CodeWikiGitCredentialStatus };
+    }>('/admin/settings/code-wiki/git-credentials', { method: 'DELETE' });
   },
 
   /** quota 为 null 时清除该用户专属配额，恢复全局默认 */
@@ -933,6 +958,15 @@ export type CodeWikiProgressStep = {
   label: string;
   status: 'pending' | 'running' | 'done' | 'skipped' | 'failed';
   detail?: string;
+};
+
+export type CodeWikiGitCredentialStatus = {
+  host: 'gitee';
+  configured: boolean;
+  source: 'env' | 'database' | null;
+  username: string | null;
+  maskedSecret: string | null;
+  envLocked: boolean;
 };
 
 export type CodeWikiUserQuota = {

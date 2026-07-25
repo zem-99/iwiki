@@ -5,6 +5,7 @@ import {
   type AdminUser,
   type AiProviderId,
   type AiSettingsStatus,
+  type CodeWikiGitCredentialStatus,
   type CodeWikiUserQuota,
   type PlatformAdmin,
   type RagSettingsStatus,
@@ -63,6 +64,10 @@ export function useAdminSettings() {
   const codeWikiUserFilter = ref('');
   const codeWikiUserSavingId = ref<string | null>(null);
   const codeWikiUserDraft = ref<Record<string, string>>({});
+  const codeWikiGitCred = ref<CodeWikiGitCredentialStatus | null>(null);
+  const codeWikiGiteeUsername = ref('');
+  const codeWikiGiteeSecret = ref('');
+  const codeWikiGitCredSaving = ref(false);
   const pageLookupId = ref('');
   const pageLookup = ref<{
     page: import('@/stores/wiki').WikiPage;
@@ -156,6 +161,7 @@ export function useAdminSettings() {
       rerankModel.value = ragRes.rerankModel;
       codeWikiQuota.value = cwRes.defaultQuota;
       applyCodeWikiUsers(cwRes.users || []);
+      codeWikiGitCred.value = cwRes.gitCredentials?.gitee ?? null;
       await wiki.bootstrap();
     } catch (e) {
       error.value = e instanceof Error ? e.message : '加载失败';
@@ -397,6 +403,44 @@ export function useAdminSettings() {
     }
   }
 
+  async function saveCodeWikiGitCredentials() {
+    const username = codeWikiGiteeUsername.value.trim();
+    const secret = codeWikiGiteeSecret.value.trim();
+    if (!username || !secret) {
+      error.value = '请填写 Gitee 用户名和密码（或私人令牌）';
+      return;
+    }
+    codeWikiGitCredSaving.value = true;
+    error.value = null;
+    try {
+      const res = await api.saveAdminCodeWikiGitCredentials(username, secret);
+      codeWikiGitCred.value = res.gitCredentials.gitee;
+      codeWikiGiteeSecret.value = '';
+      if (res.users) applyCodeWikiUsers(res.users);
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存 Gitee 账号失败';
+    } finally {
+      codeWikiGitCredSaving.value = false;
+    }
+  }
+
+  async function clearCodeWikiGitCredentials() {
+    if (!confirm('确定清除已保存的平台 Gitee 拉取账号？')) return;
+    codeWikiGitCredSaving.value = true;
+    error.value = null;
+    try {
+      const res = await api.clearAdminCodeWikiGitCredentials();
+      codeWikiGitCred.value = res.gitCredentials.gitee;
+      codeWikiGiteeUsername.value = '';
+      codeWikiGiteeSecret.value = '';
+      if (res.users) applyCodeWikiUsers(res.users);
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '清除失败';
+    } finally {
+      codeWikiGitCredSaving.value = false;
+    }
+  }
+
   async function lookupPage() {
     const id = pageLookupId.value.trim();
     if (!id) return;
@@ -475,6 +519,12 @@ export function useAdminSettings() {
     saveCodeWikiQuota,
     saveCodeWikiUserQuota,
     clearCodeWikiUserQuota,
+    codeWikiGitCred,
+    codeWikiGiteeUsername,
+    codeWikiGiteeSecret,
+    codeWikiGitCredSaving,
+    saveCodeWikiGitCredentials,
+    clearCodeWikiGitCredentials,
     pageLookupId,
     pageLookup,
     pageLookupLoading,

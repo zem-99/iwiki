@@ -88,7 +88,7 @@ async function uploadImage(file: File) {
         <SlMarkdownEditor
           v-model="content"
           :upload-image="uploadImage"
-          placeholder="从这里开始写… 回车后本行自动渲染，再点该行可继续改"
+          placeholder="开始输入，或粘贴 Markdown…"
         />
       </div>
     </div>
@@ -235,7 +235,7 @@ async function uploadImage(file: File) {
   display: flex;
   flex-direction: column;
   width: 100%;
-  overflow: auto;
+  overflow: hidden;
   background: #fff;
 }
 .doc-edit__paper-head {
@@ -290,10 +290,11 @@ async function uploadImage(file: File) {
 }
 .doc-edit__editor {
   flex: 1;
-  min-height: min(70vh, 40rem);
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 0 4rem;
+  padding: 0;
+  overflow: hidden;
 }
 .doc-edit__denied {
   padding: 4rem 1.5rem;

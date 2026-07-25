@@ -29,6 +29,7 @@
 
 ## 后续可选
 
-- 给更多探索批次默认走 tool agent（控成本）  
+- ~~给更多探索批次默认走 tool agent~~（文档初探 / classify / features / architecture / api / implementations / Reviewer 均已接 `runToolAgent`；Writer/Planner 仍以探索记忆 + 片段为主）  
 - Mermaid 序列图/类图主题细化  
-- Reviewer 缺口写入「已知局限」页正文
+- Reviewer 缺口写入「已知局限」页正文  
+- Planner/Writer 按需 tool 抽查源码（控成本）

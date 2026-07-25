@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue';
-import SlMarkdownView from './SlMarkdownView.vue';
-
-const IMAGE_LINE_RE = /^\s*!\[(.*)\]\(\s*([^)\s]+)\s*(?:"[^"]*")?\s*\)\s*$/;
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  defaultCodeBlockMarkdown,
+  defaultTableMarkdown,
+  editableHtmlToMarkdown,
+  hasMarkdownStructure,
+  looksLikeMarkdown,
+  looksLikeMarkdownBlock,
+  markdownToEditableHtml,
+  plainTextToEditableHtml,
+} from '../markdown/md-html';
 
 const props = defineProps<{
   modelValue?: string;
@@ -14,15 +21,22 @@ const emit = defineEmits<{
   'update:modelValue': [v: string];
 }>();
 
-const lines = ref<string[]>(['']);
-/** 正在编辑源码的行；其余行渲染 Markdown */
-const editingIndex = ref(0);
+const editorEl = ref<HTMLElement | null>(null);
 const uploading = ref(false);
 const uploadError = ref('');
-const inputRefs = ref<Record<number, HTMLTextAreaElement | null>>({});
-const rootRef = ref<HTMLElement | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
 
 let applyingLocal = false;
+let syncingDom = false;
+let emitTimer: ReturnType<typeof setTimeout> | null = null;
+/** 粘贴/写入期间抑制外部空值回写 */
+let suppressEmptyOverwriteUntil = 0;
+
+type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+
+function normalizeMd(s: string) {
+  return (s || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/g, '').trimEnd();
+}
 
 function safeAlt(raw: string) {
   return (
@@ -35,195 +49,319 @@ function safeAlt(raw: string) {
   );
 }
 
-function isImageLine(line: string) {
-  return IMAGE_LINE_RE.test(line);
+function currentMarkdown(): string {
+  const el = editorEl.value;
+  if (!el) return props.modelValue ?? '';
+  return editableHtmlToMarkdown(el);
 }
 
-function parseImage(line: string) {
-  const m = line.match(IMAGE_LINE_RE);
-  if (!m) return null;
-  return { alt: safeAlt(m[1] || ''), url: m[2] };
-}
-
-function commit(list: string[]) {
-  const next = list.length ? list : [''];
-  for (let i = 0; i < next.length; i++) {
-    const img = parseImage(next[i]);
-    if (img) next[i] = `![${img.alt}](${img.url})`;
-  }
-  lines.value = next;
-  if (editingIndex.value >= next.length) {
-    editingIndex.value = Math.max(0, next.length - 1);
-  }
-  applyingLocal = true;
-  emit('update:modelValue', next.join('\n'));
-  void nextTick(() => {
-    applyingLocal = false;
-  });
-}
-
-watch(
-  () => props.modelValue,
-  (v) => {
-    if (applyingLocal) return;
-    const next = v == null || v === '' ? [''] : v.split('\n');
-    if (next.join('\n') === lines.value.join('\n')) return;
-    lines.value = next;
-    if (editingIndex.value >= next.length) {
-      editingIndex.value = Math.max(0, next.length - 1);
-    }
-  },
-  { immediate: true }
-);
-
-function setInputRef(idx: number, el: unknown) {
-  if (el) inputRefs.value[idx] = el as HTMLTextAreaElement;
-  else delete inputRefs.value[idx];
-}
-
-function autoSize(el: HTMLTextAreaElement | null) {
+function emitFromDom(immediate = false) {
+  const el = editorEl.value;
   if (!el) return;
-  el.style.height = '0px';
-  el.style.height = `${Math.max(el.scrollHeight, 28)}px`;
-}
 
-function focusEdit(idx: number, cursor: 'start' | 'end' | number = 'end') {
-  if (idx < 0 || idx >= lines.value.length) return;
-  // 图片行：保持渲染，不进源码框（可点选后用工具处理）；编辑跳到相邻文本行
-  if (isImageLine(lines.value[idx])) {
-    editingIndex.value = -1;
-    return;
-  }
-  editingIndex.value = idx;
-  void nextTick(() => {
-    const el = inputRefs.value[idx];
-    if (!el) return;
-    el.focus();
-    autoSize(el);
-    const len = el.value.length;
-    const pos = cursor === 'start' ? 0 : cursor === 'end' ? len : Math.min(Math.max(0, cursor), len);
-    el.setSelectionRange(pos, pos);
-  });
-}
-
-/** 点击已渲染行 → 停止渲染，进入源码编辑 */
-function startEditLine(idx: number) {
-  if (isImageLine(lines.value[idx])) return;
-  focusEdit(idx, 'end');
-}
-
-function updateLine(idx: number, value: string) {
-  const list = [...lines.value];
-  list[idx] = value;
-  // 写完整图片语法时立刻变成图片展示
-  if (isImageLine(value.trim())) {
-    const img = parseImage(value.trim())!;
-    list[idx] = `![${img.alt}](${img.url})`;
-    if (idx === list.length - 1) list.push('');
-    commit(list);
-    editingIndex.value = -1;
-    void nextTick(() => focusEdit(idx + 1, 'start'));
-    return;
-  }
-  commit(list);
-  void nextTick(() => autoSize(inputRefs.value[idx] ?? null));
-}
-
-/**
- * Enter：结束当前行编辑 → 该行开始 Markdown 渲染，并新建下一行编辑
- */
-function onKeydown(e: KeyboardEvent, idx: number) {
-  const el = e.target as HTMLTextAreaElement;
-  const list = [...lines.value];
-
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    const pos = el.selectionStart;
-    const before = list[idx].slice(0, pos);
-    const after = list[idx].slice(el.selectionEnd);
-    list[idx] = before;
-    list.splice(idx + 1, 0, after);
-    commit(list);
-    // 当前行（before）退出编辑并渲染；焦点到下一行源码
-    focusEdit(idx + 1, 'start');
-    return;
-  }
-
-  if (e.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0 && idx > 0) {
-    e.preventDefault();
-    const prev = list[idx - 1];
-    const cur = list[idx];
-    if (isImageLine(prev)) {
-      if (!cur) {
-        list.splice(idx, 1);
-        commit(list);
-        editingIndex.value = -1;
-      }
-      return;
-    }
-    const at = prev.length;
-    list[idx - 1] = prev + cur;
-    list.splice(idx, 1);
-    commit(list);
-    focusEdit(idx - 1, at);
-    return;
-  }
-
-  if (e.key === 'ArrowUp' && el.selectionStart === 0 && idx > 0) {
-    e.preventDefault();
-    // 离开当前行 → 渲染；上一行进入编辑
-    focusEdit(idx - 1, 'end');
-    return;
-  }
-
-  if (e.key === 'ArrowDown' && el.selectionStart === el.value.length && idx < list.length - 1) {
-    e.preventDefault();
-    focusEdit(idx + 1, 'start');
-  }
-}
-
-function wrapSelection(before: string, after = before) {
-  let idx = editingIndex.value;
-  if (idx < 0) {
-    idx = lines.value.findIndex((l) => !isImageLine(l));
-    if (idx < 0) return;
-    focusEdit(idx);
-  }
-  void nextTick(() => {
-    const el = inputRefs.value[idx];
-    if (!el) return;
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const raw = lines.value[idx];
-    const selected = raw.slice(start, end) || '文本';
-    const next = raw.slice(0, start) + before + selected + after + raw.slice(end);
-    updateLine(idx, next);
+  const run = () => {
+    emitTimer = null;
+    const root = editorEl.value;
+    if (!root) return;
+    refreshCodeGutters(root);
+    const md = editableHtmlToMarkdown(root);
+    applyingLocal = true;
+    emit('update:modelValue', md);
+    // 多等一拍，避免父级异步赋值时 applyingLocal 已清掉被空值冲掉
     void nextTick(() => {
-      const ta = inputRefs.value[idx];
-      if (!ta) return;
-      ta.focus();
-      ta.setSelectionRange(start + before.length, start + before.length + selected.length);
-      autoSize(ta);
+      void nextTick(() => {
+        applyingLocal = false;
+      });
     });
+  };
+
+  if (immediate) {
+    if (emitTimer) clearTimeout(emitTimer);
+    run();
+    return;
+  }
+  if (emitTimer) clearTimeout(emitTimer);
+  emitTimer = setTimeout(run, 120);
+}
+
+function setDomFromMarkdown(md: string) {
+  const el = editorEl.value;
+  if (!el) return;
+  syncingDom = true;
+  try {
+    el.innerHTML = markdownToEditableHtml(md ?? '');
+    refreshCodeGutters(el);
+  } finally {
+    syncingDom = false;
+  }
+}
+
+function refreshCodeGutters(root: HTMLElement) {
+  root.querySelectorAll('.sl-md-codeblock').forEach((block) => {
+    const pre = block.querySelector('pre');
+    const gutter = block.querySelector('.sl-md-codeblock__gutter');
+    if (!pre || !gutter) return;
+    const text = pre.textContent || '';
+    const n = Math.max(1, text.replace(/\n$/, '').split('\n').length);
+    gutter.innerHTML = Array.from({ length: n }, (_, i) => `<span>${i + 1}</span>`).join('');
   });
 }
 
-function insertImage(url: string, alt: string) {
-  const md = `![${safeAlt(alt)}](${url})`;
-  const list = [...lines.value];
-  let idx = editingIndex.value;
-  if (idx < 0) idx = list.length - 1;
+function isEditorVisuallyEmpty(root: HTMLElement) {
+  const text = (root.innerText || '').replace(/\u00a0/g, ' ').trim();
+  return !text;
+}
 
-  if (idx >= 0 && !list[idx]?.trim()) {
-    list[idx] = md;
-    list.splice(idx + 1, 0, '');
-  } else {
-    list.splice(idx + 1, 0, md, '');
-    idx = idx + 1;
+function placeCaretAtEnd(root: HTMLElement) {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function onInput() {
+  if (syncingDom) return;
+  tryConvertInlineMarkers();
+  emitFromDom(false);
+}
+
+function focusEditor() {
+  editorEl.value?.focus();
+}
+
+function keepFocus(e: Event) {
+  e.preventDefault();
+}
+
+function placeCaretAfter(node: Node) {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  range.setStartAfter(node);
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function placeCaretInside(el: HTMLElement, atEnd = true) {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(!atEnd);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+function isEmptyBlock(el: HTMLElement) {
+  return !(el.innerText || '').replace(/\u00a0/g, ' ').trim();
+}
+
+function getClosestBlock(node: Node | null): HTMLElement | null {
+  const root = editorEl.value;
+  if (!root || !node) return null;
+  let cur: Node | null = node;
+  while (cur && cur !== root) {
+    if (cur.nodeType === Node.ELEMENT_NODE) {
+      const el = cur as HTMLElement;
+      const tag = el.tagName.toLowerCase();
+      if (['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'pre', 'blockquote', 'td', 'th'].includes(tag)) {
+        return el;
+      }
+      // 仅把表格包装当块；其它 div（代码行号/工具条）继续向上找
+      if (tag === 'div' && el.classList.contains('sl-md-table-wrap')) {
+        return el;
+      }
+    }
+    cur = cur.parentNode;
   }
-  commit(list);
-  editingIndex.value = -1;
-  void nextTick(() => focusEdit(idx + 1, 'start'));
+  return null;
+}
+
+function isInsideCode(node: Node | null): boolean {
+  const el = node instanceof HTMLElement ? node : node?.parentElement;
+  return Boolean(el?.closest('pre, .sl-md-codeblock'));
+}
+
+function getTextBeforeCaretInBlock(block: HTMLElement): string {
+  const sel = window.getSelection();
+  if (!sel?.anchorNode || !block.contains(sel.anchorNode)) return '';
+  const range = document.createRange();
+  range.selectNodeContents(block);
+  range.setEnd(sel.anchorNode, sel.anchorOffset);
+  return range.toString().replace(/\u00a0/g, ' ');
+}
+
+function insertHtmlAtCaret(html: string): HTMLElement | null {
+  focusEditor();
+  const root = editorEl.value;
+  const sel = window.getSelection();
+  if (!root || !sel) return null;
+
+  // 先构建 fragment，避免「先清空再慢慢插入」导致大段粘贴卡死变空白
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const frag = document.createDocumentFragment();
+  let last: HTMLElement | null = null;
+  while (tmp.firstChild) {
+    last = tmp.firstChild as HTMLElement;
+    frag.appendChild(tmp.firstChild);
+  }
+
+  const block = getClosestBlock(sel.anchorNode) || getClosestBlock(root);
+  const parent = block?.parentNode && root.contains(block) ? block.parentNode : root;
+
+  if (block && root.contains(block) && parent && isEmptyBlock(block)) {
+    parent.insertBefore(frag, block);
+    parent.removeChild(block);
+  } else if (block && root.contains(block) && parent) {
+    if (sel.rangeCount) {
+      const range = sel.getRangeAt(0);
+      if (root.contains(range.commonAncestorContainer)) {
+        range.deleteContents();
+      }
+    }
+    parent.insertBefore(frag, block.nextSibling);
+  } else {
+    if (sel.rangeCount) {
+      const range = sel.getRangeAt(0);
+      if (root.contains(range.commonAncestorContainer)) {
+        range.deleteContents();
+        range.insertNode(frag);
+        if (last) placeCaretAfter(last);
+        return last;
+      }
+    }
+    root.appendChild(frag);
+  }
+
+  if (last) {
+    const code = last.querySelector?.('pre code') as HTMLElement | null;
+    if (code) placeCaretInside(code, false);
+    else placeCaretAfter(last);
+  }
+  return last;
+}
+
+/** 大段粘贴：整页一次 innerHTML，绝不先清空再逐节点插 */
+function replaceEditorWithMarkdown(text: string) {
+  const root = editorEl.value;
+  if (!root) return;
+  const html = hasMarkdownStructure(text)
+    ? markdownToEditableHtml(text)
+    : plainTextToEditableHtml(text);
+  applyingLocal = true;
+  syncingDom = true;
+  suppressEmptyOverwriteUntil = Date.now() + 1500;
+  try {
+    root.innerHTML = html;
+    refreshCodeGutters(root);
+    placeCaretAtEnd(root);
+  } finally {
+    syncingDom = false;
+  }
+  emitFromDom(true);
+}
+
+function wrapInline(tag: 'strong' | 'em' | 'code') {
+  focusEditor();
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  if (!editorEl.value?.contains(range.commonAncestorContainer)) return;
+  if (isInsideCode(range.commonAncestorContainer) && tag !== 'code') return;
+
+  const text = range.toString() || (tag === 'code' ? 'code' : '文本');
+  const node = document.createElement(tag);
+  node.textContent = text;
+  range.deleteContents();
+  range.insertNode(node);
+
+  sel.removeAllRanges();
+  const after = document.createRange();
+  after.selectNodeContents(node);
+  after.collapse(false);
+  sel.addRange(after);
+  emitFromDom();
+}
+
+function formatHeading(level: HeadingLevel | 0) {
+  focusEditor();
+  const tag = level === 0 ? 'p' : (`h${level}` as const);
+  try {
+    document.execCommand('formatBlock', false, tag);
+  } catch {
+    /* ignore */
+  }
+  emitFromDom();
+}
+
+function insertUnorderedList() {
+  focusEditor();
+  try {
+    document.execCommand('insertUnorderedList');
+  } catch {
+    /* ignore */
+  }
+  emitFromDom();
+}
+
+function insertOrderedList() {
+  focusEditor();
+  try {
+    document.execCommand('insertOrderedList');
+  } catch {
+    /* ignore */
+  }
+  emitFromDom();
+}
+
+function insertQuote() {
+  focusEditor();
+  try {
+    document.execCommand('formatBlock', false, 'blockquote');
+  } catch {
+    /* ignore */
+  }
+  emitFromDom();
+}
+
+function insertTable() {
+  insertHtmlAtCaret(markdownToEditableHtml(defaultTableMarkdown()));
+  const td = editorEl.value?.querySelector('table td') as HTMLElement | null;
+  if (td) {
+    if (!td.innerHTML.trim()) td.innerHTML = '<br>';
+    placeCaretInside(td, false);
+  }
+  emitFromDom();
+}
+
+function insertCodeBlock(lang = '') {
+  const last = insertHtmlAtCaret(markdownToEditableHtml(defaultCodeBlockMarkdown(lang)));
+  const code = (last?.querySelector?.('pre code') ||
+    editorEl.value?.querySelector('.sl-md-codeblock:last-of-type pre code')) as HTMLElement | null;
+  if (code) {
+    if (!code.textContent) code.textContent = '\n';
+    placeCaretInside(code, false);
+  }
+  emitFromDom();
+}
+
+function escapeAttr(text: string) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function insertImageHtml(url: string, alt: string) {
+  const html = `<p><img src="${escapeAttr(url)}" alt="${escapeAttr(safeAlt(alt))}"></p><p><br></p>`;
+  insertHtmlAtCaret(html);
+  emitFromDom();
 }
 
 async function handleFiles(files: FileList | File[]) {
@@ -238,7 +376,7 @@ async function handleFiles(files: FileList | File[]) {
   try {
     for (const file of imgs) {
       const res = await props.uploadImage(file);
-      insertImage(res.url, res.alt || file.name);
+      insertImageHtml(res.url, res.alt || file.name);
     }
   } catch (e) {
     uploadError.value = e instanceof Error ? e.message : '上传失败';
@@ -246,8 +384,6 @@ async function handleFiles(files: FileList | File[]) {
     uploading.value = false;
   }
 }
-
-const fileInputRef = ref<HTMLInputElement | null>(null);
 
 function openPicker() {
   fileInputRef.value?.click();
@@ -259,58 +395,420 @@ function onFilePicked(e: Event) {
   input.value = '';
 }
 
+/** 思源风格：行首 # / - / > / 1. + 空格 → 立刻成块 */
+function trySiYuanSpaceShortcut(e: KeyboardEvent): boolean {
+  const sel = window.getSelection();
+  if (!sel?.anchorNode) return false;
+  if (isInsideCode(sel.anchorNode)) return false;
+  const block = getClosestBlock(sel.anchorNode);
+  if (!block || block.tagName.toLowerCase() !== 'p') return false;
+
+  const before = getTextBeforeCaretInBlock(block).trimEnd();
+  const parent = block.parentNode;
+  if (!parent) return false;
+
+  const heading = before.match(/^(#{1,6})$/);
+  if (heading) {
+    e.preventDefault();
+    const level = heading[1].length as HeadingLevel;
+    const h = document.createElement(`h${level}`);
+    h.innerHTML = '<br>';
+    parent.replaceChild(h, block);
+    placeCaretInside(h, false);
+    emitFromDom();
+    return true;
+  }
+
+  if (before === '-' || before === '*' || before === '+') {
+    e.preventDefault();
+    block.innerHTML = '<br>';
+    placeCaretInside(block, false);
+    insertUnorderedList();
+    return true;
+  }
+
+  if (/^\d+\.$/.test(before)) {
+    e.preventDefault();
+    block.innerHTML = '<br>';
+    placeCaretInside(block, false);
+    insertOrderedList();
+    return true;
+  }
+
+  if (before === '>') {
+    e.preventDefault();
+    try {
+      document.execCommand('formatBlock', false, 'blockquote');
+    } catch {
+      /* ignore */
+    }
+    emitFromDom();
+    return true;
+  }
+
+  return false;
+}
+
+/** 行内 `code` / **粗体** / *斜体* 打完闭合符后渲染（正文中） */
+function tryConvertInlineMarkers() {
+  const sel = window.getSelection();
+  if (!sel?.anchorNode || sel.anchorNode.nodeType !== Node.TEXT_NODE) return;
+  if (isInsideCode(sel.anchorNode)) return;
+
+  const textNode = sel.anchorNode as Text;
+  const text = textNode.textContent || '';
+  const caret = sel.anchorOffset;
+  const before = text.slice(0, caret);
+
+  const patterns: { re: RegExp; tag: 'code' | 'strong' | 'em' }[] = [
+    { re: /`([^`\n]+)`$/, tag: 'code' },
+    { re: /\*\*([^*]+)\*\*$/, tag: 'strong' },
+    { re: /(^|[^*])\*([^*]+)\*$/, tag: 'em' },
+  ];
+
+  for (const item of patterns) {
+    const m = before.match(item.re);
+    if (!m || m.index == null) continue;
+    let start = m.index;
+    let full = m[0];
+    let inner = m[1];
+    let tag = item.tag;
+    // 斜体：保留前导字符
+    if (tag === 'em' && m[2] != null) {
+      const lead = m[1];
+      inner = m[2];
+      full = m[0].slice(lead.length);
+      start = m.index + lead.length;
+    } else if (tag === 'em') {
+      inner = m[1];
+    }
+
+    const range = document.createRange();
+    range.setStart(textNode, start);
+    range.setEnd(textNode, start + full.length);
+    range.deleteContents();
+
+    const el = document.createElement(tag);
+    el.textContent = inner;
+    range.insertNode(el);
+
+    const after = document.createRange();
+    after.setStartAfter(el);
+    after.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(after);
+    return;
+  }
+}
+
+function tryRenderCurrentMarkdownBlock(): HTMLElement | null {
+  const root = editorEl.value;
+  const sel = window.getSelection();
+  if (!root || !sel?.rangeCount) return null;
+  if (isInsideCode(sel.anchorNode)) return null;
+  const block = getClosestBlock(sel.anchorNode);
+  if (!block || !root.contains(block)) return null;
+
+  const tag = block.tagName.toLowerCase();
+  if (tag === 'td' || tag === 'th' || tag === 'li' || tag === 'pre') return null;
+  if (tag !== 'p' && tag !== 'div') return null;
+  if (block.classList.contains('sl-md-table-wrap') || block.classList.contains('sl-md-codeblock')) {
+    return null;
+  }
+
+  const text = (block.innerText || '').replace(/\u00a0/g, ' ');
+  if (!looksLikeMarkdownBlock(text)) return null;
+
+  const html = markdownToEditableHtml(text);
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const parent = block.parentNode;
+  if (!parent) return null;
+
+  let last: HTMLElement | null = null;
+  while (tmp.firstChild) {
+    last = tmp.firstChild as HTMLElement;
+    parent.insertBefore(tmp.firstChild, block);
+  }
+  parent.removeChild(block);
+  return last;
+}
+
+function insertEmptyParagraphAfter(node: Node) {
+  const p = document.createElement('p');
+  p.innerHTML = '<br>';
+  if (node.parentNode) {
+    if (node.nextSibling) node.parentNode.insertBefore(p, node.nextSibling);
+    else node.parentNode.appendChild(p);
+  }
+  placeCaretInside(p, false);
+}
+
+/** ``` 或 ```lang + Enter → 代码块（思源同款） */
+function tryCodeFenceEnter(e: KeyboardEvent): boolean {
+  const sel = window.getSelection();
+  if (!sel?.anchorNode) return false;
+  if (isInsideCode(sel.anchorNode)) return false;
+  const block = getClosestBlock(sel.anchorNode);
+  if (!block || block.tagName.toLowerCase() !== 'p') return false;
+  const before = getTextBeforeCaretInBlock(block).trim();
+  const m = before.match(/^```([\w+-]*)$/);
+  if (!m) return false;
+  e.preventDefault();
+  const parent = block.parentNode;
+  if (!parent) return false;
+  const html = markdownToEditableHtml(defaultCodeBlockMarkdown(m[1] || ''));
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const node = tmp.firstChild as HTMLElement;
+  parent.replaceChild(node, block);
+  const code = node.querySelector('pre code') as HTMLElement | null;
+  if (code) {
+    if (!code.textContent) code.textContent = '\n';
+    placeCaretInside(code, false);
+  }
+  emitFromDom();
+  return true;
+}
+
 async function onPaste(e: ClipboardEvent) {
+  const sel = window.getSelection();
+  // 代码块内：保持纯文本，不走 md 解析
+  if (sel?.anchorNode && isInsideCode(sel.anchorNode)) {
+    const text = e.clipboardData?.getData('text/plain');
+    if (text != null) {
+      e.preventDefault();
+      document.execCommand('insertText', false, text);
+      emitFromDom(true);
+    }
+    return;
+  }
+
   const items = e.clipboardData?.items;
-  if (!items || !props.uploadImage) return;
-  const images: File[] = [];
-  for (const item of items) {
-    if (item.type.startsWith('image/')) {
-      const f = item.getAsFile();
-      if (f) images.push(f);
+  if (items && props.uploadImage) {
+    const images: File[] = [];
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) images.push(f);
+      }
+    }
+    if (images.length) {
+      e.preventDefault();
+      await handleFiles(images);
+      return;
     }
   }
-  if (!images.length) return;
-  e.preventDefault();
-  await handleFiles(images);
+
+  const text = e.clipboardData?.getData('text/plain') ?? '';
+  if (!text) return;
+
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lineCount = normalized.split('\n').length;
+  const large = normalized.length > 1200 || lineCount > 40;
+  const root = editorEl.value;
+  const empty = root ? isEditorVisuallyEmpty(root) : true;
+
+  // 多行 / markdown / 大段：统一解析后写入（大段或空编辑器一次替换，避免卡死变白）
+  if (looksLikeMarkdown(normalized) || normalized.includes('\n') || large) {
+    e.preventDefault();
+    if (large || empty) {
+      replaceEditorWithMarkdown(normalized);
+    } else {
+      suppressEmptyOverwriteUntil = Date.now() + 1500;
+      const html = hasMarkdownStructure(normalized)
+        ? markdownToEditableHtml(normalized)
+        : plainTextToEditableHtml(normalized);
+      insertHtmlAtCaret(html);
+      emitFromDom(true);
+    }
+    return;
+  }
+
+  void nextTick(() => emitFromDom(true));
 }
+
+function onEditorClick(e: MouseEvent) {
+  const t = e.target as HTMLElement | null;
+  if (!t) return;
+  const a = t.closest('a');
+  if (a && editorEl.value?.contains(a)) e.preventDefault();
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return;
+
+  const mod = e.ctrlKey || e.metaKey;
+
+  // Ctrl+B / I / E
+  if (mod && !e.altKey && e.key.toLowerCase() === 'b') {
+    e.preventDefault();
+    wrapInline('strong');
+    return;
+  }
+  if (mod && !e.altKey && e.key.toLowerCase() === 'i') {
+    e.preventDefault();
+    wrapInline('em');
+    return;
+  }
+  if (mod && !e.altKey && e.key.toLowerCase() === 'e') {
+    e.preventDefault();
+    wrapInline('code');
+    return;
+  }
+
+  // Ctrl+Alt+1..6 → H1..H6；Ctrl+Alt+0 → 正文（对齐常见笔记快捷键）
+  if (mod && e.altKey && !e.shiftKey && /^[0-6]$/.test(e.key)) {
+    e.preventDefault();
+    formatHeading(Number(e.key) as HeadingLevel | 0);
+    return;
+  }
+
+  // Ctrl+Shift+K → 代码块（思源同款）
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    insertCodeBlock();
+    return;
+  }
+
+  // 代码块内 Tab 缩进
+  if (e.key === 'Tab') {
+    const sel = window.getSelection();
+    if (sel?.anchorNode && isInsideCode(sel.anchorNode)) {
+      e.preventDefault();
+      document.execCommand('insertText', false, '  ');
+      emitFromDom();
+      return;
+    }
+  }
+
+  // 思源：行首标记 + 空格
+  if (e.key === ' ' && !mod) {
+    if (trySiYuanSpaceShortcut(e)) return;
+  }
+
+  if (e.key === 'Enter' && !e.shiftKey) {
+    if (tryCodeFenceEnter(e)) return;
+
+    // 代码块末尾空行再 Enter：跳出代码块
+    const sel = window.getSelection();
+    if (sel?.anchorNode && isInsideCode(sel.anchorNode)) {
+      const pre = (sel.anchorNode instanceof HTMLElement
+        ? sel.anchorNode
+        : sel.anchorNode.parentElement
+      )?.closest('pre');
+      if (pre) {
+        const text = pre.textContent || '';
+        const before = getTextBeforeCaretInBlock(pre);
+        if (text.endsWith('\n\n') && before === text) {
+          e.preventDefault();
+          const wrap = pre.closest('.sl-md-codeblock') || pre;
+          insertEmptyParagraphAfter(wrap);
+          emitFromDom();
+          return;
+        }
+      }
+      // 默认换行，刷新行号
+      void nextTick(() => emitFromDom());
+      return;
+    }
+
+    const last = tryRenderCurrentMarkdownBlock();
+    if (last) {
+      e.preventDefault();
+      insertEmptyParagraphAfter(last);
+      emitFromDom();
+    }
+  }
+}
+
+watch(
+  () => props.modelValue,
+  (v) => {
+    if (applyingLocal || syncingDom) return;
+    const next = v ?? '';
+    const el = editorEl.value;
+    if (!el) return;
+
+    if (normalizeMd(next) === normalizeMd(currentMarkdown())) return;
+
+    // 外部空串不要冲掉编辑器里已有正文（无标题/异步加载时常见）
+    if (
+      !next.trim() &&
+      !isEditorVisuallyEmpty(el) &&
+      (Date.now() < suppressEmptyOverwriteUntil || document.activeElement === el)
+    ) {
+      return;
+    }
+
+    setDomFromMarkdown(next);
+  }
+);
 
 onMounted(() => {
-  focusEdit(Math.min(editingIndex.value, Math.max(0, lines.value.length - 1)));
+  // 首屏：props 可能稍后才从 loadEditor 到来，这里先画一次
+  setDomFromMarkdown(props.modelValue ?? '');
+  if (!(props.modelValue || '').trim()) {
+    void nextTick(() => focusEditor());
+  }
 });
 
-function imgMeta(line: string) {
-  return parseImage(line);
-}
+onBeforeUnmount(() => {
+  if (emitTimer) clearTimeout(emitTimer);
+  if (editorEl.value && !applyingLocal) emitFromDom(true);
+});
 </script>
 
 <template>
-  <div ref="rootRef" class="sl-live">
-    <div class="sl-live__chrome">
+  <div class="sl-live">
+    <div class="sl-live__chrome" @mousedown="keepFocus">
       <div class="sl-live__bar" role="toolbar" aria-label="格式工具">
-        <button
-          type="button"
-          class="sl-live__tool"
-          title="选中文字后点击，或在光标处插入粗体标记"
-          @click="wrapSelection('**')"
-        >
+        <button type="button" class="sl-live__tool" title="H1 · Ctrl+Alt+1" @click="formatHeading(1)">
+          H1
+        </button>
+        <button type="button" class="sl-live__tool" title="H2 · Ctrl+Alt+2" @click="formatHeading(2)">
+          H2
+        </button>
+        <button type="button" class="sl-live__tool" title="H3 · Ctrl+Alt+3" @click="formatHeading(3)">
+          H3
+        </button>
+        <button type="button" class="sl-live__tool" title="H4 · Ctrl+Alt+4" @click="formatHeading(4)">
+          H4
+        </button>
+        <button type="button" class="sl-live__tool" title="H5 · Ctrl+Alt+5" @click="formatHeading(5)">
+          H5
+        </button>
+        <button type="button" class="sl-live__tool" title="H6 · Ctrl+Alt+6" @click="formatHeading(6)">
+          H6
+        </button>
+        <button type="button" class="sl-live__tool" title="正文 · Ctrl+Alt+0" @click="formatHeading(0)">
+          正文
+        </button>
+        <button type="button" class="sl-live__tool" title="粗体 Ctrl+B" @click="wrapInline('strong')">
           粗体
         </button>
-        <button
-          type="button"
-          class="sl-live__tool"
-          title="选中文字后点击，或在光标处插入斜体标记"
-          @click="wrapSelection('*')"
-        >
+        <button type="button" class="sl-live__tool" title="斜体 Ctrl+I" @click="wrapInline('em')">
           斜体
         </button>
+        <button type="button" class="sl-live__tool" title="行内代码 Ctrl+E" @click="wrapInline('code')">
+          行内码
+        </button>
         <button
           type="button"
-          class="sl-live__tool"
-          title="选中文字后点击，插入行内代码"
-          @click="wrapSelection('`')"
+          class="sl-live__tool sl-live__tool--accent"
+          title="代码块 Ctrl+Shift+K"
+          @click="insertCodeBlock()"
         >
-          代码
+          代码块
         </button>
+        <button type="button" class="sl-live__tool" title="引用" @click="insertQuote">引用</button>
+        <button type="button" class="sl-live__tool" title="无序列表" @click="insertUnorderedList">
+          列表
+        </button>
+        <button type="button" class="sl-live__tool" title="有序列表" @click="insertOrderedList">
+          编号
+        </button>
+        <button type="button" class="sl-live__tool" title="插入表格" @click="insertTable">表格</button>
         <button
           v-if="uploadImage"
           type="button"
@@ -319,9 +817,8 @@ function imgMeta(line: string) {
           title="上传并插入图片"
           @click="openPicker"
         >
-          {{ uploading ? '上传中…' : '插入图片' }}
+          {{ uploading ? '上传中…' : '插图' }}
         </button>
-        <span class="sl-live__hint">提示：按回车后本行会渲染成预览，再点该行可继续改</span>
       </div>
       <p v-if="uploadError" class="sl-live__error">{{ uploadError }}</p>
     </div>
@@ -335,46 +832,20 @@ function imgMeta(line: string) {
       @change="onFilePicked"
     />
 
-    <div class="sl-live__canvas" @click.self="focusEdit(Math.max(0, lines.length - 1))">
-      <div class="sl-live__body">
-        <div
-          v-for="(line, idx) in lines"
-          :key="idx"
-          class="sl-live__row"
-          :class="{ 'sl-live__row--editing': editingIndex === idx }"
-        >
-          <div v-if="isImageLine(line) && imgMeta(line)" class="sl-live__img">
-            <img :src="imgMeta(line)!.url" :alt="imgMeta(line)!.alt" loading="lazy" />
-          </div>
-
-          <textarea
-            v-else-if="editingIndex === idx"
-            :ref="(el) => setInputRef(idx, el)"
-            class="sl-live__input"
-            :value="line"
-            :placeholder="idx === 0 && !line ? placeholder || '开始输入…' : ''"
-            rows="1"
-            spellcheck="false"
-            @input="updateLine(idx, ($event.target as HTMLTextAreaElement).value)"
-            @keydown="onKeydown($event, idx)"
-            @paste="onPaste"
-            @focus="autoSize($event.target as HTMLTextAreaElement)"
-          />
-
-          <div
-            v-else
-            class="sl-live__preview"
-            role="button"
-            tabindex="0"
-            title="点击编辑此行"
-            @click="startEditLine(idx)"
-            @keydown.enter.prevent="startEditLine(idx)"
-          >
-            <SlMarkdownView v-if="line.trim()" :content="line" />
-            <span v-else class="sl-live__empty-line">&nbsp;</span>
-          </div>
-        </div>
-      </div>
+    <div class="sl-live__canvas" @click="focusEditor">
+      <div
+        ref="editorEl"
+        class="sl-live__editor sl-markdown"
+        contenteditable="true"
+        role="textbox"
+        aria-multiline="true"
+        :data-placeholder="placeholder || '开始输入…'"
+        spellcheck="false"
+        @input="onInput"
+        @paste="onPaste"
+        @click="onEditorClick"
+        @keydown="onKeydown"
+      />
     </div>
   </div>
 </template>
@@ -384,61 +855,37 @@ function imgMeta(line: string) {
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 100%;
+  min-height: 0;
+  height: 100%;
   background: transparent;
   border: none;
-  border-radius: 0;
-  overflow: visible;
-  box-shadow: none;
+  overflow: hidden;
 }
 
 .sl-live__chrome {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 5;
   flex-shrink: 0;
   border-bottom: 1px solid #eef2f7;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(8px);
+  background: #fff;
 }
 
 .sl-live__bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.28rem;
   padding: 0.45rem 1.5rem;
-}
-
-.sl-live__bar-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #64748b;
-  text-transform: uppercase;
-}
-
-.sl-live__bar-sep {
-  width: 1px;
-  height: 0.9rem;
-  background: #cbd5e1;
-  margin: 0 0.25rem;
-}
-
-.sl-live__hint {
-  margin-left: auto;
-  font-size: 0.68rem;
-  color: #94a3b8;
 }
 
 .sl-live__tool {
   border: 1px solid #e2e8f0;
   background: #fff;
   font: inherit;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   color: #334155;
-  padding: 0.28rem 0.55rem;
+  padding: 0.26rem 0.48rem;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -472,97 +919,263 @@ function imgMeta(line: string) {
 
 .sl-live__canvas {
   flex: 1;
-  min-height: min(72vh, 36rem);
-  background: transparent;
+  min-height: 0;
+  overflow: auto;
   cursor: text;
 }
 
-.sl-live__body {
-  min-height: min(72vh, 36rem);
-  padding: 0.75rem 1.5rem 8rem;
+.sl-live__editor {
+  min-height: 100%;
+  padding: 0.85rem 1.5rem 8rem;
   width: 100%;
-  max-width: none;
   box-sizing: border-box;
-}
-
-.sl-live__row {
-  margin: 0;
-  padding: 0.12rem 0.35rem;
-  border-radius: 0.35rem;
-}
-
-.sl-live__input {
-  display: block;
-  width: 100%;
-  border: none;
-  border-radius: 0;
-  padding: 0.2rem 0;
-  margin: 0;
-  font-family: inherit;
+  outline: none;
+  color: var(--sl-text-primary, #18181b);
   font-size: 15px;
   line-height: 1.75;
-  color: #0f172a;
-  background: transparent;
-  resize: none;
-  outline: none;
-  box-shadow: none;
-  min-height: 1.75rem;
+  letter-spacing: -0.01em;
   caret-color: #2563eb;
 }
 
-.sl-live__input::placeholder {
+.sl-live__editor:empty::before,
+.sl-live__editor:has(> br:only-child)::before,
+.sl-live__editor:has(> p:only-child > br:only-child)::before {
+  content: attr(data-placeholder);
   color: #94a3b8;
+  pointer-events: none;
+  float: left;
+  height: 0;
 }
 
-.sl-live__row--editing {
-  background: #f8fbff;
-  box-shadow: inset 3px 0 0 #3b82f6;
-  padding-left: 0.65rem;
+.sl-live__editor :deep(h1) {
+  font-size: 1.85rem;
+  font-weight: 700;
+  margin: 0.2rem 0 1rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid #eef2f7;
+  line-height: 1.3;
 }
 
-.sl-live__preview {
+.sl-live__editor :deep(h2) {
+  font-size: 1.45rem;
+  font-weight: 680;
+  margin: 1.75rem 0 0.7rem;
+  line-height: 1.35;
+}
+
+.sl-live__editor :deep(h3) {
+  font-size: 1.18rem;
+  font-weight: 650;
+  margin: 1.4rem 0 0.55rem;
+}
+
+.sl-live__editor :deep(h4) {
+  font-size: 1.05rem;
+  font-weight: 650;
+  margin: 1.2rem 0 0.45rem;
+  color: #1e293b;
+}
+
+.sl-live__editor :deep(h5) {
+  font-size: 0.98rem;
+  font-weight: 650;
+  margin: 1.05rem 0 0.4rem;
+  color: #334155;
+}
+
+.sl-live__editor :deep(h6) {
+  font-size: 0.9rem;
+  font-weight: 650;
+  margin: 0.95rem 0 0.35rem;
+  color: #475569;
+  text-transform: none;
+  letter-spacing: 0.01em;
+}
+
+.sl-live__editor :deep(p) {
+  margin: 0 0 0.85rem;
+}
+
+.sl-live__editor :deep(ul),
+.sl-live__editor :deep(ol) {
+  margin: 0 0 0.85rem;
+  padding-left: 1.4rem;
+}
+
+.sl-live__editor :deep(li) {
+  margin: 0.2rem 0;
+}
+
+.sl-live__editor :deep(blockquote) {
+  margin: 0 0 0.85rem;
+  padding: 0.35rem 0 0.35rem 0.9rem;
+  border-left: 3px solid #cbd5e1;
+  color: #475569;
+}
+
+/* 行内代码：正文里 `code` 也是代码样式 */
+.sl-live__editor :deep(code) {
+  font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  background: #f1f5f9;
+  color: #0f172a;
+  padding: 0.12em 0.4em;
+  border-radius: 5px;
+  border: 1px solid #e2e8f0;
+}
+
+/* 高级代码块：行号 + 宽松行距 */
+.sl-live__editor :deep(.sl-md-codeblock) {
+  margin: 0.85rem 0 1.1rem;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #1e293b;
+  background: #0b1220;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+.sl-live__editor :deep(.sl-md-codeblock__bar) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  background: #111827;
+  border-bottom: 1px solid #1f2937;
+  user-select: none;
+}
+
+.sl-live__editor :deep(.sl-md-code-lang) {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: #93c5fd;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+}
+
+.sl-live__editor :deep(.sl-md-codeblock__body) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: stretch;
+}
+
+.sl-live__editor :deep(.sl-md-codeblock__gutter) {
+  display: flex;
+  flex-direction: column;
+  padding: 0.9rem 0.55rem 0.9rem 0.75rem;
+  background: #0b1220;
+  border-right: 1px solid #1e293b;
+  color: #64748b;
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.75;
+  text-align: right;
+  user-select: none;
+  min-width: 2.1rem;
+}
+
+.sl-live__editor :deep(.sl-md-codeblock__gutter span) {
   display: block;
-  width: 100%;
-  min-height: 1.75rem;
-  padding: 0.2rem 0;
-  cursor: text;
-  border-radius: 2px;
+  height: 1.75em;
+  line-height: 1.75;
 }
 
-.sl-live__preview:hover {
-  background: #f8fafc;
-}
-
-.sl-live__empty-line {
-  display: block;
-  min-height: 1.5rem;
-}
-
-.sl-live__img img {
-  display: block;
-  max-width: min(100%, 52rem);
-  height: auto;
-  margin: 0.4rem 0 0.75rem;
-  border-radius: 0.65rem;
-  border: 1px solid #e8eef5;
-}
-
-.sl-live__preview :deep(.sl-markdown h1.sl-md-h),
-.sl-live__preview :deep(.sl-markdown h2.sl-md-h),
-.sl-live__preview :deep(.sl-markdown h3.sl-md-h),
-.sl-live__preview :deep(.sl-markdown h4.sl-md-h) {
-  margin: 0.35rem 0;
-  padding-bottom: 0;
-  border-bottom: none;
-}
-
-.sl-live__preview :deep(.sl-markdown p) {
+.sl-live__editor :deep(.sl-md-codeblock pre) {
   margin: 0;
+  padding: 0.9rem 1rem 0.9rem 0.85rem;
+  background: transparent;
+  color: #e2e8f0;
+  border-radius: 0;
+  overflow-x: auto;
+  font-size: 0.84rem;
+  line-height: 1.75;
+  tab-size: 2;
+  white-space: pre;
+  min-height: 2.6rem;
+}
+
+.sl-live__editor :deep(.sl-md-codeblock pre code) {
+  display: block;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.75;
+  white-space: pre;
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+}
+
+.sl-live__editor :deep(pre:not(.sl-md-codeblock pre)) {
+  margin: 0 0 0.85rem;
+  padding: 0.9rem 1rem;
+  background: #0b1220;
+  color: #e2e8f0;
+  border-radius: 10px;
+  overflow-x: auto;
+  font-size: 0.84rem;
+  line-height: 1.75;
+  tab-size: 2;
+  white-space: pre;
+}
+
+.sl-live__editor :deep(pre:not(.sl-md-codeblock pre) code) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+}
+
+.sl-live__editor :deep(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+  margin: 0.5rem 0;
+}
+
+.sl-live__editor :deep(a) {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: text;
+}
+
+.sl-live__editor :deep(hr) {
+  border: none;
+  border-top: 1px solid #e2e8f0;
+  margin: 1.25rem 0;
+}
+
+.sl-live__editor :deep(.sl-md-table-wrap) {
+  overflow-x: auto;
+  margin: 0 0 1rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.sl-live__editor :deep(.sl-md-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.sl-live__editor :deep(.sl-md-table th),
+.sl-live__editor :deep(.sl-md-table td) {
+  border: 1px solid #e2e8f0;
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+  min-width: 4rem;
+}
+
+.sl-live__editor :deep(.sl-md-table th) {
+  background: #f8fafc;
+  font-weight: 650;
 }
 
 @media (max-width: 640px) {
-  .sl-live__hint {
-    display: none;
+  .sl-live__bar {
+    padding: 0.4rem 0.85rem;
   }
 }
 </style>
