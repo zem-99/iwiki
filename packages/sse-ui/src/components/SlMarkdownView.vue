@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue';
+import { sanitizeMermaidSource } from '../utils/mermaid-sanitize';
 
 const props = defineProps<{ content?: string }>();
 const emit = defineEmits<{ navigate: [path: string] }>();
@@ -372,12 +373,15 @@ async function renderMermaid() {
   if (!root.value) return;
   const nodes = root.value.querySelectorAll('.sl-mermaid[data-mermaid]');
   if (!nodes.length) return;
+
   try {
     const mermaid = (await import('mermaid')).default;
     mermaid.initialize({
       startOnLoad: false,
       theme: 'neutral',
       securityLevel: 'loose',
+      /** 允许语法错误时画出错图，便于对照排查 */
+      suppressErrorRendering: false,
       flowchart: { curve: 'basis', htmlLabels: true },
       themeVariables: {
         fontFamily: 'inherit',
@@ -387,16 +391,45 @@ async function renderMermaid() {
         lineColor: '#64748b',
       },
     });
+
     let i = 0;
-    for (const el of nodes) {
-      const src = decodeURIComponent(el.getAttribute('data-mermaid') ?? '');
+    const cleanup = (id: string) => {
+      document.getElementById(id)?.remove();
+      document.getElementById(`d${id}`)?.remove();
+    };
+
+    type RenderResult = { ok: true; svg: string } | { ok: false; errSvg: string };
+
+    const renderOne = async (text: string): Promise<RenderResult> => {
       const id = `sl-mermaid-${Date.now()}-${i++}`;
       try {
-        const { svg } = await mermaid.render(id, src);
-        el.innerHTML = svg;
+        const { svg } = await mermaid.render(id, text);
+        cleanup(id);
+        return { ok: true, svg };
       } catch {
-        el.innerHTML = `<pre class="sl-mermaid-fallback"><code>${escapeHtml(src)}</code></pre>`;
+        const errHost =
+          document.getElementById(id) || document.getElementById(`d${id}`);
+        const errSvg = errHost?.innerHTML || '';
+        cleanup(id);
+        return { ok: false, errSvg };
       }
+    };
+
+    for (const el of [...nodes]) {
+      if (!el.isConnected) continue;
+      const raw = decodeURIComponent(el.getAttribute('data-mermaid') ?? '');
+      const src = sanitizeMermaidSource(raw);
+
+      let result = await renderOne(src);
+      // 清洗稿失败时再用原文；原文成功则出图，否则保留报错图
+      if (!result.ok && src !== raw) {
+        const rawResult = await renderOne(raw);
+        if (rawResult.ok) result = rawResult;
+        else if (!result.errSvg && rawResult.errSvg) result = rawResult;
+      }
+
+      if (result.ok) el.innerHTML = result.svg;
+      else if (result.errSvg) el.innerHTML = result.errSvg;
     }
   } catch {
     /* mermaid 未安装时保留占位 */
@@ -595,10 +628,6 @@ watch(
 .sl-markdown :deep(.sl-mermaid svg) {
   max-width: 100%;
   height: auto;
-}
-.sl-markdown :deep(.sl-mermaid-fallback) {
-  text-align: left;
-  margin: 0;
 }
 .sl-markdown :deep(.sl-md-codeblock) {
   position: relative;

@@ -33,6 +33,7 @@ import {
 } from './code-wiki-explore.js';
 import { deepenFromGaps, reviewExploration, checkDocBaseline, reviewWrittenDocs, mergeDocGaps, formatExplorationReviewGuidance, type ReviewGap, type ExplorationReviewMemo } from './code-wiki-reviewer.js';
 import { ensureRepoLinkMarkdown } from './code-wiki-markdown.js';
+import { sanitizeMermaidInMarkdown } from './mermaid-sanitize.js';
 import { cwLog, cwProgress, cwWarn } from './code-wiki-log.js';
 import {
   clearCheckpoint,
@@ -645,7 +646,7 @@ ${evidence}
 要求：
 1. 结构完整（概述 → 细节 → 证据路径），从 ## 开始，允许到 ####
 2. 关键论断标注路径；至少一处用列表或表格归纳
-3. 若逻辑适合，附一个 \`\`\`mermaid 流程图（flowchart TD）
+3. 若逻辑适合，附一个 \`\`\`mermaid 流程图（flowchart TD）。节点/边文字若含 ()、=、/、->、空格、引号，必须用双引号包住，例如 A["foo()->bar"]、B{"a=1"}、C -->|"x=1"| D；禁止在未加引号的节点文案里写 ->
 4. 不要 JSON、不要整篇 markdown 代码围栏、不要重复文档标题作为 # 一级标题
 5. 若评审提到本页相关缺口，正文中必须专门小节或段落回应（有证据则写清机制，无证据则写局限）`,
       },
@@ -654,7 +655,7 @@ ${evidence}
   );
 
   const refined = await verifyAndRefine(page.title, draft, evidence, modelId, reviewGuide);
-  return stripLeadingTitleH1(refined, page.title);
+  return sanitizeMermaidInMarkdown(stripLeadingTitleH1(refined, page.title));
 }
 
 async function verifyAndRefine(
