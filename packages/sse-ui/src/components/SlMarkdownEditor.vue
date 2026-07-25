@@ -1,416 +1,568 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { nextTick, onMounted, ref, watch } from 'vue';
 import SlMarkdownView from './SlMarkdownView.vue';
 
-const SPLIT_STORAGE_KEY = 'iwiki-md-editor-split';
-const MIN_SPLIT = 28;
-const MAX_SPLIT = 72;
-const DEFAULT_SPLIT = 54;
+const IMAGE_LINE_RE = /^\s*!\[(.*)\]\(\s*([^)\s]+)\s*(?:"[^"]*")?\s*\)\s*$/;
 
-const props = withDefaults(
-  defineProps<{
-    modelValue?: string;
-    placeholder?: string;
-    /** 预览区内容；默认与 modelValue 相同 */
-    previewContent?: string;
-    previewLabel?: string;
-  }>(),
-  {
-    previewLabel: '预览',
-  }
-);
-
-const showPreview = defineModel<boolean>('showPreview', { default: false });
+const props = defineProps<{
+  modelValue?: string;
+  placeholder?: string;
+  uploadImage?: (file: File) => Promise<{ url: string; alt?: string }>;
+}>();
 
 const emit = defineEmits<{
   'update:modelValue': [v: string];
 }>();
 
-const renderedPreview = computed(() => props.previewContent ?? props.modelValue ?? '');
-
+const lines = ref<string[]>(['']);
+/** 正在编辑源码的行；其余行渲染 Markdown */
+const editingIndex = ref(0);
+const uploading = ref(false);
+const uploadError = ref('');
+const inputRefs = ref<Record<number, HTMLTextAreaElement | null>>({});
 const rootRef = ref<HTMLElement | null>(null);
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
-const previewScrollRef = ref<HTMLElement | null>(null);
-const editSplit = ref(DEFAULT_SPLIT);
-const resizing = ref(false);
 
-let syncingScroll = false;
+let applyingLocal = false;
 
-onMounted(() => {
-  const saved = Number(localStorage.getItem(SPLIT_STORAGE_KEY));
-  if (Number.isFinite(saved) && saved >= MIN_SPLIT && saved <= MAX_SPLIT) {
-    editSplit.value = saved;
-  }
-});
-
-watch(editSplit, (value) => {
-  if (!resizing.value) {
-    localStorage.setItem(SPLIT_STORAGE_KEY, String(Math.round(value)));
-  }
-});
-
-function clampSplit(value: number) {
-  return Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, value));
+function safeAlt(raw: string) {
+  return (
+    (raw || '')
+      .replace(/\.[a-z0-9]{2,5}$/i, '')
+      .replace(/[\[\]\(\)\n\r#!*`]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 64) || 'image'
+  );
 }
 
-function syncScroll(source: 'edit' | 'preview') {
-  if (syncingScroll || !showPreview.value) return;
-  const ta = textareaRef.value;
-  const preview = previewScrollRef.value;
-  if (!ta || !preview) return;
+function isImageLine(line: string) {
+  return IMAGE_LINE_RE.test(line);
+}
 
-  const taMax = ta.scrollHeight - ta.clientHeight;
-  const prevMax = preview.scrollHeight - preview.clientHeight;
-  if (taMax <= 0 && prevMax <= 0) return;
+function parseImage(line: string) {
+  const m = line.match(IMAGE_LINE_RE);
+  if (!m) return null;
+  return { alt: safeAlt(m[1] || ''), url: m[2] };
+}
 
-  syncingScroll = true;
-  const ratio =
-    source === 'edit'
-      ? taMax > 0
-        ? ta.scrollTop / taMax
-        : 0
-      : prevMax > 0
-        ? preview.scrollTop / prevMax
-        : 0;
-
-  if (source === 'edit') {
-    preview.scrollTop = ratio * prevMax;
-  } else {
-    ta.scrollTop = ratio * taMax;
+function commit(list: string[]) {
+  const next = list.length ? list : [''];
+  for (let i = 0; i < next.length; i++) {
+    const img = parseImage(next[i]);
+    if (img) next[i] = `![${img.alt}](${img.url})`;
   }
-
-  requestAnimationFrame(() => {
-    syncingScroll = false;
+  lines.value = next;
+  if (editingIndex.value >= next.length) {
+    editingIndex.value = Math.max(0, next.length - 1);
+  }
+  applyingLocal = true;
+  emit('update:modelValue', next.join('\n'));
+  void nextTick(() => {
+    applyingLocal = false;
   });
 }
 
-function togglePreview() {
-  showPreview.value = !showPreview.value;
-}
-
-function startResize(e: PointerEvent) {
-  e.preventDefault();
-  const root = rootRef.value;
-  const workspace = root?.querySelector('.sl-md-editor__workspace') as HTMLElement | null;
-  if (!root || !workspace) return;
-
-  resizing.value = true;
-  const vertical = window.matchMedia('(max-width: 768px)').matches;
-
-  const onMove = (ev: PointerEvent) => {
-    const rect = workspace.getBoundingClientRect();
-    if (vertical) {
-      editSplit.value = clampSplit(((ev.clientY - rect.top) / rect.height) * 100);
-    } else {
-      editSplit.value = clampSplit(((ev.clientX - rect.left) / rect.width) * 100);
+watch(
+  () => props.modelValue,
+  (v) => {
+    if (applyingLocal) return;
+    const next = v == null || v === '' ? [''] : v.split('\n');
+    if (next.join('\n') === lines.value.join('\n')) return;
+    lines.value = next;
+    if (editingIndex.value >= next.length) {
+      editingIndex.value = Math.max(0, next.length - 1);
     }
-  };
+  },
+  { immediate: true }
+);
 
-  const onUp = () => {
-    resizing.value = false;
-    localStorage.setItem(SPLIT_STORAGE_KEY, String(Math.round(editSplit.value)));
-    document.removeEventListener('pointermove', onMove);
-    document.removeEventListener('pointerup', onUp);
-    document.body.style.cursor = '';
-    document.body.style.userSelect = '';
-  };
-
-  document.body.style.cursor = vertical ? 'row-resize' : 'col-resize';
-  document.body.style.userSelect = 'none';
-  document.addEventListener('pointermove', onMove);
-  document.addEventListener('pointerup', onUp);
+function setInputRef(idx: number, el: unknown) {
+  if (el) inputRefs.value[idx] = el as HTMLTextAreaElement;
+  else delete inputRefs.value[idx];
 }
 
-const editorStyle = computed(() =>
-  showPreview.value ? { flex: `0 0 ${editSplit.value}%` } : undefined
-);
+function autoSize(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = '0px';
+  el.style.height = `${Math.max(el.scrollHeight, 28)}px`;
+}
+
+function focusEdit(idx: number, cursor: 'start' | 'end' | number = 'end') {
+  if (idx < 0 || idx >= lines.value.length) return;
+  // 图片行：保持渲染，不进源码框（可点选后用工具处理）；编辑跳到相邻文本行
+  if (isImageLine(lines.value[idx])) {
+    editingIndex.value = -1;
+    return;
+  }
+  editingIndex.value = idx;
+  void nextTick(() => {
+    const el = inputRefs.value[idx];
+    if (!el) return;
+    el.focus();
+    autoSize(el);
+    const len = el.value.length;
+    const pos = cursor === 'start' ? 0 : cursor === 'end' ? len : Math.min(Math.max(0, cursor), len);
+    el.setSelectionRange(pos, pos);
+  });
+}
+
+/** 点击已渲染行 → 停止渲染，进入源码编辑 */
+function startEditLine(idx: number) {
+  if (isImageLine(lines.value[idx])) return;
+  focusEdit(idx, 'end');
+}
+
+function updateLine(idx: number, value: string) {
+  const list = [...lines.value];
+  list[idx] = value;
+  // 写完整图片语法时立刻变成图片展示
+  if (isImageLine(value.trim())) {
+    const img = parseImage(value.trim())!;
+    list[idx] = `![${img.alt}](${img.url})`;
+    if (idx === list.length - 1) list.push('');
+    commit(list);
+    editingIndex.value = -1;
+    void nextTick(() => focusEdit(idx + 1, 'start'));
+    return;
+  }
+  commit(list);
+  void nextTick(() => autoSize(inputRefs.value[idx] ?? null));
+}
+
+/**
+ * Enter：结束当前行编辑 → 该行开始 Markdown 渲染，并新建下一行编辑
+ */
+function onKeydown(e: KeyboardEvent, idx: number) {
+  const el = e.target as HTMLTextAreaElement;
+  const list = [...lines.value];
+
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    const pos = el.selectionStart;
+    const before = list[idx].slice(0, pos);
+    const after = list[idx].slice(el.selectionEnd);
+    list[idx] = before;
+    list.splice(idx + 1, 0, after);
+    commit(list);
+    // 当前行（before）退出编辑并渲染；焦点到下一行源码
+    focusEdit(idx + 1, 'start');
+    return;
+  }
+
+  if (e.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0 && idx > 0) {
+    e.preventDefault();
+    const prev = list[idx - 1];
+    const cur = list[idx];
+    if (isImageLine(prev)) {
+      if (!cur) {
+        list.splice(idx, 1);
+        commit(list);
+        editingIndex.value = -1;
+      }
+      return;
+    }
+    const at = prev.length;
+    list[idx - 1] = prev + cur;
+    list.splice(idx, 1);
+    commit(list);
+    focusEdit(idx - 1, at);
+    return;
+  }
+
+  if (e.key === 'ArrowUp' && el.selectionStart === 0 && idx > 0) {
+    e.preventDefault();
+    // 离开当前行 → 渲染；上一行进入编辑
+    focusEdit(idx - 1, 'end');
+    return;
+  }
+
+  if (e.key === 'ArrowDown' && el.selectionStart === el.value.length && idx < list.length - 1) {
+    e.preventDefault();
+    focusEdit(idx + 1, 'start');
+  }
+}
+
+function wrapSelection(before: string, after = before) {
+  let idx = editingIndex.value;
+  if (idx < 0) {
+    idx = lines.value.findIndex((l) => !isImageLine(l));
+    if (idx < 0) return;
+    focusEdit(idx);
+  }
+  void nextTick(() => {
+    const el = inputRefs.value[idx];
+    if (!el) return;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const raw = lines.value[idx];
+    const selected = raw.slice(start, end) || '文本';
+    const next = raw.slice(0, start) + before + selected + after + raw.slice(end);
+    updateLine(idx, next);
+    void nextTick(() => {
+      const ta = inputRefs.value[idx];
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(start + before.length, start + before.length + selected.length);
+      autoSize(ta);
+    });
+  });
+}
+
+function insertImage(url: string, alt: string) {
+  const md = `![${safeAlt(alt)}](${url})`;
+  const list = [...lines.value];
+  let idx = editingIndex.value;
+  if (idx < 0) idx = list.length - 1;
+
+  if (idx >= 0 && !list[idx]?.trim()) {
+    list[idx] = md;
+    list.splice(idx + 1, 0, '');
+  } else {
+    list.splice(idx + 1, 0, md, '');
+    idx = idx + 1;
+  }
+  commit(list);
+  editingIndex.value = -1;
+  void nextTick(() => focusEdit(idx + 1, 'start'));
+}
+
+async function handleFiles(files: FileList | File[]) {
+  if (!props.uploadImage) {
+    uploadError.value = '当前未配置图片上传';
+    return;
+  }
+  const imgs = Array.from(files).filter((f) => f.type.startsWith('image/'));
+  if (!imgs.length) return;
+  uploading.value = true;
+  uploadError.value = '';
+  try {
+    for (const file of imgs) {
+      const res = await props.uploadImage(file);
+      insertImage(res.url, res.alt || file.name);
+    }
+  } catch (e) {
+    uploadError.value = e instanceof Error ? e.message : '上传失败';
+  } finally {
+    uploading.value = false;
+  }
+}
+
+const fileInputRef = ref<HTMLInputElement | null>(null);
+
+function openPicker() {
+  fileInputRef.value?.click();
+}
+
+function onFilePicked(e: Event) {
+  const input = e.target as HTMLInputElement;
+  if (input.files?.length) void handleFiles(input.files);
+  input.value = '';
+}
+
+async function onPaste(e: ClipboardEvent) {
+  const items = e.clipboardData?.items;
+  if (!items || !props.uploadImage) return;
+  const images: File[] = [];
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      const f = item.getAsFile();
+      if (f) images.push(f);
+    }
+  }
+  if (!images.length) return;
+  e.preventDefault();
+  await handleFiles(images);
+}
+
+onMounted(() => {
+  focusEdit(Math.min(editingIndex.value, Math.max(0, lines.value.length - 1)));
+});
+
+function imgMeta(line: string) {
+  return parseImage(line);
+}
 </script>
 
 <template>
-  <div
-    ref="rootRef"
-    class="sl-md-editor"
-    :class="{
-      'sl-md-editor--split': showPreview,
-      'sl-md-editor--resizing': resizing,
-    }"
-  >
-    <header class="sl-md-editor__toolbar">
-      <div class="sl-md-editor__toolbar-left">
-        <span class="sl-md-editor__mode sl-md-editor__mode--active">编辑</span>
-        <template v-if="showPreview">
-          <span class="sl-md-editor__toolbar-sep" aria-hidden="true" />
-          <span class="sl-md-editor__mode sl-md-editor__mode--preview">{{ previewLabel }}</span>
-        </template>
+  <div ref="rootRef" class="sl-live">
+    <div class="sl-live__chrome">
+      <div class="sl-live__bar" role="toolbar" aria-label="格式工具">
+        <button
+          type="button"
+          class="sl-live__tool"
+          title="选中文字后点击，或在光标处插入粗体标记"
+          @click="wrapSelection('**')"
+        >
+          粗体
+        </button>
+        <button
+          type="button"
+          class="sl-live__tool"
+          title="选中文字后点击，或在光标处插入斜体标记"
+          @click="wrapSelection('*')"
+        >
+          斜体
+        </button>
+        <button
+          type="button"
+          class="sl-live__tool"
+          title="选中文字后点击，插入行内代码"
+          @click="wrapSelection('`')"
+        >
+          代码
+        </button>
+        <button
+          v-if="uploadImage"
+          type="button"
+          class="sl-live__tool sl-live__tool--accent"
+          :disabled="uploading"
+          title="上传并插入图片"
+          @click="openPicker"
+        >
+          {{ uploading ? '上传中…' : '插入图片' }}
+        </button>
+        <span class="sl-live__hint">提示：按回车后本行会渲染成预览，再点该行可继续改</span>
       </div>
-      <button type="button" class="sl-md-editor__preview-btn" @click="togglePreview">
-        {{ showPreview ? '隐藏预览' : '显示预览' }}
-      </button>
-    </header>
+      <p v-if="uploadError" class="sl-live__error">{{ uploadError }}</p>
+    </div>
 
-    <div class="sl-md-editor__workspace">
-      <section
-        class="sl-md-editor__pane sl-md-editor__pane--edit"
-        :style="editorStyle"
-      >
-        <textarea
-          ref="textareaRef"
-          class="sl-md-editor__textarea"
-          :value="modelValue"
-          :placeholder="placeholder || '# 标题\n\n在此输入 Markdown...'"
-          spellcheck="false"
-          @input="$emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
-          @scroll="syncScroll('edit')"
-        />
-      </section>
+    <input
+      ref="fileInputRef"
+      type="file"
+      accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+      multiple
+      class="sl-live__file"
+      @change="onFilePicked"
+    />
 
-      <div
-        v-if="showPreview"
-        class="sl-md-editor__resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调节编辑与预览宽度"
-        @pointerdown="startResize"
-      >
-        <span class="sl-md-editor__resizer-grip" aria-hidden="true" />
-      </div>
+    <div class="sl-live__canvas" @click.self="focusEdit(Math.max(0, lines.length - 1))">
+      <div class="sl-live__body">
+        <div
+          v-for="(line, idx) in lines"
+          :key="idx"
+          class="sl-live__row"
+          :class="{ 'sl-live__row--editing': editingIndex === idx }"
+        >
+          <div v-if="isImageLine(line) && imgMeta(line)" class="sl-live__img">
+            <img :src="imgMeta(line)!.url" :alt="imgMeta(line)!.alt" loading="lazy" />
+          </div>
 
-      <section v-if="showPreview" class="sl-md-editor__pane sl-md-editor__pane--preview">
-        <div ref="previewScrollRef" class="sl-md-editor__preview" @scroll="syncScroll('preview')">
-          <div class="sl-md-editor__preview-inner">
-            <SlMarkdownView :content="renderedPreview" />
+          <textarea
+            v-else-if="editingIndex === idx"
+            :ref="(el) => setInputRef(idx, el)"
+            class="sl-live__input"
+            :value="line"
+            :placeholder="idx === 0 && !line ? placeholder || '开始输入…' : ''"
+            rows="1"
+            spellcheck="false"
+            @input="updateLine(idx, ($event.target as HTMLTextAreaElement).value)"
+            @keydown="onKeydown($event, idx)"
+            @paste="onPaste"
+            @focus="autoSize($event.target as HTMLTextAreaElement)"
+          />
+
+          <div
+            v-else
+            class="sl-live__preview"
+            role="button"
+            tabindex="0"
+            title="点击编辑此行"
+            @click="startEditLine(idx)"
+            @keydown.enter.prevent="startEditLine(idx)"
+          >
+            <SlMarkdownView v-if="line.trim()" :content="line" />
+            <span v-else class="sl-live__empty-line">&nbsp;</span>
           </div>
         </div>
-      </section>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.sl-md-editor {
+.sl-live {
   display: flex;
   flex-direction: column;
-  min-height: 520px;
-  height: 100%;
-  border: 1px solid var(--sl-border, #e2e8f0);
-  border-radius: var(--sl-radius-lg, 12px);
-  overflow: hidden;
-  background: #fff;
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 4px 24px rgba(15, 23, 42, 0.04);
+  flex: 1;
+  min-height: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  overflow: visible;
+  box-shadow: none;
 }
 
-.sl-md-editor__toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.5rem 0.75rem 0.5rem 1rem;
-  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
-  border-bottom: 1px solid var(--sl-border, #e2e8f0);
+.sl-live__chrome {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   flex-shrink: 0;
+  border-bottom: 1px solid #eef2f7;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
 }
 
-.sl-md-editor__toolbar-left {
+.sl-live__bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
+  gap: 0.3rem;
+  padding: 0.45rem 1.5rem;
 }
 
-.sl-md-editor__mode {
+.sl-live__bar-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.sl-live__bar-sep {
+  width: 1px;
+  height: 0.9rem;
+  background: #cbd5e1;
+  margin: 0 0.25rem;
+}
+
+.sl-live__hint {
+  margin-left: auto;
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+
+.sl-live__tool {
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  font: inherit;
   font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--sl-text-secondary, #64748b);
-}
-
-.sl-md-editor__mode--active {
-  color: var(--sl-text-primary, #0f172a);
-}
-
-.sl-md-editor__mode--preview {
-  color: #2563eb;
-}
-
-.sl-md-editor__toolbar-sep {
-  width: 1px;
-  height: 0.875rem;
-  background: #cbd5e1;
-}
-
-.sl-md-editor__preview-btn {
-  border: 1px solid #dbeafe;
-  background: #fff;
-  font-family: inherit;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: #2563eb;
-  cursor: pointer;
-  padding: 0.3125rem 0.625rem;
+  color: #334155;
+  padding: 0.28rem 0.55rem;
   border-radius: 6px;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease;
+  cursor: pointer;
 }
 
-.sl-md-editor__preview-btn:hover {
+.sl-live__tool:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.sl-live__tool--accent {
+  color: #1d4ed8;
   background: #eff6ff;
-  border-color: #93c5fd;
+  border-color: #bfdbfe;
 }
 
-.sl-md-editor__workspace {
-  display: flex;
+.sl-live__tool:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sl-live__error {
+  margin: 0;
+  padding: 0.35rem 1.5rem 0.55rem;
+  font-size: 0.75rem;
+  color: #b91c1c;
+}
+
+.sl-live__file {
+  display: none;
+}
+
+.sl-live__canvas {
   flex: 1;
-  min-height: 0;
-  position: relative;
+  min-height: min(72vh, 36rem);
+  background: transparent;
+  cursor: text;
 }
 
-.sl-md-editor__pane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
+.sl-live__body {
+  min-height: min(72vh, 36rem);
+  padding: 0.75rem 1.5rem 8rem;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
 }
 
-.sl-md-editor__pane--edit {
-  flex: 1 1 auto;
-  background: #fbfcfe;
-  border-right: 1px solid transparent;
+.sl-live__row {
+  margin: 0;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.35rem;
 }
 
-.sl-md-editor--split .sl-md-editor__pane--edit {
-  border-right: none;
-}
-
-.sl-md-editor__pane--preview {
-  flex: 1 1 0;
-  background: #fff;
-}
-
-.sl-md-editor__resizer {
-  position: relative;
-  flex: 0 0 7px;
-  margin: 0 -3px;
-  z-index: 2;
-  cursor: col-resize;
-  touch-action: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.sl-md-editor__resizer::before {
-  content: '';
-  position: absolute;
-  inset: 0 3px;
-  background: #e2e8f0;
-  border-radius: 999px;
-  transition: background 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sl-md-editor__resizer:hover::before,
-.sl-md-editor--resizing .sl-md-editor__resizer::before {
-  background: #93c5fd;
-  box-shadow: 0 0 0 1px #bfdbfe;
-}
-
-.sl-md-editor__resizer-grip {
-  position: relative;
-  width: 3px;
-  height: 28px;
-  border-radius: 999px;
-  background: repeating-linear-gradient(
-    to bottom,
-    #94a3b8 0,
-    #94a3b8 2px,
-    transparent 2px,
-    transparent 5px
-  );
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-
-.sl-md-editor__resizer:hover .sl-md-editor__resizer-grip,
-.sl-md-editor--resizing .sl-md-editor__resizer-grip {
-  opacity: 1;
-}
-
-.sl-md-editor__textarea {
-  flex: 1;
+.sl-live__input {
+  display: block;
   width: 100%;
   border: none;
-  padding: 1.25rem 1.375rem;
-  font-family: var(--sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 0.875rem;
+  border-radius: 0;
+  padding: 0.2rem 0;
+  margin: 0;
+  font-family: inherit;
+  font-size: 15px;
   line-height: 1.75;
   color: #0f172a;
   background: transparent;
   resize: none;
   outline: none;
-  min-height: 0;
-  tab-size: 2;
+  box-shadow: none;
+  min-height: 1.75rem;
+  caret-color: #2563eb;
 }
 
-.sl-md-editor__textarea::placeholder {
+.sl-live__input::placeholder {
   color: #94a3b8;
 }
 
-.sl-md-editor__preview {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
+.sl-live__row--editing {
+  background: #f8fbff;
+  box-shadow: inset 3px 0 0 #3b82f6;
+  padding-left: 0.65rem;
 }
 
-.sl-md-editor__preview-inner {
-  padding: 1.375rem 1.5rem 2rem;
-  max-width: 48rem;
+.sl-live__preview {
+  display: block;
+  width: 100%;
+  min-height: 1.75rem;
+  padding: 0.2rem 0;
+  cursor: text;
+  border-radius: 2px;
 }
 
-.sl-md-editor--resizing {
-  user-select: none;
+.sl-live__preview:hover {
+  background: #f8fafc;
 }
 
-.sl-md-editor--resizing .sl-md-editor__workspace {
-  cursor: col-resize;
+.sl-live__empty-line {
+  display: block;
+  min-height: 1.5rem;
 }
 
-@media (max-width: 768px) {
-  .sl-md-editor__workspace {
-    flex-direction: column;
-  }
+.sl-live__img img {
+  display: block;
+  max-width: min(100%, 52rem);
+  height: auto;
+  margin: 0.4rem 0 0.75rem;
+  border-radius: 0.65rem;
+  border: 1px solid #e8eef5;
+}
 
-  .sl-md-editor--split .sl-md-editor__pane--edit {
-    border-right: none;
-    border-bottom: 1px solid #e2e8f0;
-  }
+.sl-live__preview :deep(.sl-markdown h1.sl-md-h),
+.sl-live__preview :deep(.sl-markdown h2.sl-md-h),
+.sl-live__preview :deep(.sl-markdown h3.sl-md-h),
+.sl-live__preview :deep(.sl-markdown h4.sl-md-h) {
+  margin: 0.35rem 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
 
-  .sl-md-editor__resizer {
-    flex: 0 0 7px;
-    width: 100%;
-    margin: -3px 0;
-    cursor: row-resize;
-  }
+.sl-live__preview :deep(.sl-markdown p) {
+  margin: 0;
+}
 
-  .sl-md-editor__resizer::before {
-    inset: 3px 0;
-  }
-
-  .sl-md-editor__resizer-grip {
-    width: 28px;
-    height: 3px;
-    background: repeating-linear-gradient(
-      to right,
-      #94a3b8 0,
-      #94a3b8 2px,
-      transparent 2px,
-      transparent 5px
-    );
-  }
-
-  .sl-md-editor__pane--preview {
-    flex: 1 1 0;
+@media (max-width: 640px) {
+  .sl-live__hint {
+    display: none;
   }
 }
 </style>

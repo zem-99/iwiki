@@ -400,6 +400,61 @@ export const api = {
     );
   },
 
+  /** 上传图片到后端 upload 目录，返回可写入 Markdown 的 URL */
+  async uploadImage(file: File): Promise<{ url: string; filename: string; alt: string }> {
+    const { prepareImageUpload } = await import('@/utils/compress-image');
+    const payload = await prepareImageUpload(file);
+    const token = getToken();
+    const headers: Record<string, string> = {
+      'Content-Type': payload.type || 'application/octet-stream',
+      'X-Filename': encodeURIComponent(payload.name || file.name || 'image.png'),
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    let res: Response;
+    try {
+      res = await fetch(apiUrl('/uploads/image'), {
+        method: 'POST',
+        headers,
+        body: payload,
+      });
+    } catch {
+      throw new Error(
+        import.meta.env.DEV
+          ? '无法连接后端 API，请确认 iwiki-api 已在 localhost:3001 运行'
+          : '无法连接后端 API'
+      );
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      url?: string;
+      filename?: string;
+      alt?: string;
+    };
+    if (!res.ok || !data.url) {
+      throw new Error(
+        data.error ??
+          (res.status === 413 ? '图片过大，请换一张更小的图或截图后再试' : `上传失败 (${res.status})`)
+      );
+    }
+    // 开发代理 / 生产 VITE_API_BASE 统一成可访问地址
+    const path = data.url.startsWith('/api/') ? data.url.slice(4) : data.url;
+    return {
+      url: apiUrl(path),
+      filename: data.filename ?? '',
+      alt: (() => {
+          const raw = data.alt ?? (file.name.replace(/\.[^.]+$/, '') || 'image');
+        return (
+          raw
+            .replace(/[\[\]\(\)\n\r#!*`]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 64) || 'image'
+        );
+      })(),
+    };
+  },
+
   listApiTokens() {
     return request<{ tokens: ApiTokenInfo[] }>('/tokens');
   },
@@ -522,6 +577,13 @@ export const api = {
     });
   },
 
+  saveAdminAiModelUserAccess(modelUserAccess: Record<string, boolean>) {
+    return request<AiSettingsStatus>('/admin/settings/ai', {
+      method: 'PUT',
+      body: JSON.stringify({ modelUserAccess }),
+    });
+  },
+
   clearAdminAiSettings(provider: AiProviderId = 'deepseek') {
     return request<AiSettingsStatus>('/admin/settings/ai', {
       method: 'DELETE',
@@ -552,6 +614,145 @@ export const api = {
     return request<RagSettingsStatus & { ok: boolean; pages: number; chunks: number }>(
       '/admin/rag/reindex',
       { method: 'POST' }
+    );
+  },
+
+  getAdminCodeWikiSettings() {
+    return request<{
+      defaultQuota: number;
+      users: CodeWikiUserQuota[];
+    }>('/admin/settings/code-wiki');
+  },
+
+  saveAdminCodeWikiSettings(defaultQuota: number) {
+    return request<{ defaultQuota: number; users?: CodeWikiUserQuota[] }>(
+      '/admin/settings/code-wiki',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ defaultQuota }),
+      }
+    );
+  },
+
+  /** quota 为 null 时清除该用户专属配额，恢复全局默认 */
+  saveAdminCodeWikiUserQuota(userId: string, quota: number | null) {
+    return request<{
+      defaultQuota: number;
+      users: CodeWikiUserQuota[];
+    }>(`/admin/settings/code-wiki/users/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ quota }),
+    });
+  },
+
+  registerCodeWiki(repoUrl: string, modelId?: string) {
+    return request<{
+      kind: 'created' | 'existing';
+      wiki: CodeWikiItem;
+      quota: number | null;
+      unlimited: boolean;
+      used: number;
+      proModelQuota?: CodeWikiProModelQuota;
+      spaceId: string;
+    }>('/code-wiki', {
+      method: 'POST',
+      body: JSON.stringify({ repoUrl, modelId }),
+    });
+  },
+
+  listMyCodeWikis() {
+    return request<{
+      items: CodeWikiItem[];
+      quota: number | null;
+      unlimited: boolean;
+      used: number;
+      proModelQuota?: CodeWikiProModelQuota;
+      spaceId: string;
+    }>('/code-wiki/me');
+  },
+
+  listCodeWikiQuotaApprovers() {
+    return request<{ approvers: CodeWikiQuotaApprover[] }>('/code-wiki/quota-approvers');
+  },
+
+  listMyCodeWikiQuotaRequests() {
+    return request<{ requests: CodeWikiQuotaRequest[] }>('/code-wiki/quota-requests/me');
+  },
+
+  listPendingCodeWikiQuotaRequests() {
+    return request<{ requests: CodeWikiQuotaRequest[] }>('/code-wiki/quota-requests/pending');
+  },
+
+  createCodeWikiQuotaRequest(requestedQuota: number, message?: string) {
+    return request<{
+      kind: 'created' | 'existing';
+      request: CodeWikiQuotaRequest;
+    }>('/code-wiki/quota-requests', {
+      method: 'POST',
+      body: JSON.stringify({ requestedQuota, message }),
+    });
+  },
+
+  remindCodeWikiQuotaRequest(requestId: string, approverIds?: string[]) {
+    return request<{
+      ok: boolean;
+      sentTo: number;
+      request: CodeWikiQuotaRequest;
+    }>(`/code-wiki/quota-requests/${encodeURIComponent(requestId)}/remind`, {
+      method: 'POST',
+      body: JSON.stringify({ approverIds }),
+    });
+  },
+
+  approveCodeWikiQuotaRequest(requestId: string) {
+    return request<{ request: CodeWikiQuotaRequest }>(
+      `/code-wiki/quota-requests/${encodeURIComponent(requestId)}/approve`,
+      { method: 'POST' }
+    );
+  },
+
+  rejectCodeWikiQuotaRequest(requestId: string) {
+    return request<{ request: CodeWikiQuotaRequest }>(
+      `/code-wiki/quota-requests/${encodeURIComponent(requestId)}/reject`,
+      { method: 'POST' }
+    );
+  },
+
+  getCodeWiki(id: string) {
+    return request<{ wiki: CodeWikiItem; spaceId: string }>(`/code-wiki/${encodeURIComponent(id)}`);
+  },
+
+  cancelCodeWikiQueue(id: string) {
+    return request<{
+      kind: 'deleted' | 'reverted';
+      deletedId?: string;
+      deletedPageIds?: string[];
+      wiki?: CodeWikiItem;
+    }>(`/code-wiki/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  updateCodeWiki(id: string, modelId?: string) {
+    return request<{ wiki: CodeWikiItem }>(`/code-wiki/${encodeURIComponent(id)}/update`, {
+      method: 'POST',
+      body: JSON.stringify(modelId ? { modelId } : {}),
+    });
+  },
+
+  retryCodeWiki(id: string, modelId?: string) {
+    return request<{ wiki: CodeWikiItem }>(`/code-wiki/${encodeURIComponent(id)}/retry`, {
+      method: 'POST',
+      body: JSON.stringify(modelId ? { modelId } : {}),
+    });
+  },
+
+  deleteCodeWiki(id: string) {
+    return request<{ deletedId: string; deletedPageIds?: string[] }>(
+      `/code-wiki/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+      }
     );
   },
 
@@ -700,6 +901,13 @@ export type AiProviderSettings = {
 export type AiSettingsStatus = {
   configured: boolean;
   providers: Record<AiProviderId, AiProviderSettings>;
+  models?: {
+    id: string;
+    label: string;
+    provider: AiProviderId;
+    configured: boolean;
+    enabledForUsers: boolean;
+  }[];
 };
 
 export type RagSettingsStatus = {
@@ -718,6 +926,91 @@ export type ApiTokenInfo = {
   name: string;
   createdAt: string;
   lastUsedAt: string | null;
+};
+
+export type CodeWikiProgressStep = {
+  id: string;
+  label: string;
+  status: 'pending' | 'running' | 'done' | 'skipped' | 'failed';
+  detail?: string;
+};
+
+export type CodeWikiUserQuota = {
+  userId: string;
+  name: string;
+  email?: string;
+  used: number;
+  quota: number | null;
+  unlimited: boolean;
+  hasOverride: boolean;
+  isAdmin: boolean;
+};
+
+export type CodeWikiQuotaApprover = {
+  id: string;
+  name: string;
+  hasEmail: boolean;
+  roles: ('admin')[];
+};
+
+export type CodeWikiQuotaRequest = {
+  id: string;
+  kind: 'code_wiki_quota';
+  userId: string;
+  userName: string;
+  requestedQuota: number;
+  currentQuota: number | null;
+  used: number;
+  message: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  lastNotifiedAt: string | null;
+  decidedBy: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  approvalPath: string;
+};
+
+export type CodeWikiProgressDetail = {
+  modelId: string | null;
+  projectType: string | null;
+  hasApi: boolean | null;
+  steps: CodeWikiProgressStep[];
+};
+
+export type CodeWikiProModelQuota = {
+  used: number;
+  limit: number | null;
+  remaining: number | null;
+  unlimited: boolean;
+};
+
+export type CodeWikiQueueInfo = {
+  jobStatus: 'queued' | 'running' | null;
+  position: number | null;
+  ahead: number;
+  canCancel: boolean;
+};
+
+export type CodeWikiItem = {
+  id: string;
+  userId: string;
+  repoUrl: string;
+  repoUrlNorm: string;
+  repoName: string;
+  defaultBranch: string | null;
+  headCommit: string | null;
+  status: string;
+  progress: number;
+  stageMessage: string;
+  rootPageId: string | null;
+  spaceId: string;
+  errorMessage: string | null;
+  modelId?: string | null;
+  progressDetail?: CodeWikiProgressDetail | null;
+  queue?: CodeWikiQueueInfo | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type AdminUser = {

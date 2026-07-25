@@ -129,6 +129,89 @@ export function initSchema() {
   ensureAccessRequestColumns();
   ensureEmailActionTokensTable();
   ensureApiTokensTable();
+  ensureCodeWikiTables();
+  ensureCodeWikiQuotaRequestTable();
+  ensureCodeWikiProUsageTable();
+}
+
+function ensureCodeWikiTables() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS code_wikis (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      repo_url TEXT NOT NULL,
+      repo_url_norm TEXT NOT NULL,
+      repo_name TEXT NOT NULL DEFAULT '',
+      default_branch TEXT,
+      head_commit TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      progress INTEGER NOT NULL DEFAULT 0,
+      stage_message TEXT NOT NULL DEFAULT '',
+      root_page_id TEXT REFERENCES pages(id) ON DELETE SET NULL,
+      space_id TEXT NOT NULL,
+      error_message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, repo_url_norm)
+    );
+    CREATE INDEX IF NOT EXISTS idx_code_wikis_user ON code_wikis(user_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_code_wikis_status ON code_wikis(status);
+
+    CREATE TABLE IF NOT EXISTS code_wiki_files (
+      code_wiki_id TEXT NOT NULL REFERENCES code_wikis(id) ON DELETE CASCADE,
+      path TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      page_id TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (code_wiki_id, path)
+    );
+  `);
+  const cols = db.prepare('PRAGMA table_info(code_wikis)').all() as { name: string }[];
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('model_id')) {
+    db.exec(`ALTER TABLE code_wikis ADD COLUMN model_id TEXT`);
+  }
+  if (!names.has('progress_detail')) {
+    db.exec(`ALTER TABLE code_wikis ADD COLUMN progress_detail TEXT`);
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS code_wiki_jobs (
+      id TEXT PRIMARY KEY,
+      code_wiki_id TEXT NOT NULL REFERENCES code_wikis(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      locked_at TEXT,
+      locked_by TEXT,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_code_wiki_jobs_poll
+      ON code_wiki_jobs(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_code_wiki_jobs_wiki
+      ON code_wiki_jobs(code_wiki_id, status);
+  `);
+}
+
+function ensureCodeWikiProUsageTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS code_wiki_pro_usage (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      code_wiki_id TEXT NOT NULL,
+      job_id TEXT,
+      mode TEXT NOT NULL DEFAULT 'generate',
+      status TEXT NOT NULL DEFAULT 'reserved',
+      created_at TEXT NOT NULL,
+      consumed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_code_wiki_pro_usage_user
+      ON code_wiki_pro_usage(user_id, status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_code_wiki_pro_usage_wiki
+      ON code_wiki_pro_usage(code_wiki_id, status);
+  `);
 }
 
 function ensureApiTokensTable() {
@@ -164,13 +247,65 @@ function ensureEmailActionTokensTable() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS email_action_tokens (
       token_hash TEXT PRIMARY KEY,
-      request_id TEXT NOT NULL REFERENCES access_requests(id) ON DELETE CASCADE,
+      request_id TEXT NOT NULL,
       action TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'access',
       expires_at TEXT NOT NULL,
       used INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_email_action_tokens_request ON email_action_tokens(request_id);
+  `);
+
+  // 旧版可能带 REFERENCES access_requests，无法写入配额申请 id → 重建去外键
+  const meta = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type='table' AND name='email_action_tokens'`)
+    .get() as { sql?: string } | undefined;
+  if (meta?.sql?.includes('REFERENCES')) {
+    db.exec(`
+      CREATE TABLE email_action_tokens_v2 (
+        token_hash TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'access',
+        expires_at TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO email_action_tokens_v2 (token_hash, request_id, action, kind, expires_at, used, created_at)
+        SELECT token_hash, request_id, action, 'access', expires_at, used, created_at
+        FROM email_action_tokens;
+      DROP TABLE email_action_tokens;
+      ALTER TABLE email_action_tokens_v2 RENAME TO email_action_tokens;
+      CREATE INDEX IF NOT EXISTS idx_email_action_tokens_request ON email_action_tokens(request_id);
+    `);
+  } else {
+    const cols = db.prepare('PRAGMA table_info(email_action_tokens)').all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'kind')) {
+      db.exec(`ALTER TABLE email_action_tokens ADD COLUMN kind TEXT NOT NULL DEFAULT 'access'`);
+    }
+  }
+}
+
+function ensureCodeWikiQuotaRequestTable() {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS code_wiki_quota_requests (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      requested_quota INTEGER NOT NULL,
+      current_quota INTEGER,
+      used INTEGER NOT NULL DEFAULT 0,
+      message TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL,
+      last_notified_at TEXT,
+      decided_by TEXT REFERENCES users(id),
+      decided_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_cw_quota_req_user
+      ON code_wiki_quota_requests(user_id, status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_cw_quota_req_pending
+      ON code_wiki_quota_requests(status, created_at DESC);
   `);
 }
 
@@ -326,6 +461,11 @@ export function resetDatabase() {
     'page_views',
     'api_tokens',
     'email_action_tokens',
+    'code_wiki_quota_requests',
+    'code_wiki_pro_usage',
+    'code_wiki_jobs',
+    'code_wiki_files',
+    'code_wikis',
     'access_grants',
     'access_requests',
     'page_drafts',

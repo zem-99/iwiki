@@ -1,9 +1,17 @@
 <script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AddDocButton from '@/components/AddDocButton.vue';
+import CodeWikiRegisterModal from '@/components/CodeWikiRegisterModal.vue';
+import CodeWikiQuotaRequestModal from '@/components/CodeWikiQuotaRequestModal.vue';
 import { useProfilePage } from '@/composables/wiki/useProfilePage';
 import { useApiTokens } from '@/composables/wiki/useApiTokens';
 import { useUserAvatar } from '@/composables/useUserAvatar';
+import { api, type CodeWikiItem } from '@/services/api';
+import {
+  computeCodeWikiDisplayProgress,
+  computeCodeWikiStageLabel,
+} from '@/utils/code-wiki-progress';
 
 const router = useRouter();
 const {
@@ -14,11 +22,17 @@ const {
   remindDone,
   remindError,
   handleRemind,
+  handleRemindQuota,
   requestTypeLabel,
   myDocuments,
   recentRead,
   myRequests,
+  myQuotaRequests,
   pendingApprovals,
+  pendingQuotaApprovals,
+  pendingRequestCount,
+  pendingApprovalCount,
+  loadQuotaRequests,
   excerpt,
   openDoc,
   logout,
@@ -29,6 +43,8 @@ const {
   copyText,
   handleApprove,
   handleReject,
+  handleApproveQuota,
+  handleRejectQuota,
   switchTab,
 } = useProfilePage();
 
@@ -49,6 +65,150 @@ const {
 } = useApiTokens();
 
 const avatarUrl = useUserAvatar();
+const showCodeWikiModal = ref(false);
+const showQuotaRequestModal = ref(false);
+const codeWikis = ref<CodeWikiItem[]>([]);
+const codeWikiQuota = ref<number | null>(10);
+const codeWikiUnlimited = ref(false);
+const codeWikiProLabel = ref('');
+const codeWikiLoading = ref(false);
+const codeWikiBusy = ref<string | null>(null);
+let codeWikiPollTimer: ReturnType<typeof setInterval> | null = null;
+
+const codeWikiQuotaLabel = computed(() => {
+  const base = codeWikiUnlimited.value
+    ? `${codeWikis.value.length} / 无限制`
+    : `${codeWikis.value.length} / ${codeWikiQuota.value ?? '—'}`;
+  return codeWikiProLabel.value ? `${base} · ${codeWikiProLabel.value}` : base;
+});
+
+const hasActiveCodeWiki = computed(() =>
+  codeWikis.value.some((w) => w.status !== 'ready' && w.status !== 'failed')
+);
+
+function codeWikiDisplayProgress(item: CodeWikiItem) {
+  return computeCodeWikiDisplayProgress({
+    status: item.status,
+    storedProgress: item.progress,
+    progressDetail: item.progressDetail,
+  });
+}
+
+function codeWikiStageText(item: CodeWikiItem) {
+  return computeCodeWikiStageLabel({
+    status: item.status,
+    stageMessage: item.stageMessage,
+    progressDetail: item.progressDetail,
+    queue: item.queue,
+  });
+}
+
+const pendingQuotaRequest = computed(() =>
+  myQuotaRequests.value.find((r) => r.status === 'pending') ?? null
+);
+
+function syncCodeWikiPoll() {
+  if (hasActiveCodeWiki.value) {
+    if (!codeWikiPollTimer) {
+      codeWikiPollTimer = setInterval(() => {
+        void loadCodeWikis();
+      }, 2000);
+    }
+  } else if (codeWikiPollTimer) {
+    clearInterval(codeWikiPollTimer);
+    codeWikiPollTimer = null;
+  }
+}
+
+async function loadCodeWikis() {
+  codeWikiLoading.value = true;
+  try {
+    const res = await api.listMyCodeWikis();
+    codeWikis.value = res.items;
+    codeWikiQuota.value = res.quota;
+    codeWikiUnlimited.value = !!res.unlimited;
+    const pq = res.proModelQuota;
+    if (!pq) {
+      codeWikiProLabel.value = '';
+    } else if (pq.unlimited) {
+      codeWikiProLabel.value = 'Pro 不限';
+    } else {
+      codeWikiProLabel.value = `Pro ${pq.used}/${pq.limit}`;
+    }
+  } catch {
+    /* ignore */
+  } finally {
+    codeWikiLoading.value = false;
+    syncCodeWikiPoll();
+  }
+}
+
+async function onQuotaRequestSubmitted() {
+  await loadQuotaRequests();
+  await loadCodeWikis();
+}
+
+async function refreshCodeWiki(id: string) {
+  codeWikiBusy.value = id;
+  try {
+    await api.updateCodeWiki(id);
+    await loadCodeWikis();
+    await router.push({ name: 'code-wiki-progress', params: { id } });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '更新失败');
+  } finally {
+    codeWikiBusy.value = null;
+  }
+}
+
+async function removeCodeWiki(id: string) {
+  if (!window.confirm('删除后将同时删除该仓库生成的全部 Wiki 文档，并停止排队/进行中的生成任务，确认？')) return;
+  codeWikiBusy.value = id;
+  try {
+    const res = await api.deleteCodeWiki(id);
+    await loadCodeWikis();
+    // 同步清掉侧栏/缓存中的文档树，避免「登记删了文档还在」
+    if (res.deletedPageIds?.length) {
+      wiki.removePagesLocal(res.deletedPageIds);
+    } else {
+      await wiki.bootstrap();
+    }
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '删除失败');
+  } finally {
+    codeWikiBusy.value = null;
+  }
+}
+
+function openCodeWikiPage(item: CodeWikiItem) {
+  if (item.status === 'ready' && item.rootPageId) {
+    openDoc(item.spaceId, item.rootPageId);
+    return;
+  }
+  router.push({ name: 'code-wiki-progress', params: { id: item.id } });
+}
+
+function statusText(s: string) {
+  const map: Record<string, string> = {
+    pending: '排队中',
+    cloning: '克隆中',
+    analyzing: '分析中',
+    writing: '撰写中',
+    indexing: '索引中',
+    ready: '已完成',
+    failed: '失败',
+    updating: '更新中',
+  };
+  return map[s] || s;
+}
+
+onMounted(loadCodeWikis);
+onBeforeUnmount(() => {
+  if (codeWikiPollTimer) {
+    clearInterval(codeWikiPollTimer);
+    codeWikiPollTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -80,8 +240,8 @@ const avatarUrl = useUserAvatar();
           @click="switchTab('requests')"
         >
           我的申请
-          <span v-if="myRequests.filter((r) => r.status === 'pending').length" class="profile-tab__badge">
-            {{ myRequests.filter((r) => r.status === 'pending').length }}
+          <span v-if="pendingRequestCount" class="profile-tab__badge">
+            {{ pendingRequestCount }}
           </span>
         </button>
         <button
@@ -91,14 +251,58 @@ const avatarUrl = useUserAvatar();
           @click="switchTab('approvals')"
         >
           待我审批
-          <span v-if="pendingApprovals.length" class="profile-tab__badge profile-tab__badge--warn">
-            {{ pendingApprovals.length }}
+          <span v-if="pendingApprovalCount" class="profile-tab__badge profile-tab__badge--warn">
+            {{ pendingApprovalCount }}
           </span>
         </button>
       </div>
 
       <div v-if="activeTab === 'requests'">
-        <ul v-if="myRequests.length" class="profile-access">
+        <ul v-if="myRequests.length || myQuotaRequests.length" class="profile-access">
+          <li v-for="req in myQuotaRequests" :key="req.id" class="profile-access__item iwiki-surface">
+            <div class="profile-access__main">
+              <div class="profile-access__head">
+                <h3 class="profile-access__title">
+                  CodeWiki 配额 → {{ req.requestedQuota }}
+                </h3>
+                <span class="profile-access__type profile-access__type--edit">配额</span>
+                <span class="profile-access__status" :class="statusClass(req.status)">
+                  {{ statusLabel(req.status) }}
+                </span>
+              </div>
+              <p class="profile-access__meta">
+                当时已用 {{ req.used }}
+                <template v-if="req.currentQuota != null"> / 上限 {{ req.currentQuota }}</template>
+              </p>
+              <p v-if="req.message" class="profile-access__message">留言：{{ req.message }}</p>
+              <p class="profile-access__approver">
+                <span class="profile-access__time">{{ req.createdAt }}</span>
+              </p>
+              <p v-if="remindError?.id === req.id" class="profile-access__error">
+                {{ remindError.message }}
+              </p>
+            </div>
+            <div class="profile-access__actions">
+              <template v-if="req.status === 'pending'">
+                <SlButton
+                  size="sm"
+                  :disabled="remindLoading === req.id"
+                  @click="handleRemindQuota(req.id)"
+                >
+                  {{
+                    remindLoading === req.id
+                      ? '发送中…'
+                      : remindDone === req.id
+                        ? '已发送提醒'
+                        : '发送邮件提醒'
+                  }}
+                </SlButton>
+                <SlButton size="sm" variant="secondary" @click="copyText(approvalUrl(req))">
+                  复制审批链接
+                </SlButton>
+              </template>
+            </div>
+          </li>
           <li v-for="req in myRequests" :key="req.id" class="profile-access__item iwiki-surface">
             <div class="profile-access__main">
               <div class="profile-access__head">
@@ -153,11 +357,55 @@ const avatarUrl = useUserAvatar();
             </div>
           </li>
         </ul>
-        <p v-else class="iwiki-empty">暂无权限申请记录</p>
+        <p v-else class="iwiki-empty">暂无申请记录</p>
       </div>
 
       <div v-else>
-        <ul v-if="pendingApprovals.length" class="profile-access">
+        <ul
+          v-if="pendingApprovals.length || pendingQuotaApprovals.length"
+          class="profile-access"
+        >
+          <li
+            v-for="req in pendingQuotaApprovals"
+            :key="req.id"
+            class="profile-access__item iwiki-surface"
+          >
+            <div class="profile-access__main">
+              <div class="profile-access__head">
+                <h3 class="profile-access__title">
+                  CodeWiki 配额 → {{ req.requestedQuota }}
+                </h3>
+                <span class="profile-access__type profile-access__type--edit">配额</span>
+                <span class="profile-access__status profile-access__status--pending">待处理</span>
+              </div>
+              <p class="profile-access__meta">
+                当前已用 {{ req.used }}
+                <template v-if="req.currentQuota != null"> / 上限 {{ req.currentQuota }}</template>
+              </p>
+              <p class="profile-access__approver">
+                申请人：<strong>{{ req.userName }}</strong>
+                <span class="profile-access__time"> · {{ req.createdAt }}</span>
+              </p>
+              <p v-if="req.message" class="profile-access__message">留言：{{ req.message }}</p>
+            </div>
+            <div class="profile-access__actions">
+              <SlButton
+                size="sm"
+                :disabled="actionLoading === req.id"
+                @click="handleApproveQuota(req.id)"
+              >
+                批准
+              </SlButton>
+              <SlButton
+                size="sm"
+                variant="secondary"
+                :disabled="actionLoading === req.id"
+                @click="handleRejectQuota(req.id)"
+              >
+                拒绝
+              </SlButton>
+            </div>
+          </li>
           <li v-for="req in pendingApprovals" :key="req.id" class="profile-access__item iwiki-surface">
             <div class="profile-access__main">
               <div class="profile-access__head">
@@ -196,8 +444,63 @@ const avatarUrl = useUserAvatar();
             </div>
           </li>
         </ul>
-        <p v-else class="iwiki-empty">暂无待审批的权限申请</p>
+        <p v-else class="iwiki-empty">暂无待审批申请</p>
       </div>
+    </section>
+
+    <section class="profile-section">
+      <div class="profile-cw__head">
+        <h2 class="iwiki-section-label">我的 CodeWiki</h2>
+        <div class="profile-cw__actions">
+          <span class="profile-cw__quota">{{ codeWikiQuotaLabel }}</span>
+          <SlButton
+            v-if="!codeWikiUnlimited"
+            size="sm"
+            variant="secondary"
+            :disabled="!!pendingQuotaRequest"
+            @click="showQuotaRequestModal = true"
+          >
+            {{ pendingQuotaRequest ? '配额审批中' : '申请提高配额' }}
+          </SlButton>
+          <SlButton size="sm" @click="showCodeWikiModal = true">新建</SlButton>
+        </div>
+      </div>
+      <ul v-if="codeWikis.length" class="profile-cw-list">
+        <li v-for="item in codeWikis" :key="item.id" class="profile-cw iwiki-surface">
+          <button type="button" class="profile-cw__main" @click="openCodeWikiPage(item)">
+            <span class="profile-cw__title">{{ item.repoName || item.repoUrl }}</span>
+            <span class="profile-cw__meta">
+              {{ statusText(item.status) }}
+              <template v-if="item.status !== 'ready' && item.status !== 'failed'">
+                · {{ codeWikiDisplayProgress(item) }}% · {{ codeWikiStageText(item) }}
+              </template>
+              <template v-else-if="item.status === 'ready' && item.updatedAt">
+                · {{ item.updatedAt.slice(0, 10) }}
+              </template>
+              <template v-else-if="item.errorMessage"> · {{ item.errorMessage.slice(0, 80) }}</template>
+            </span>
+          </button>
+          <div class="profile-cw__btns">
+            <SlButton
+              size="sm"
+              variant="secondary"
+              :disabled="codeWikiBusy === item.id || (item.status !== 'ready' && item.status !== 'failed')"
+              @click="refreshCodeWiki(item.id)"
+            >
+              更新
+            </SlButton>
+            <SlButton
+              size="sm"
+              variant="secondary"
+              :disabled="codeWikiBusy === item.id"
+              @click="removeCodeWiki(item.id)"
+            >
+              删除
+            </SlButton>
+          </div>
+        </li>
+      </ul>
+      <p v-else-if="!codeWikiLoading" class="iwiki-empty">还没有 CodeWiki，点击「新建」粘贴 Git 地址开始生成</p>
     </section>
 
     <section class="profile-section">
@@ -298,11 +601,77 @@ const avatarUrl = useUserAvatar();
         <SlButton @click="closeTokenModal">我已保存</SlButton>
       </template>
     </SlModal>
+
+    <CodeWikiRegisterModal v-model="showCodeWikiModal" @registered="loadCodeWikis" />
+    <CodeWikiQuotaRequestModal
+      v-model="showQuotaRequestModal"
+      :current-quota="codeWikiQuota"
+      :used="codeWikis.length"
+      @submitted="onQuotaRequestSubmitted"
+    />
   </div>
 </template>
 
 <style scoped>
 .profile-page { padding-bottom: 2rem; }
+.profile-cw__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 0.75rem;
+}
+.profile-cw__head .iwiki-section-label { margin: 0; }
+.profile-cw__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.profile-cw__quota {
+  font-size: 12px;
+  color: var(--iwiki-muted-fg, #64748b);
+}
+.profile-cw-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.profile-cw {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+.profile-cw__main {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  padding: 0;
+}
+.profile-cw__title {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--iwiki-fg, #0f172a);
+}
+.profile-cw__meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--iwiki-muted-fg, #64748b);
+}
+.profile-cw__btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .profile-head {
   display: flex;
   align-items: center;

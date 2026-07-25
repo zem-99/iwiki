@@ -277,10 +277,44 @@ AI 助手使用指南（含 curl / PowerShell 示例、协作保存 409 冲突�
 
 ---
 
+## 12. CodeWiki（代码仓库 Wiki）
+
+粘贴 Git 地址后异步克隆、过滤资源文件；Agent **自行判断项目类型**，依次探索功能 / 技术架构 /（若有）HTTP API 入参出参，再经 Writer + Verifier 生成专业 Markdown，写入全局空间 `space-code-wiki`（`editorId` = 生成者）。删除登记时级联删除文档树。
+
+依赖：本机 `git`、已配置的 AI Chat。**默认模型 `deepseek-v4-flash`**（DeepSeek 可用时），也可在登记时传 `modelId` 选择其它已配置模型。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/code-wiki` | 登记并入队，body `{ "repoUrl", "modelId?" }`；同仓已存在返回 `kind: "existing"`；失败任务自动重试 |
+| GET | `/api/code-wiki/me` | 我的列表 + 配额 |
+| GET | `/api/code-wiki/:id` | 任务详情（含 `progressDetail` 清单：功能/架构/API 是否探索完毕） |
+| POST | `/api/code-wiki/:id/update` | 手动全量更新，body `{ "modelId?" }` |
+| POST | `/api/code-wiki/:id/retry` | 失败重试，body `{ "modelId?" }` |
+| DELETE | `/api/code-wiki/:id` | 删除登记并级联删 Wiki 树 |
+| GET | `/api/code-wiki/quota-approvers` | 可选审批人（平台管理员） |
+| GET | `/api/code-wiki/quota-requests/me` | 我的配额申请 |
+| GET | `/api/code-wiki/quota-requests/pending` | 待审批配额申请（管理员） |
+| POST | `/api/code-wiki/quota-requests` | 发起配额申请，body `{ "requestedQuota", "message?" }` |
+| POST | `/api/code-wiki/quota-requests/:id/remind` | 向所选管理员发邮件，body `{ "approverIds?" }` |
+| POST | `/api/code-wiki/quota-requests/:id/approve\|reject` | 管理员站内审批 |
+| GET/PUT | `/api/admin/settings/code-wiki` | 管理员：默认配额 `defaultQuota`；GET 另含 `users` 配额一览 |
+| PUT | `/api/admin/settings/code-wiki/users/:userId` | 管理员：设置用户专属配额 `{ "quota": number }`；传 `null` 清除覆盖 |
+
+配额申请邮件一键审批复用 `GET /api/permissions/email-action?token=`（token `kind=code_wiki_quota`）。
+
+状态：`pending` → `cloning` / `analyzing` / `writing` / `indexing` → `ready`，或 `failed`；更新时为 `updating`。
+
+任务持久化在表 `code_wiki_jobs`；API 重启后重新入队并从 `checkpoint.json` **断点续跑**。源码默认全量分批探索（`CODE_WIKI_MAX_FILES` / `CODE_WIKI_EXPLORE_BATCH` 可调）。
+
+实现原理与流水线说明：[`docs/CodeWiki原理与实现.md`](./CodeWiki原理与实现.md)
+
+---
+
 ## 修订记录
 
 | 版本 | 日期 | 说明 |
 |------|------|------|
+| v3.2 | 2026-07-23 | 新增 CodeWiki API |
 | v3.1 | 2026-07-11 | 新增 API Token 与开放 API Skill 文档 |
 | v3.0 | 2026-07-06 | sse-iwiki；新增 `/api/wiki/page` 三路合并 API |
 | v2.0 | 2026-07-05 | edit-session 行级 ops（已废弃） |

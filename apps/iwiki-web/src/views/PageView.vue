@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import DocNavPanel from '@/components/DocNavPanel.vue';
 import EditRequestButton from '@/components/EditRequestButton.vue';
 import PermissionGate from '@/components/PermissionGate.vue';
 import { usePageReader } from '@/composables/wiki/usePageReader';
 import { formatPageEditorsSummary } from '@/utils/page-editors';
+import { appPath } from '@/utils/app-path';
 
 const {
   wiki,
@@ -12,9 +14,12 @@ const {
   page,
   canView,
   canEdit,
+  resolving,
   goSpaces,
   goEdit,
 } = usePageReader();
+
+const router = useRouter();
 
 const editorsModalOpen = ref(false);
 
@@ -28,6 +33,72 @@ const pageEditors = computed(() => {
 const editorsSummary = computed(() =>
   formatPageEditorsSummary(pageEditors.value, wiki.allUsers.length || undefined)
 );
+
+/** 当前页的直接子文档（可读） */
+const childPages = computed(() => {
+  const p = page.value;
+  if (!p) return [];
+  return wiki
+    .getPagesBySpace(p.spaceId)
+    .filter((c) => c.parentId === p.id && wiki.canViewPage(c))
+    .sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+});
+
+/** 用户未实质撰写：空正文 / 仅标题 / 占位文案 */
+function isUnwrittenContent(content: string, title: string): boolean {
+  const raw = (content || '').trim();
+  if (!raw) return true;
+  if (/生成中[，,].*稍候/.test(raw) && raw.length < 120) return true;
+
+  const lines = raw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) return true;
+
+  // 去掉与页面标题相同的一级标题后，若无实质内容则视为未写
+  const rest = lines.filter((line) => {
+    const m = line.match(/^#\s+(.+)$/);
+    if (!m) return true;
+    return m[1].trim() !== title.trim();
+  });
+  if (!rest.length) return true;
+
+  // 仅有「子文档」空壳标题也算未写
+  if (rest.every((l) => /^##?\s*子文档\s*$/.test(l) || l === '---')) return true;
+
+  return false;
+}
+
+/** 去掉与页面标题重复的文首一级标题（阅读页已有 h1） */
+function stripRedundantLeadingH1(content: string, title: string): string {
+  const raw = (content || '').replace(/^\uFEFF/, '');
+  const m = raw.match(/^(\s*)#\s+(.+?)(\r?\n|$)/);
+  if (!m) return content;
+  if (m[2].trim() !== (title || '').trim()) return content;
+  return raw.slice(m[0].length).replace(/^\s*\n/, '');
+}
+
+function buildChildIndexMarkdown(
+  _title: string,
+  spaceId: string,
+  children: { id: string; title: string }[]
+) {
+  const links = children
+    .map((c) => `- [${c.title}](${appPath(`/space/${spaceId}/page/${c.id}`)})`)
+    .join('\n');
+  return `## 子文档\n\n以下为本目录下的文档，点击即可打开：\n\n${links}\n`;
+}
+
+const displayContent = computed(() => {
+  const p = page.value;
+  if (!p) return '';
+  const kids = childPages.value;
+  if (kids.length && isUnwrittenContent(p.content, p.title)) {
+    return buildChildIndexMarkdown(p.title, p.spaceId, kids);
+  }
+  return stripRedundantLeadingH1(p.content, p.title);
+});
 
 watch(
   () => page.value?.id,
@@ -43,6 +114,17 @@ function openEditorsModal() {
   if (editorsSummary.value.expandable) {
     editorsModalOpen.value = true;
   }
+}
+
+function onMarkdownNavigate(path: string) {
+  const clean = path.split('?')[0].split('#')[0];
+  // /iwiki/space/:spaceId/page/:pageId 或 /space/...
+  const m = clean.match(/\/space\/([^/]+)\/page\/([^/]+)\/?$/);
+  if (m) {
+    router.push({ name: 'page', params: { spaceId: m[1], pageId: m[2] } });
+    return;
+  }
+  router.push(path.startsWith('/') ? path : `/${path}`);
 }
 </script>
 
@@ -89,7 +171,7 @@ function openEditorsModal() {
         </header>
 
         <div class="doc-article__body iwiki-prose">
-          <SlMarkdownView :content="page.content" />
+          <SlMarkdownView :content="displayContent" @navigate="onMarkdownNavigate" />
         </div>
       </article>
     </div>
@@ -103,6 +185,9 @@ function openEditorsModal() {
         </li>
       </ul>
     </SlModal>
+  </div>
+  <div v-else-if="resolving" class="doc-page__empty">
+    <p class="doc-page__loading">正在加载文档…</p>
   </div>
   <div v-else class="doc-page__empty">
     <SlEmpty title="文档不存在">
@@ -127,6 +212,11 @@ function openEditorsModal() {
   padding: 4rem 1.25rem;
   display: flex;
   justify-content: center;
+}
+.doc-page__loading {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--iwiki-muted-fg);
 }
 .doc-article {
   width: 100%;

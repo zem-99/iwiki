@@ -10,6 +10,7 @@ export const AI_MODELS: AiModelDefinition[] = [
   { id: 'mimo-v2.5-pro', label: 'MiMo v2.5 Pro', provider: 'mimo' },
   { id: 'mimo-v2.5', label: 'MiMo v2.5', provider: 'mimo' },
   { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash', provider: 'deepseek' },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', provider: 'deepseek' },
 ];
 
 const MODEL_MAP = new Map(AI_MODELS.map((m) => [m.id, m]));

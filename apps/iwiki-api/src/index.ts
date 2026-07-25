@@ -18,10 +18,15 @@ import bootstrapRoutes from './routes/bootstrap.js';
 import adminRoutes from './routes/admin.js';
 import wikiCollabRoutes from './routes/wiki-collab.js';
 import tokensRoutes from './routes/tokens.js';
+import codeWikiRoutes from './routes/code-wiki.js';
+import uploadsRoutes from './routes/uploads.js';
 import { oauthConfig } from './config/oauth.js';
 import { runCollabMaintenance } from './services/collab/maintenance.js';
 import { countStaleChunks } from './services/rag-index.js';
 import { isRagVectorConfigured } from './services/rag-settings.js';
+import { ensureCodeWikiSpace } from './services/code-wiki-space.js';
+import { startCodeWikiWorker } from './services/code-wiki-queue.js';
+import { getUploadDir } from './services/upload-store.js';
 
 const PORT = Number(process.env.PORT) || 3001;
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -38,6 +43,8 @@ seedDatabase({
 });
 ensureBootstrapAdmins();
 ensureDefaultTeam();
+ensureCodeWikiSpace();
+startCodeWikiWorker();
 
 const app = express();
 
@@ -67,6 +74,9 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/wiki/page', wikiCollabRoutes);
 app.use('/api/tokens', tokensRoutes);
+app.use('/api/code-wiki', codeWikiRoutes);
+app.use('/api/uploads', uploadsRoutes);
+app.use('/api/uploads/files', express.static(getUploadDir(), { fallthrough: false, maxAge: '7d' }));
 app.use('/api', bootstrapRoutes);
 
 if (staticDir && existsSync(staticDir)) {
@@ -87,6 +97,7 @@ app.use((_req, res) => {
 
 app.listen(PORT, () => {
   console.log(`iWiki running at http://localhost:${PORT}`);
+  console.log(`Uploads: ${getUploadDir()}`);
   if (staticDir && existsSync(staticDir)) {
     console.log(`Static web: ${staticDir}`);
   }

@@ -36,6 +36,7 @@ function isActive(node: BranchNode) {
     return props.activePageId === node.pageId;
   }
   if (node.kind === 'space') {
+    // 空间概览页，或当前文档属于该空间时高亮
     return props.activeSpaceId === node.spaceId && !props.activePageId;
   }
   return false;
@@ -68,63 +69,71 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
 <template>
   <ul class="tree-branch" :class="{ 'tree-branch--root': depth === 0 }">
     <li v-for="node in nodes" :key="node.id" class="tree-branch__item">
-      <button
-        type="button"
+      <div
         class="tree-branch__row"
         :class="{
           'tree-branch__row--active': isActive(node),
           'tree-branch__row--folder': node.kind !== 'file',
           'tree-branch__row--space': node.kind === 'space',
         }"
-        @click="onRowClick(node)"
         @contextmenu="onContextMenu($event, node)"
       >
-        <span
+        <button
+          type="button"
+          class="tree-branch__main"
+          :title="node.label"
+          @click="onRowClick(node)"
+        >
+          <span v-if="node.kind === 'space'" class="tree-branch__icon" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+          </span>
+
+          <span v-else-if="node.kind === 'file'" class="tree-branch__icon tree-branch__icon--file" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <path d="M14 2v6h6"/>
+            </svg>
+          </span>
+
+          <span v-else class="tree-branch__icon" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+          </span>
+
+          <span class="tree-branch__label">{{ node.label }}</span>
+          <svg
+            v-if="node.locked"
+            class="tree-branch__lock"
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-label="需申请权限"
+          >
+            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </button>
+
+        <button
           v-if="showChevron(node)"
+          type="button"
           class="tree-branch__chevron"
           :class="{ 'tree-branch__chevron--open': isOpen(node.id) }"
-          role="presentation"
+          :aria-label="isOpen(node.id) ? '收起' : '展开'"
+          :aria-expanded="isOpen(node.id)"
           @click="onChevronClick($event, node.id)"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M9 18l6-6-6-6"/>
           </svg>
-        </span>
-
-        <span v-if="node.kind === 'space'" class="tree-branch__icon tree-branch__icon--space" aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-          </svg>
-        </span>
-
-        <span v-else-if="node.kind === 'file'" class="tree-branch__icon tree-branch__icon--file" aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-            <path d="M14 2v6h6"/>
-          </svg>
-        </span>
-
-        <span v-else-if="!showChevron(node)" class="tree-branch__icon" aria-hidden="true">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-          </svg>
-        </span>
-
-        <span class="tree-branch__label" :title="node.label">{{ node.label }}</span>
-        <svg
-          v-if="node.locked"
-          class="tree-branch__lock"
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          aria-label="需申请权限"
-        >
-          <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-        </svg>
-      </button>
+        </button>
+        <span v-else class="tree-branch__chevron-spacer" aria-hidden="true" />
+      </div>
 
       <WikiTreeBranch
         v-if="hasChildren(node) && isOpen(node.id)"
@@ -158,28 +167,17 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
 .tree-branch__row {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.125rem;
   width: 100%;
   min-height: 2rem;
-  padding: 0.3125rem 0.5rem;
   margin-bottom: 1px;
-  border: none;
-  background: transparent;
-  font-family: var(--iwiki-font-sidebar);
-  font-size: 0.8125rem;
-  font-weight: 400;
-  line-height: 1.45;
-  letter-spacing: 0.01em;
-  color: var(--iwiki-fg-secondary);
   border-radius: calc(var(--iwiki-radius) - 1px);
-  cursor: pointer;
-  text-align: left;
+  color: var(--iwiki-fg-secondary);
   transition: background var(--iwiki-duration) var(--iwiki-ease),
               color var(--iwiki-duration) var(--iwiki-ease);
 }
 .tree-branch__row--folder,
 .tree-branch__row--space {
-  font-weight: 500;
   color: var(--iwiki-fg);
 }
 .tree-branch__row:hover {
@@ -189,27 +187,65 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
 .tree-branch__row--active {
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
-  font-weight: 500;
   box-shadow: inset 2px 0 0 var(--iwiki-primary);
+}
+.tree-branch__main {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: 1;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0.3125rem 0.35rem 0.3125rem 0.5rem;
+  border: none;
+  background: transparent;
+  font-family: var(--iwiki-font-sidebar);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  border-radius: calc(var(--iwiki-radius) - 1px);
+}
+.tree-branch__row--folder .tree-branch__main,
+.tree-branch__row--space .tree-branch__main {
+  font-weight: 500;
+}
+.tree-branch__row--active .tree-branch__main {
+  font-weight: 500;
 }
 .tree-branch__chevron {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 0.2rem;
   flex-shrink: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
   color: var(--iwiki-muted-fg);
-  border-radius: 3px;
+  border-radius: 4px;
+  cursor: pointer;
   transition: transform var(--iwiki-duration) var(--iwiki-ease),
-              color var(--iwiki-duration) var(--iwiki-ease);
+              color var(--iwiki-duration) var(--iwiki-ease),
+              background var(--iwiki-duration) var(--iwiki-ease);
 }
 .tree-branch__chevron:hover {
   color: var(--iwiki-fg-secondary);
-  background: rgba(0, 0, 0, 0.04);
+  background: rgba(0, 0, 0, 0.06);
 }
 .tree-branch__chevron--open {
   transform: rotate(90deg);
+}
+.tree-branch__chevron-spacer {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 0.2rem;
+  flex-shrink: 0;
 }
 .tree-branch__icon {
   display: flex;
@@ -218,15 +254,14 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   width: 1.125rem;
   height: 1.125rem;
   flex-shrink: 0;
-  opacity: 0.65;
-  color: var(--iwiki-muted-fg);
-}
-.tree-branch__icon--space {
   opacity: 0.85;
   color: var(--iwiki-primary);
 }
-.tree-branch__row--active .tree-branch__icon--space {
-  color: var(--iwiki-primary);
+.tree-branch__icon--file {
+  opacity: 0.65;
+  color: var(--iwiki-muted-fg);
+}
+.tree-branch__row--active .tree-branch__icon {
   opacity: 1;
 }
 .tree-branch__label {

@@ -80,6 +80,66 @@ export function isModelConfigured(modelId: string): boolean {
   return isProviderConfigured(model.provider);
 }
 
+const USER_MODELS_ENABLED_KEY = 'ai_models_user_enabled';
+
+/** 普通用户可用模型开关；缺省为开启 */
+export function getUserModelEnabledMap(): Record<string, boolean> {
+  const raw = getDbSetting(USER_MODELS_ENABLED_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, boolean> = {};
+    for (const [id, v] of Object.entries(parsed)) {
+      out[id] = Boolean(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function isModelEnabledForUsers(modelId: string): boolean {
+  const map = getUserModelEnabledMap();
+  if (Object.prototype.hasOwnProperty.call(map, modelId)) {
+    return map[modelId] !== false;
+  }
+  return true;
+}
+
+/** 用户侧是否可用：已配置密钥，且（管理员 或 对普通用户开启） */
+export function isModelAvailableToUser(modelId: string, isAdmin: boolean): boolean {
+  if (!isModelConfigured(modelId)) return false;
+  if (isAdmin) return true;
+  return isModelEnabledForUsers(modelId);
+}
+
+export function setUserModelEnabled(
+  updates: Record<string, boolean>,
+  updatedBy: string | null
+) {
+  const next = { ...getUserModelEnabledMap() };
+  for (const model of AI_MODELS) {
+    if (Object.prototype.hasOwnProperty.call(updates, model.id)) {
+      next[model.id] = Boolean(updates[model.id]);
+    }
+  }
+  // 只保留已知模型 id
+  const cleaned: Record<string, boolean> = {};
+  for (const model of AI_MODELS) {
+    cleaned[model.id] = Object.prototype.hasOwnProperty.call(next, model.id)
+      ? next[model.id] !== false
+      : true;
+  }
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO platform_settings (key, value, updated_at, updated_by)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+  ).run(USER_MODELS_ENABLED_KEY, JSON.stringify(cleaned), now, updatedBy);
+  return cleaned;
+}
+
 export type AiProviderAdminStatus = {
   configured: boolean;
   source: 'env' | 'database' | null;
@@ -108,12 +168,22 @@ function getProviderAdminStatus(provider: AiProviderId): AiProviderAdminStatus {
 }
 
 export function getAiSettingsForAdmin() {
+  const enabledMap = getUserModelEnabledMap();
   return {
     configured: isAiConfigured(),
     providers: {
       deepseek: getProviderAdminStatus('deepseek'),
       mimo: getProviderAdminStatus('mimo'),
     },
+    models: AI_MODELS.map((model) => ({
+      id: model.id,
+      label: model.label,
+      provider: model.provider,
+      configured: isModelConfigured(model.id),
+      enabledForUsers: Object.prototype.hasOwnProperty.call(enabledMap, model.id)
+        ? enabledMap[model.id] !== false
+        : true,
+    })),
   };
 }
 

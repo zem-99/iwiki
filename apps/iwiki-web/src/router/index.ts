@@ -46,6 +46,11 @@ const router = createRouter({
           component: () => import('@/views/AdminSettingsView.vue'),
         },
         {
+          path: 'code-wiki/:id',
+          name: 'code-wiki-progress',
+          component: () => import('@/views/CodeWikiProgressView.vue'),
+        },
+        {
           path: 'space/:spaceId',
           name: 'space',
           component: () => import('@/views/SpaceView.vue'),

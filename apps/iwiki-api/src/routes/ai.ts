@@ -6,7 +6,8 @@ import {
 } from '../services/ai-rag.js';
 import { AI_MODELS, getModelDefinition, isKnownModel, pickDefaultModel } from '../services/ai-models.js';
 import { streamChatCompletion } from '../services/openai-chat.js';
-import { isModelConfigured } from '../services/platform-settings.js';
+import { isModelAvailableToUser, isModelConfigured } from '../services/platform-settings.js';
+import { isPlatformAdmin } from '../services/platform-admin.js';
 
 const router = Router();
 
@@ -19,12 +20,12 @@ type AskBody = {
   history?: { role: 'user' | 'assistant'; content: string }[];
 };
 
-function listModelsPayload() {
+function listModelsPayload(isAdmin: boolean) {
   const models = AI_MODELS.map((model) => ({
     id: model.id,
     label: model.label,
     provider: model.provider,
-    available: isModelConfigured(model.id),
+    available: isModelAvailableToUser(model.id, isAdmin),
   }));
   const availableIds = models.filter((model) => model.available).map((model) => model.id);
   const defaultModel = pickDefaultModel(availableIds);
@@ -36,7 +37,7 @@ function listModelsPayload() {
   };
 }
 
-function validateAskBody(body: AskBody) {
+function validateAskBody(body: AskBody, isAdmin: boolean) {
   const {
     question,
     model,
@@ -50,7 +51,7 @@ function validateAskBody(body: AskBody) {
     return { error: '缺少 question' as const };
   }
 
-  const modelPayload = listModelsPayload();
+  const modelPayload = listModelsPayload(isAdmin);
   if (!modelPayload.configured) {
     return {
       error: 'AI 服务未配置，请在平台管理或 .env 中设置 DeepSeek / MiMo API Key',
@@ -67,6 +68,13 @@ function validateAskBody(body: AskBody) {
     return {
       error: `${definition?.label ?? resolvedModel} 未配置 API Key`,
       status: 503 as const,
+    };
+  }
+  if (!isModelAvailableToUser(resolvedModel, isAdmin)) {
+    const definition = getModelDefinition(resolvedModel);
+    return {
+      error: `${definition?.label ?? resolvedModel} 未对普通用户开放，请联系管理员`,
+      status: 403 as const,
     };
   }
 
@@ -122,12 +130,12 @@ function writeSse(res: import('express').Response, data: unknown) {
   (res as import('express').Response & { flush?: () => void }).flush?.();
 }
 
-router.get('/models', authMiddleware, (_req, res) => {
-  res.json(listModelsPayload());
+router.get('/models', authMiddleware, (req, res) => {
+  res.json(listModelsPayload(isPlatformAdmin(req.user!.id)));
 });
 
 router.post('/ask', authMiddleware, async (req, res) => {
-  const validated = validateAskBody(req.body as AskBody);
+  const validated = validateAskBody(req.body as AskBody, isPlatformAdmin(req.user!.id));
   if ('error' in validated) {
     res.status(validated.status ?? 400).json({ error: validated.error });
     return;
@@ -168,7 +176,7 @@ router.post('/ask', authMiddleware, async (req, res) => {
 });
 
 router.post('/ask/stream', authMiddleware, async (req, res) => {
-  const validated = validateAskBody(req.body as AskBody);
+  const validated = validateAskBody(req.body as AskBody, isPlatformAdmin(req.user!.id));
   if ('error' in validated) {
     res.status(validated.status ?? 400).json({ error: validated.error });
     return;

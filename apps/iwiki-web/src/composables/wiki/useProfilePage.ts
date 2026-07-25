@@ -5,6 +5,7 @@ import { useWikiStore, type AccessRequest } from '@/stores/wiki';
 import { useAuthStore } from '@/stores/auth';
 import { useStartNewDocument } from '@/composables/wiki/useStartNewDocument';
 import { excerptContent } from '@/utils/format';
+import { api, type CodeWikiQuotaRequest } from '@/services/api';
 
 export function useProfilePage() {
   const route = useRoute();
@@ -20,10 +21,22 @@ export function useProfilePage() {
   const remindDone = ref<string | null>(null);
   const remindError = ref<{ id: string; message: string } | null>(null);
 
+  const myQuotaRequests = ref<CodeWikiQuotaRequest[]>([]);
+  const pendingQuotaApprovals = ref<CodeWikiQuotaRequest[]>([]);
+
   const myDocuments = computed(() => wiki.getMyDocuments());
   const recentRead = computed(() => wiki.getRecentRead(5));
   const myRequests = computed(() => wiki.myAccessRequests);
   const pendingApprovals = computed(() => wiki.pendingApprovals);
+
+  const pendingRequestCount = computed(
+    () =>
+      myRequests.value.filter((r) => r.status === 'pending').length +
+      myQuotaRequests.value.filter((r) => r.status === 'pending').length
+  );
+  const pendingApprovalCount = computed(
+    () => pendingApprovals.value.length + pendingQuotaApprovals.value.length
+  );
 
   watch(
     () => route.query.tab,
@@ -42,20 +55,39 @@ export function useProfilePage() {
     router.replace({ name: 'login' });
   }
 
-  function statusLabel(status: AccessRequest['status']) {
+  function statusLabel(status: AccessRequest['status'] | CodeWikiQuotaRequest['status']) {
     return { pending: '待审批', approved: '已通过', rejected: '已拒绝' }[status];
   }
 
-  function statusClass(status: AccessRequest['status']) {
+  function statusClass(status: AccessRequest['status'] | CodeWikiQuotaRequest['status']) {
     return `profile-access__status--${status}`;
   }
 
-  function approvalUrl(req: AccessRequest) {
+  function approvalUrl(req: AccessRequest | CodeWikiQuotaRequest) {
     return appFullUrl(req.approvalPath);
   }
 
   async function copyText(text: string) {
     await navigator.clipboard.writeText(text);
+  }
+
+  async function loadQuotaRequests() {
+    try {
+      const mine = await api.listMyCodeWikiQuotaRequests();
+      myQuotaRequests.value = mine.requests;
+    } catch {
+      myQuotaRequests.value = [];
+    }
+    if (wiki.isPlatformAdmin) {
+      try {
+        const pending = await api.listPendingCodeWikiQuotaRequests();
+        pendingQuotaApprovals.value = pending.requests;
+      } catch {
+        pendingQuotaApprovals.value = [];
+      }
+    } else {
+      pendingQuotaApprovals.value = [];
+    }
   }
 
   async function handleApprove(requestId: string) {
@@ -71,6 +103,28 @@ export function useProfilePage() {
     actionLoading.value = requestId;
     try {
       await wiki.rejectAccessRequest(requestId);
+    } finally {
+      actionLoading.value = null;
+    }
+  }
+
+  async function handleApproveQuota(requestId: string) {
+    actionLoading.value = requestId;
+    try {
+      await api.approveCodeWikiQuotaRequest(requestId);
+      pendingQuotaApprovals.value = pendingQuotaApprovals.value.filter((r) => r.id !== requestId);
+      await loadQuotaRequests();
+    } finally {
+      actionLoading.value = null;
+    }
+  }
+
+  async function handleRejectQuota(requestId: string) {
+    actionLoading.value = requestId;
+    try {
+      await api.rejectCodeWikiQuotaRequest(requestId);
+      pendingQuotaApprovals.value = pendingQuotaApprovals.value.filter((r) => r.id !== requestId);
+      await loadQuotaRequests();
     } finally {
       actionLoading.value = null;
     }
@@ -96,6 +150,27 @@ export function useProfilePage() {
     }
   }
 
+  async function handleRemindQuota(requestId: string) {
+    if (remindLoading.value) return;
+    remindLoading.value = requestId;
+    remindError.value = null;
+    try {
+      await api.remindCodeWikiQuotaRequest(requestId);
+      remindDone.value = requestId;
+      setTimeout(() => {
+        if (remindDone.value === requestId) remindDone.value = null;
+      }, 3000);
+      await loadQuotaRequests();
+    } catch (e) {
+      remindError.value = {
+        id: requestId,
+        message: e instanceof Error ? e.message : '发送失败',
+      };
+    } finally {
+      remindLoading.value = null;
+    }
+  }
+
   function requestTypeLabel(type: string) {
     return type === 'edit' ? '编辑' : '查看';
   }
@@ -108,7 +183,8 @@ export function useProfilePage() {
   onMounted(async () => {
     await wiki.loadMyAccessRequests();
     await wiki.loadPendingApprovals();
-    if (route.query.tab === 'approvals' || pendingApprovals.value.length) {
+    await loadQuotaRequests();
+    if (route.query.tab === 'approvals' || pendingApprovalCount.value) {
       activeTab.value = route.query.tab === 'requests' ? 'requests' : 'approvals';
     }
   });
@@ -121,11 +197,17 @@ export function useProfilePage() {
     remindDone,
     remindError,
     handleRemind,
+    handleRemindQuota,
     requestTypeLabel,
     myDocuments,
     recentRead,
     myRequests,
+    myQuotaRequests,
     pendingApprovals,
+    pendingQuotaApprovals,
+    pendingRequestCount,
+    pendingApprovalCount,
+    loadQuotaRequests,
     excerpt: excerptContent,
     openDoc,
     logout,
@@ -136,6 +218,8 @@ export function useProfilePage() {
     copyText,
     handleApprove,
     handleReject,
+    handleApproveQuota,
+    handleRejectQuota,
     switchTab,
   };
 }

@@ -1,14 +1,37 @@
 import { db } from '../db/init.js';
 import { getSpaceRow, mapPage, mapSpace } from './permission.js';
 
-export function deletePageRecursive(pageId: string) {
-  const children = db.prepare('SELECT id FROM pages WHERE parent_id = ?').all(pageId) as {
-    id: string;
-  }[];
-  for (const child of children) {
-    deletePageRecursive(child.id);
+/** 子节点在前、根在后，便于安全删除 */
+export function collectPageSubtreeIds(pageId: string): string[] {
+  const ids: string[] = [];
+  function walk(id: string) {
+    const children = db.prepare('SELECT id FROM pages WHERE parent_id = ?').all(id) as {
+      id: string;
+    }[];
+    for (const child of children) walk(child.id);
+    ids.push(id);
   }
-  db.prepare('DELETE FROM pages WHERE id = ?').run(pageId);
+  const root = db.prepare('SELECT id FROM pages WHERE id = ?').get(pageId) as
+    | { id: string }
+    | undefined;
+  if (!root) return [];
+  walk(pageId);
+  return ids;
+}
+
+export function deletePageRecursive(pageId: string) {
+  const ids = collectPageSubtreeIds(pageId);
+  if (!ids.length) return;
+
+  const delDraft = db.prepare('DELETE FROM wiki_temp_draft WHERE page_id = ?');
+  const delPage = db.prepare('DELETE FROM pages WHERE id = ?');
+  const tx = db.transaction((pageIds: string[]) => {
+    for (const id of pageIds) {
+      delDraft.run(id);
+      delPage.run(id);
+    }
+  });
+  tx(ids);
 }
 
 export function getPageAdminInfo(pageId: string) {

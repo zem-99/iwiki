@@ -23,6 +23,12 @@ import {
 } from '../services/access-request.js';
 import { consumeEmailActionToken } from '../services/email-action.js';
 import { isMailConfigured, mailConfig } from '../services/mailer.js';
+import {
+  applyCodeWikiQuotaDecision,
+  getCodeWikiQuotaRequestRow,
+  mapCodeWikiQuotaRequest,
+  notifyCodeWikiQuotaApplicant,
+} from '../services/code-wiki-quota-request.js';
 
 const router = Router();
 
@@ -56,6 +62,37 @@ router.get('/email-action', async (req, res) => {
     render('链接已过期', '审批链接有效期为 72 小时，请登录 iWiki 在「待我审批」中处理。', false);
     return;
   }
+
+  if (result.kind === 'code_wiki_quota') {
+    const request = getCodeWikiQuotaRequestRow(result.requestId);
+    if (!request) {
+      render('申请不存在', '该 CodeWiki 配额申请可能已被删除。', false);
+      return;
+    }
+    if (result.status === 'used' || request.status !== 'pending') {
+      const detail = mapCodeWikiQuotaRequest(request);
+      render(
+        '该申请已处理',
+        `「${detail.userName}」的 CodeWiki 配额申请已是「${
+          request.status === 'approved' ? '已通过' : request.status === 'rejected' ? '已拒绝' : '待处理'
+        }」状态，无需重复操作。`,
+        false
+      );
+      return;
+    }
+    const updated = applyCodeWikiQuotaDecision(request, result.action, null);
+    notifyCodeWikiQuotaApplicant(updated, result.action === 'approve');
+    const detail = mapCodeWikiQuotaRequest(updated);
+    render(
+      result.action === 'approve' ? '审批已通过' : '已拒绝该申请',
+      `「${detail.userName}」申请将 CodeWiki 上限调整为 ${detail.requestedQuota} 已${
+        result.action === 'approve' ? '通过，对方配额已更新' : '被拒绝'
+      }。${detail.userName} 将收到邮件通知（若已绑定邮箱）。`,
+      result.action === 'approve'
+    );
+    return;
+  }
+
   const request = getAccessRequestRow(result.requestId);
   if (!request) {
     render('申请不存在', '该权限申请可能已被删除。', false);

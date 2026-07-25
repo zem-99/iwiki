@@ -5,6 +5,7 @@ import {
   type AdminUser,
   type AiProviderId,
   type AiSettingsStatus,
+  type CodeWikiUserQuota,
   type PlatformAdmin,
   type RagSettingsStatus,
 } from '@/services/api';
@@ -53,8 +54,15 @@ export function useAdminSettings() {
   const embeddingModel = ref('');
   const rerankModel = ref('');
   const aiSavingProvider = ref<AiProviderId | null>(null);
+  const modelAccessSaving = ref(false);
   const ragSaving = ref(false);
   const ragReindexLoading = ref(false);
+  const codeWikiQuota = ref(10);
+  const codeWikiQuotaSaving = ref(false);
+  const codeWikiUsers = ref<CodeWikiUserQuota[]>([]);
+  const codeWikiUserFilter = ref('');
+  const codeWikiUserSavingId = ref<string | null>(null);
+  const codeWikiUserDraft = ref<Record<string, string>>({});
   const pageLookupId = ref('');
   const pageLookup = ref<{
     page: import('@/stores/wiki').WikiPage;
@@ -97,6 +105,30 @@ export function useAdminSettings() {
     return map;
   });
 
+  const filteredCodeWikiUsers = computed(() => {
+    const q = codeWikiUserFilter.value.trim().toLowerCase();
+    if (!q) return codeWikiUsers.value;
+    return codeWikiUsers.value.filter(
+      (u) =>
+        u.name.toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        u.userId.toLowerCase().includes(q)
+    );
+  });
+
+  function applyCodeWikiUsers(users: CodeWikiUserQuota[]) {
+    codeWikiUsers.value = users;
+    const draft: Record<string, string> = {};
+    for (const u of users) {
+      if (u.unlimited) {
+        draft[u.userId] = '';
+      } else {
+        draft[u.userId] = String(u.quota ?? codeWikiQuota.value);
+      }
+    }
+    codeWikiUserDraft.value = draft;
+  }
+
   function ownerLabel(space: WikiSpace) {
     if (!space.ownerId) return '未知用户';
     return userNameById.value.get(space.ownerId) ?? space.ownerId;
@@ -106,12 +138,13 @@ export function useAdminSettings() {
     loading.value = true;
     error.value = null;
     try {
-      const [adminRes, orgRes, aiRes, usersRes, ragRes] = await Promise.all([
+      const [adminRes, orgRes, aiRes, usersRes, ragRes, cwRes] = await Promise.all([
         api.listPlatformAdmins(),
         api.getAdminOrg(),
         api.getAdminAiSettings(),
         api.listAdminUsers(),
         api.getAdminRagSettings(),
+        api.getAdminCodeWikiSettings(),
       ]);
       admins.value = adminRes.admins;
       personalSpaces.value = orgRes.personalSpaces;
@@ -121,6 +154,8 @@ export function useAdminSettings() {
       ragSettings.value = ragRes;
       embeddingModel.value = ragRes.embeddingModel;
       rerankModel.value = ragRes.rerankModel;
+      codeWikiQuota.value = cwRes.defaultQuota;
+      applyCodeWikiUsers(cwRes.users || []);
       await wiki.bootstrap();
     } catch (e) {
       error.value = e instanceof Error ? e.message : '加载失败';
@@ -240,6 +275,23 @@ export function useAdminSettings() {
     }
   }
 
+  async function setModelEnabledForUsers(modelId: string, enabled: boolean) {
+    if (!aiSettings.value?.models) return;
+    modelAccessSaving.value = true;
+    error.value = null;
+    try {
+      const next: Record<string, boolean> = {};
+      for (const m of aiSettings.value.models) {
+        next[m.id] = m.id === modelId ? enabled : m.enabledForUsers;
+      }
+      aiSettings.value = await api.saveAdminAiModelUserAccess(next);
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存模型开关失败';
+    } finally {
+      modelAccessSaving.value = false;
+    }
+  }
+
   async function saveRagSettings() {
     ragSaving.value = true;
     error.value = null;
@@ -286,6 +338,62 @@ export function useAdminSettings() {
       error.value = e instanceof Error ? e.message : '重建索引失败';
     } finally {
       ragReindexLoading.value = false;
+    }
+  }
+
+  async function saveCodeWikiQuota() {
+    codeWikiQuotaSaving.value = true;
+    error.value = null;
+    try {
+      const res = await api.saveAdminCodeWikiSettings(Number(codeWikiQuota.value));
+      codeWikiQuota.value = res.defaultQuota;
+      if (res.users) applyCodeWikiUsers(res.users);
+      else {
+        const fresh = await api.getAdminCodeWikiSettings();
+        applyCodeWikiUsers(fresh.users || []);
+      }
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存 CodeWiki 配额失败';
+    } finally {
+      codeWikiQuotaSaving.value = false;
+    }
+  }
+
+  async function saveCodeWikiUserQuota(userId: string) {
+    const row = codeWikiUsers.value.find((u) => u.userId === userId);
+    if (!row || row.unlimited) return;
+    const raw = (codeWikiUserDraft.value[userId] ?? '').trim();
+    const n = Number(raw);
+    if (!raw || !Number.isFinite(n) || n < 1) {
+      error.value = '请输入有效的配额数字（至少 1）';
+      return;
+    }
+    codeWikiUserSavingId.value = userId;
+    error.value = null;
+    try {
+      const res = await api.saveAdminCodeWikiUserQuota(userId, Math.floor(n));
+      codeWikiQuota.value = res.defaultQuota;
+      applyCodeWikiUsers(res.users || []);
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存用户配额失败';
+    } finally {
+      codeWikiUserSavingId.value = null;
+    }
+  }
+
+  async function clearCodeWikiUserQuota(userId: string) {
+    const row = codeWikiUsers.value.find((u) => u.userId === userId);
+    if (!row || row.unlimited || !row.hasOverride) return;
+    codeWikiUserSavingId.value = userId;
+    error.value = null;
+    try {
+      const res = await api.saveAdminCodeWikiUserQuota(userId, null);
+      codeWikiQuota.value = res.defaultQuota;
+      applyCodeWikiUsers(res.users || []);
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '清除用户配额失败';
+    } finally {
+      codeWikiUserSavingId.value = null;
     }
   }
 
@@ -357,6 +465,16 @@ export function useAdminSettings() {
     aiSavingProvider,
     ragSaving,
     ragReindexLoading,
+    codeWikiQuota,
+    codeWikiQuotaSaving,
+    codeWikiUsers,
+    codeWikiUserFilter,
+    codeWikiUserSavingId,
+    codeWikiUserDraft,
+    filteredCodeWikiUsers,
+    saveCodeWikiQuota,
+    saveCodeWikiUserQuota,
+    clearCodeWikiUserQuota,
     pageLookupId,
     pageLookup,
     pageLookupLoading,
@@ -374,6 +492,8 @@ export function useAdminSettings() {
     deleteSpace,
     saveAiKey,
     clearAiKey,
+    setModelEnabledForUsers,
+    modelAccessSaving,
     saveRagSettings,
     clearRagKey,
     reindexRag,

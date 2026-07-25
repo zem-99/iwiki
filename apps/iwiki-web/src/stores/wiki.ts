@@ -406,6 +406,26 @@ export const useWikiStore = defineStore('wiki', () => {
     else pages.value.push(page);
   }
 
+  function upsertSpace(space: WikiSpace) {
+    const idx = spaces.value.findIndex((s) => s.id === space.id);
+    if (idx >= 0) spaces.value[idx] = space;
+    else spaces.value.push(space);
+  }
+
+  /** 本地缓存没有时，按 id 拉取并写入 store（CodeWiki 刚生成等场景） */
+  async function ensurePage(pageId: string) {
+    const existing = getPage(pageId);
+    if (existing) return existing;
+    try {
+      const { page, space } = await api.getPage(pageId);
+      upsertSpace(space);
+      upsertPage(page);
+      return page;
+    } catch {
+      return undefined;
+    }
+  }
+
   async function updatePage(
     pageId: string,
     title: string,
@@ -572,6 +592,13 @@ export const useWikiStore = defineStore('wiki', () => {
     pages.value = pages.value.filter((p) => !removeIds.has(p.id));
   }
 
+  /** 本地移除一批页面（如 CodeWiki 删除后同步侧栏） */
+  function removePagesLocal(pageIds: string[]) {
+    if (!pageIds.length) return;
+    const removeIds = new Set(pageIds);
+    pages.value = pages.value.filter((p) => !removeIds.has(p.id));
+  }
+
   async function publishPageToSpace(
     pageId: string,
     targetSpaceId: string,
@@ -624,6 +651,9 @@ export const useWikiStore = defineStore('wiki', () => {
     getPagesBySpaceRecursive,
     countViewablePagesBySpaceRecursive,
     getPage,
+    ensurePage,
+    upsertPage,
+    upsertSpace,
     getTree,
     canViewSpace,
     canViewPage,
@@ -644,7 +674,6 @@ export const useWikiStore = defineStore('wiki', () => {
     recordPageView,
     getRecentRead,
     updatePage,
-    upsertPage,
     publishPage,
     saveDraft,
     loadDraft,
@@ -655,6 +684,7 @@ export const useWikiStore = defineStore('wiki', () => {
     createPage,
     createSpace,
     deletePage,
+    removePagesLocal,
     publishPageToSpace,
     searchPages,
     visibilityLabel,

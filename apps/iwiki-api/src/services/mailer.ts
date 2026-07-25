@@ -230,3 +230,68 @@ export function buildApprovalResultMail(data: {
     }`;
   return { subject, html: mailShell(`权限申请${verdict}`, body) };
 }
+
+/** CodeWiki 配额申请邮件（发给平台管理员） */
+export function buildCodeWikiQuotaRequestMail(data: {
+  applicantName: string;
+  used: number;
+  currentQuota: number | null;
+  requestedQuota: number;
+  message: string;
+  createdAt: string;
+  approveUrl: string;
+  rejectUrl: string;
+  detailUrl: string;
+}): { subject: string; html: string } {
+  const currentLabel =
+    data.currentQuota == null ? '无限制' : String(data.currentQuota);
+  const subject = `[iWiki] ${data.applicantName} 申请提高 CodeWiki 配额至 ${data.requestedQuota}`;
+  const rows: [string, string][] = [
+    ['申请人', data.applicantName],
+    ['当前已用', String(data.used)],
+    ['当前上限', currentLabel],
+    ['申请上限', String(data.requestedQuota)],
+    ['申请时间', data.createdAt],
+  ];
+  if (data.message.trim()) rows.push(['留言', data.message.trim()]);
+
+  const body = `
+    <p style="margin:0 0 4px;"><strong>${escapeHtml(data.applicantName)}</strong> 申请提高
+      <strong>CodeWiki 仓库数目上限</strong>，等待你的审批。</p>
+    ${infoTable(rows)}
+    <div style="margin:20px 0 8px;">
+      <a href="${data.approveUrl}" style="display:inline-block;padding:10px 28px;background:#059669;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;margin-right:12px;">通过</a>
+      <a href="${data.rejectUrl}" style="display:inline-block;padding:10px 28px;background:#dc2626;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">拒绝</a>
+    </div>
+    <p style="margin:16px 0 0;color:#6b7280;font-size:12px;">
+      通过后将把该用户的 CodeWiki 专属上限设为 ${escapeHtml(String(data.requestedQuota))}。
+      按钮 72 小时内有效；也可登录 iWiki 在
+      <a href="${data.detailUrl}" style="color:#1d4ed8;">「待我审批」</a>中处理。
+    </p>`;
+  return { subject, html: mailShell('CodeWiki 配额申请待审批', body) };
+}
+
+/** CodeWiki 配额审批结果（发给申请人） */
+export function buildCodeWikiQuotaResultMail(data: {
+  applicantName: string;
+  requestedQuota: number;
+  approved: boolean;
+  profileUrl: string;
+}): { subject: string; html: string } {
+  const verdict = data.approved ? '已通过' : '已被拒绝';
+  const subject = `[iWiki] 你的 CodeWiki 配额申请${verdict}`;
+  const body = `
+    <p style="margin:0 0 4px;">${escapeHtml(data.applicantName)}，你好：</p>
+    <p style="margin:0 0 4px;">你申请将 CodeWiki 上限调整为
+      <strong>${escapeHtml(String(data.requestedQuota))}</strong> 的请求
+      <strong style="color:${data.approved ? '#059669' : '#dc2626'};">${verdict}</strong>。
+    </p>
+    ${
+      data.approved
+        ? `<div style="margin:20px 0 8px;">
+             <a href="${data.profileUrl}" style="display:inline-block;padding:10px 28px;background:#1d4ed8;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;">打开个人主页</a>
+           </div>`
+        : `<p style="margin:12px 0 0;color:#6b7280;">如有疑问可联系平台管理员。</p>`
+    }`;
+  return { subject, html: mailShell(`CodeWiki 配额申请${verdict}`, body) };
+}

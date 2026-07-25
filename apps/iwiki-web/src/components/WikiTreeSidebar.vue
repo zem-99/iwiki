@@ -115,22 +115,15 @@ function toggle(id: string) {
 
 function onSelect(node: BranchNode) {
   ui.closeSidebarMobile();
-  if (node.kind === 'file' && node.spaceId && node.pageId) {
+
+  // 点标题：只进入，不展开/收起（右侧箭头才负责展开）
+  if ((node.kind === 'file' || node.kind === 'folder') && node.spaceId && node.pageId) {
     router.push({ name: 'page', params: { spaceId: node.spaceId, pageId: node.pageId } });
     return;
   }
 
   if (node.kind === 'space' && node.spaceId) {
-    toggle(node.id);
-    const pages = wiki.getPagesBySpaceRecursive(node.spaceId).filter((p) => wiki.canViewPage(p));
-    if (pages.length) {
-      router.push({ name: 'page', params: { spaceId: pages[0].spaceId, pageId: pages[0].id } });
-    }
-    return;
-  }
-
-  if (node.children?.length) {
-    toggle(node.id);
+    router.push({ name: 'space', params: { spaceId: node.spaceId } });
   }
 }
 

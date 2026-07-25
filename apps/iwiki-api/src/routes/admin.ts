@@ -13,6 +13,7 @@ import {
   clearProviderApiKey,
   getAiSettingsForAdmin,
   setProviderApiKey,
+  setUserModelEnabled,
 } from '../services/platform-settings.js';
 import {
   clearSiliconFlowApiKey,
@@ -20,6 +21,12 @@ import {
   setRagModels,
   setSiliconFlowApiKey,
 } from '../services/rag-settings.js';
+import {
+  clearUserCodeWikiQuota,
+  getCodeWikiSettingsForAdmin,
+  setCodeWikiDefaultQuota,
+  setUserCodeWikiQuota,
+} from '../services/code-wiki-settings.js';
 import { reindexAllPages } from '../services/rag-index.js';
 import { getDefaultTeamId } from '../services/default-team.js';
 import { deletePageById, getPageAdminInfo } from '../services/page-admin.js';
@@ -72,10 +79,23 @@ router.get('/settings/ai', (_req, res) => {
 });
 
 router.put('/settings/ai', (req, res) => {
-  const { apiKey, provider: providerRaw } = req.body as {
+  const { apiKey, provider: providerRaw, modelUserAccess } = req.body as {
     apiKey?: string;
     provider?: string;
+    modelUserAccess?: Record<string, boolean>;
   };
+
+  // 仅更新普通用户模型开关
+  if (modelUserAccess && typeof modelUserAccess === 'object' && apiKey === undefined) {
+    try {
+      setUserModelEnabled(modelUserAccess, req.user!.id);
+      res.json(getAiSettingsForAdmin());
+    } catch (e) {
+      res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
+    }
+    return;
+  }
+
   const provider = parseProvider(providerRaw) ?? 'deepseek';
   if (!apiKey?.trim()) {
     res.status(400).json({ error: '缺少 apiKey' });
@@ -137,6 +157,55 @@ router.post('/rag/reindex', async (_req, res) => {
     res.json({ ok: true, ...result, ...getRagSettingsForAdmin() });
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : '重建索引失败' });
+  }
+});
+
+router.get('/settings/code-wiki', (_req, res) => {
+  res.json(getCodeWikiSettingsForAdmin());
+});
+
+router.put('/settings/code-wiki', (req, res) => {
+  const { defaultQuota } = req.body as { defaultQuota?: number };
+  if (defaultQuota == null || !Number.isFinite(Number(defaultQuota))) {
+    res.status(400).json({ error: '缺少 defaultQuota' });
+    return;
+  }
+  try {
+    const n = setCodeWikiDefaultQuota(Number(defaultQuota), req.user!.id);
+    res.json({ defaultQuota: n, users: getCodeWikiSettingsForAdmin().users });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
+  }
+});
+
+/** 为指定用户设置/清除 CodeWiki 配额覆盖；quota 为 null 则恢复默认 */
+router.put('/settings/code-wiki/users/:userId', (req, res) => {
+  const userId = req.params.userId;
+  const user = db.prepare('SELECT id FROM users WHERE id = ?').get(userId) as
+    | { id: string }
+    | undefined;
+  if (!user) {
+    res.status(404).json({ error: '用户不存在' });
+    return;
+  }
+  const body = (req.body || {}) as { quota?: number | null };
+  if (!('quota' in body)) {
+    res.status(400).json({ error: '缺少 quota；传数字设置专属上限，传 null 清除覆盖' });
+    return;
+  }
+  const { quota } = body;
+  try {
+    if (quota == null) {
+      clearUserCodeWikiQuota(userId);
+    } else if (!Number.isFinite(Number(quota))) {
+      res.status(400).json({ error: 'quota 须为数字，或传 null 清除覆盖' });
+      return;
+    } else {
+      setUserCodeWikiQuota(userId, Number(quota), req.user!.id);
+    }
+    res.json(getCodeWikiSettingsForAdmin());
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
   }
 });
 

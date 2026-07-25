@@ -29,6 +29,8 @@ const {
   aiSavingProvider,
   saveAiKey,
   clearAiKey,
+  setModelEnabledForUsers,
+  modelAccessSaving,
   ragSettings,
   siliconflowApiKey,
   embeddingModel,
@@ -38,6 +40,15 @@ const {
   saveRagSettings,
   clearRagKey,
   reindexRag,
+  codeWikiQuota,
+  codeWikiQuotaSaving,
+  saveCodeWikiQuota,
+  codeWikiUserFilter,
+  codeWikiUserSavingId,
+  codeWikiUserDraft,
+  filteredCodeWikiUsers,
+  saveCodeWikiUserQuota,
+  clearCodeWikiUserQuota,
   pageLookupId,
   pageLookup,
   pageLookupLoading,
@@ -231,6 +242,39 @@ const {
             </div>
           </form>
         </div>
+
+        <div v-if="aiSettings.models?.length" class="admin-ai-provider">
+          <h3 class="admin-ai-provider__title">普通用户可用模型</h3>
+          <p class="admin-hint">
+            关闭后普通用户在 AI 对话与 CodeWiki 中不可见、不可选；平台管理员始终可用。
+          </p>
+          <ul class="admin-model-access">
+            <li v-for="m in aiSettings.models" :key="m.id" class="admin-model-access__item">
+              <div class="admin-model-access__main">
+                <span class="admin-model-access__name">{{ m.label }}</span>
+                <span class="admin-model-access__meta">
+                  <code>{{ m.id }}</code>
+                  · {{ m.provider }}
+                  <template v-if="!m.configured"> · 未配置 Key</template>
+                </span>
+              </div>
+              <label class="admin-model-access__switch">
+                <input
+                  type="checkbox"
+                  :checked="m.enabledForUsers"
+                  :disabled="modelAccessSaving"
+                  @change="
+                    setModelEnabledForUsers(
+                      m.id,
+                      ($event.target as HTMLInputElement).checked
+                    )
+                  "
+                />
+                <span>{{ m.enabledForUsers ? '对用户开放' : '仅管理员' }}</span>
+              </label>
+            </li>
+          </ul>
+        </div>
       </section>
 
       <section v-if="ragSettings" class="admin-section iwiki-surface">
@@ -319,6 +363,83 @@ const {
             </SlButton>
           </div>
         </form>
+      </section>
+
+      <section class="admin-section iwiki-surface">
+        <h2 class="iwiki-section-label">CodeWiki 配额</h2>
+        <p class="admin-hint">
+          普通用户默认上限如下；平台管理员不受限制。可为单个用户单独设置上限。
+        </p>
+        <form class="admin-form" @submit.prevent="saveCodeWikiQuota">
+          <SlInput
+            :model-value="String(codeWikiQuota)"
+            label="默认每用户上限"
+            type="number"
+            @update:model-value="codeWikiQuota = Number($event) || 1"
+          />
+          <SlButton type="submit" size="sm" :disabled="codeWikiQuotaSaving">
+            {{ codeWikiQuotaSaving ? '保存中…' : '保存默认配额' }}
+          </SlButton>
+        </form>
+
+        <div class="admin-cw-users">
+          <div class="admin-cw-users__head">
+            <h3 class="admin-cw-users__title">按用户调整</h3>
+            <SlInput
+              v-model="codeWikiUserFilter"
+              placeholder="搜索姓名 / 邮箱"
+            />
+          </div>
+          <ul v-if="filteredCodeWikiUsers.length" class="admin-cw-users__list">
+            <li
+              v-for="u in filteredCodeWikiUsers"
+              :key="u.userId"
+              class="admin-cw-users__item"
+            >
+              <div class="admin-cw-users__main">
+                <span class="admin-cw-users__name">
+                  {{ u.name }}
+                  <span v-if="u.isAdmin" class="admin-cw-users__badge">管理员</span>
+                  <span v-else-if="u.hasOverride" class="admin-cw-users__badge admin-cw-users__badge--override">
+                    专属
+                  </span>
+                </span>
+                <span class="admin-cw-users__meta">
+                  已用 {{ u.used }}
+                  <template v-if="u.unlimited"> · 无限制</template>
+                  <template v-else> · 上限 {{ u.quota }}</template>
+                  <template v-if="u.email"> · {{ u.email }}</template>
+                </span>
+              </div>
+              <div v-if="!u.unlimited" class="admin-cw-users__edit">
+                <SlInput
+                  :model-value="codeWikiUserDraft[u.userId] ?? ''"
+                  type="number"
+                  class="admin-cw-users__input"
+                  @update:model-value="codeWikiUserDraft[u.userId] = String($event ?? '')"
+                />
+                <SlButton
+                  size="sm"
+                  :disabled="codeWikiUserSavingId === u.userId"
+                  @click="saveCodeWikiUserQuota(u.userId)"
+                >
+                  {{ codeWikiUserSavingId === u.userId ? '…' : '设为专属' }}
+                </SlButton>
+                <SlButton
+                  v-if="u.hasOverride"
+                  size="sm"
+                  variant="secondary"
+                  :disabled="codeWikiUserSavingId === u.userId"
+                  @click="clearCodeWikiUserQuota(u.userId)"
+                >
+                  恢复默认
+                </SlButton>
+              </div>
+              <span v-else class="admin-cw-users__unlimited">无需配额</span>
+            </li>
+          </ul>
+          <p v-else class="iwiki-empty">没有匹配的用户</p>
+        </div>
       </section>
 
       <section class="admin-section iwiki-surface">
@@ -509,6 +630,46 @@ const {
   font-size: 0.875rem;
   font-weight: 600;
 }
+.admin-model-access {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.admin-model-access__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 8px;
+}
+.admin-model-access__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.admin-model-access__name {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.admin-model-access__meta {
+  font-size: 0.75rem;
+  color: var(--iwiki-text-muted);
+}
+.admin-model-access__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  user-select: none;
+}
 .admin-ai-status--sub {
   margin-bottom: 0.625rem;
 }
@@ -572,6 +733,80 @@ const {
 }
 .admin-users__meta code {
   font-size: 0.6875rem;
+}
+.admin-cw-users {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--iwiki-border-subtle);
+}
+.admin-cw-users__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.admin-cw-users__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.admin-cw-users__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 22rem;
+  overflow: auto;
+}
+.admin-cw-users__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+}
+.admin-cw-users__main { min-width: 0; flex: 1; }
+.admin-cw-users__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.admin-cw-users__badge {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--iwiki-muted-fg);
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 0.25rem;
+  padding: 0.0625rem 0.375rem;
+}
+.admin-cw-users__badge--override {
+  color: #b45309;
+  border-color: #fcd34d;
+}
+.admin-cw-users__meta {
+  display: block;
+  margin-top: 0.125rem;
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+}
+.admin-cw-users__edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+.admin-cw-users__input {
+  width: 5.5rem;
+}
+.admin-cw-users__unlimited {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
 }
 .admin-form {
   display: flex;

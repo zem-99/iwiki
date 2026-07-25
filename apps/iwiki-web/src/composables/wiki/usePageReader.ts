@@ -1,4 +1,4 @@
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 
@@ -13,11 +13,30 @@ export function usePageReader() {
   const page = computed(() => wiki.getPage(pageId.value));
   const canView = computed(() => (page.value ? wiki.canViewPage(page.value) : false));
   const canEdit = computed(() => (page.value ? wiki.canEditPage(page.value) : false));
+  const resolving = ref(false);
 
   watch(
     pageId,
-    (id) => {
-      if (id && page.value && wiki.canViewPage(page.value)) {
+    async (id) => {
+      if (!id) return;
+      if (!wiki.getPage(id)) {
+        resolving.value = true;
+        try {
+          // 优先整表刷新，保证同空间侧栏树也齐全；失败再单页拉取
+          try {
+            await wiki.bootstrap();
+          } catch {
+            /* ignore */
+          }
+          if (!wiki.getPage(id)) {
+            await wiki.ensurePage(id);
+          }
+        } finally {
+          resolving.value = false;
+        }
+      }
+      const p = wiki.getPage(id);
+      if (p && wiki.canViewPage(p)) {
         wiki.recordPageView(id);
       }
     },
@@ -40,6 +59,7 @@ export function usePageReader() {
     page,
     canView,
     canEdit,
+    resolving,
     goSpaces,
     goEdit,
   };
