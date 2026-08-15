@@ -42,7 +42,37 @@ const {
   submitPublish,
 } = useWikiTreeContextMenu();
 
-const expanded = ref<Set<string>>(new Set());
+const EXPANDED_STORAGE_KEY = 'iwiki.tree.expanded';
+
+function loadExpanded(): Set<string> {
+  try {
+    const raw = localStorage.getItem(EXPANDED_STORAGE_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        return new Set(arr.filter((x): x is string => typeof x === 'string'));
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return new Set();
+}
+
+const expanded = ref<Set<string>>(loadExpanded());
+
+// 展开状态持久化：刷新后保持之前的展开层级
+watch(
+  expanded,
+  () => {
+    try {
+      localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...expanded.value]));
+    } catch {
+      /* ignore */
+    }
+  },
+  { deep: true }
+);
 
 const activePageId = computed(() => route.params.pageId as string | undefined);
 const activeSpaceId = computed(() => route.params.spaceId as string | undefined);
@@ -53,6 +83,13 @@ const focusSpaceId = computed(() =>
   route.name === 'space-catalog' ? (route.params.spaceId as string) : null
 );
 
+function rootSpaceIds(): string[] {
+  return [
+    wiki.getPersonalSpace()?.id,
+    ...wiki.getRootSharedSpaces().map((s) => s.id),
+  ].filter(Boolean) as string[];
+}
+
 watch(
   () => wiki.spaces.map((s) => s.id).join(','),
   () => {
@@ -61,10 +98,7 @@ watch(
       void ensureSpaceTree(focusSpaceId.value);
       return;
     }
-    const roots = [
-      wiki.getPersonalSpace()?.id,
-      ...wiki.getRootSharedSpaces().map((s) => s.id),
-    ].filter(Boolean) as string[];
+    const roots = rootSpaceIds();
     for (const id of roots) expanded.value.add(id);
 
     // 进站一次性预拉根空间整棵目录（子空间 + 文档元数据），避免侧栏出现「加载中…」
@@ -77,14 +111,24 @@ watch(focusSpaceId, (id) => {
   if (id) {
     expanded.value = new Set([id]);
     void ensureSpaceTree(id);
+  } else {
+    // 离开空间目录页时恢复根空间展开，避免整棵树被折叠
+    for (const r of rootSpaceIds()) expanded.value.add(r);
   }
 });
 
-// 进入文档/空间时，预拉当前空间整棵目录供侧栏渲染
+// 进入文档/空间时，预拉当前空间整棵目录供侧栏渲染，并后台预取正文加快打开
 watch(
   activeSpaceId,
   (id) => {
-    if (id) void ensureSpaceTree(id);
+    if (!id) return;
+    void ensureSpaceTree(id).then(() => {
+      const ids = wiki
+        .getPagesBySpace(id)
+        .filter((p) => wiki.canViewPage(p))
+        .map((p) => p.id);
+      void wiki.prefetchPageContent(ids);
+    });
   },
   { immediate: true }
 );
@@ -96,11 +140,10 @@ async function ensureSpaceTree(spaceId: string) {
 function buildOnePageNode(
   spaceId: string,
   isPersonal: boolean,
-  p: { id: string; title: string; editorId: string }
+  p: { id: string; title: string; editorId: string; parentId: string | null },
+  byParent: Map<string, { id: string; title: string; editorId: string; parentId: string | null }[]>
 ): BranchNode {
-  const childPages = wiki
-    .getPagesBySpace(spaceId)
-    .filter((c) => c.parentId === p.id && wiki.canViewPage(c));
+  const childPages = byParent.get(p.id) ?? [];
   const hasChildren = childPages.length > 0;
 
   return {
@@ -111,17 +154,21 @@ function buildOnePageNode(
     pageId: p.id,
     editorId: p.editorId,
     isPersonal,
-    children: hasChildren ? buildPageNodes(spaceId, isPersonal, p.id) : undefined,
+    children: hasChildren ? buildPageNodes(spaceId, isPersonal, p.id, byParent) : undefined,
   };
 }
 
-function buildPageNodes(spaceId: string, isPersonal: boolean, parentId: string | null): BranchNode[] {
-  const pages = wiki
-    .getPagesBySpace(spaceId)
-    .filter((p) => p.parentId === parentId && wiki.canViewPage(p))
-    .sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+function buildPageNodes(
+  spaceId: string,
+  isPersonal: boolean,
+  parentId: string | null,
+  byParent: Map<string, { id: string; title: string; editorId: string; parentId: string | null }[]>
+): BranchNode[] {
+  const pages = (byParent.get(parentId ?? '') ?? []).sort((a, b) =>
+    a.title.localeCompare(b.title, 'zh')
+  );
 
-  return pages.map((p) => buildOnePageNode(spaceId, isPersonal, p));
+  return pages.map((p) => buildOnePageNode(spaceId, isPersonal, p, byParent));
 }
 
 function buildSpaceNode(space: ReturnType<typeof wiki.getSpace>): BranchNode | null {
@@ -133,11 +180,21 @@ function buildSpaceNode(space: ReturnType<typeof wiki.getSpace>): BranchNode | n
     .map((child) => buildSpaceNode(child))
     .filter((n): n is BranchNode => Boolean(n));
 
-  const rootPageNodes = wiki
-    .getPagesBySpace(space.id)
-    .filter((p) => !p.parentId && wiki.canViewPage(p))
+  // 该空间可见文档按 parentId 分组一次，避免每个节点反复 filter（O(n²) → O(n)）
+  const spacePages = wiki.getPagesBySpace(space.id).filter((p) => wiki.canViewPage(p));
+  const byParent = new Map<
+    string,
+    { id: string; title: string; editorId: string; parentId: string | null }[]
+  >();
+  for (const p of spacePages) {
+    const key = p.parentId ?? '';
+    const list = byParent.get(key) ?? [];
+    list.push(p);
+    byParent.set(key, list);
+  }
+  const rootPageNodes = (byParent.get('') ?? [])
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
-    .map((p) => buildOnePageNode(space.id, Boolean(space.isPersonal), p));
+    .map((p) => buildOnePageNode(space.id, Boolean(space.isPersonal), p, byParent));
 
   const children = [...childSpaceNodes, ...rootPageNodes];
 

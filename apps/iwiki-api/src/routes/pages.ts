@@ -6,6 +6,7 @@ import {
   canCreateInSpace,
   canEditPage,
   canViewPage,
+  getAllowedUserIdsByPage,
   getGrantedPageIds,
   getSpaceRow,
   mapPage,
@@ -130,6 +131,73 @@ router.get('/recent', authMiddleware, (req, res) => {
     })
     .filter(Boolean);
   res.json({ records });
+});
+
+/**
+ * 批量取文档正文（仅返回当前用户可见的文档），供前端在目录加载后预取正文、加快打开速度。
+ * 单次上限 200 篇，避免超大 in 列表；可见成员一次性批量读出，无 N+1。
+ */
+router.post('/batch-content', authMiddleware, (req, res) => {
+  const userId = req.user!.id;
+  const raw = Array.isArray((req.body as { ids?: unknown })?.ids) ? (req.body as { ids: unknown[] }).ids : [];
+  const unique = [
+    ...new Set(raw.filter((x): x is string => typeof x === 'string' && Boolean(x))),
+  ].slice(0, 200);
+  if (!unique.length) {
+    res.json({ pages: [] });
+    return;
+  }
+
+  const granted = getGrantedPageIds(userId);
+  const placeholders = unique.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT id, space_id, title, content, visibility, editor_id, updated_at
+       FROM pages WHERE id IN (${placeholders})`
+    )
+    .all(...unique) as {
+    id: string;
+    space_id: string;
+    title: string;
+    content: string;
+    visibility: Visibility;
+    editor_id: string;
+    updated_at: string;
+  }[];
+
+  const allowedByPage = getAllowedUserIdsByPage();
+  const spaceCache = new Map<string, ReturnType<typeof mapSpace>>();
+  const out: { id: string; content: string; updatedAt: string }[] = [];
+
+  for (const row of rows) {
+    let space = spaceCache.get(row.space_id);
+    if (!space) {
+      const spaceRow = getSpaceRow(row.space_id);
+      if (!spaceRow) continue;
+      space = mapSpace(spaceRow);
+      spaceCache.set(row.space_id, space);
+    }
+    const page = {
+      id: row.id,
+      spaceId: row.space_id,
+      parentId: null as string | null,
+      title: row.title,
+      content: row.content,
+      updatedAt: row.updated_at,
+      editor: '',
+      editorId: row.editor_id,
+      visibility: row.visibility,
+      allowedUserIds: allowedByPage.get(row.id) ?? [],
+      editorUserIds: [] as string[],
+      editors: [] as { id: string; name: string }[],
+      viewCount: 0,
+    };
+    if (canViewPage(page, space, userId, granted)) {
+      out.push({ id: row.id, content: row.content, updatedAt: row.updated_at });
+    }
+  }
+
+  res.json({ pages: out });
 });
 
 router.get('/:pageId/meta', authMiddleware, (req, res) => {

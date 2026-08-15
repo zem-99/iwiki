@@ -125,6 +125,31 @@ export const useWikiStore = defineStore('wiki', () => {
   /** 已一次性加载整棵目录的空间 ID（子空间 + 文档元数据，无正文） */
   const spaceTreesLoaded = ref<Set<string>>(new Set());
   const spaceTreeLoading = ref<Set<string>>(new Set());
+  /** 已发起/已完成的正文预取集合，避免并发重复请求 */
+  const prefetched = new Set<string>();
+
+  /** 空间 → 文档 索引，避免目录树递归时反复 filter（O(n²) → O(n)） */
+  const pagesBySpace = computed(() => {
+    const m = new Map<string, WikiPage[]>();
+    for (const p of pages.value) {
+      const list = m.get(p.spaceId);
+      if (list) list.push(p);
+      else m.set(p.spaceId, [p]);
+    }
+    return m;
+  });
+
+  /** 父空间 → 子空间 索引 */
+  const spacesByParent = computed(() => {
+    const m = new Map<string, WikiSpace[]>();
+    for (const s of spaces.value) {
+      const key = s.parentId ?? '';
+      const list = m.get(key);
+      if (list) list.push(s);
+      else m.set(key, [s]);
+    }
+    return m;
+  });
 
   function catalogKey(spaceId: string, parentPageId: string | null = null) {
     return `${spaceId}::${parentPageId ?? ''}`;
@@ -149,6 +174,7 @@ export const useWikiStore = defineStore('wiki', () => {
     catalogLoading.value = new Set();
     spaceTreesLoaded.value = new Set();
     spaceTreeLoading.value = new Set();
+    prefetched.clear();
   }
 
   async function bootstrap() {
@@ -199,7 +225,7 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function getPagesBySpace(spaceId: string) {
-    return pages.value.filter((p) => p.spaceId === spaceId);
+    return pagesBySpace.value.get(spaceId) ?? [];
   }
 
   /** 递归收集空间及其全部子空间 ID（仅含当前用户可见的子空间） */
@@ -252,7 +278,7 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function getChildSpaces(parentId: string) {
-    return spaces.value.filter((s) => s.parentId === parentId && wikiCanViewSpace(s));
+    return (spacesByParent.value.get(parentId) ?? []).filter((s) => wikiCanViewSpace(s));
   }
 
   function canCreateSubSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
@@ -519,7 +545,12 @@ export const useWikiStore = defineStore('wiki', () => {
         const existing = getPage(p.id);
         upsertPage(existing?.content ? { ...p, content: existing.content } : p);
       }
-      spaceTreesLoaded.value = new Set(spaceTreesLoaded.value).add(spaceId);
+      // 整棵子树已一次性拉取，标记请求空间及其全部后代子空间为已加载，
+      // 避免展开子空间时再次触发 GET /spaces/:id/tree 造成卡顿
+      const loaded = new Set(spaceTreesLoaded.value);
+      loaded.add(spaceId);
+      for (const s of res.childSpaces) loaded.add(s.id);
+      spaceTreesLoaded.value = loaded;
     } finally {
       const next = new Set(spaceTreeLoading.value);
       next.delete(spaceId);
@@ -581,6 +612,37 @@ export const useWikiStore = defineStore('wiki', () => {
       return page;
     } catch {
       return existing;
+    }
+  }
+
+  /** 后台预取正文：目录加载后批量拉取缺失正文，命中 store/IndexedDB，打开时即时显示 */
+  async function prefetchPageContent(pageIds: string[]) {
+    const missing = [
+      ...new Set(pageIds.filter((id) => !prefetched.has(id) && getPage(id) && !getPage(id)!.content)),
+    ];
+    if (!missing.length) return;
+    for (const id of missing) prefetched.add(id);
+    try {
+      const { pages: loaded } = await api.getPagesContent(missing);
+      // 原地写 content，不替换数组引用：目录树只读 title/parentId/editorId 等元数据，
+      // 不依赖 content，因此不会触发目录重建，预取回来不会让页面卡顿
+      for (const l of loaded) {
+        const p = getPage(l.id);
+        if (p && l.content) {
+          p.content = l.content;
+          p.updatedAt = l.updatedAt;
+        }
+      }
+      for (const l of loaded) {
+        if (l.content) {
+          void import('@/services/page-content-cache').then(({ putCachedPageContent }) =>
+            putCachedPageContent({ id: l.id, content: l.content, updatedAt: l.updatedAt })
+          );
+        }
+      }
+    } catch {
+      // 预取失败静默：移除标记，打开时仍会走单页拉取
+      for (const id of missing) prefetched.delete(id);
     }
   }
 
@@ -873,6 +935,7 @@ export const useWikiStore = defineStore('wiki', () => {
     getPage,
     ensurePage,
     loadPageContent,
+    prefetchPageContent,
     checkPageVersion,
     loadSpaceCatalog,
     loadSpaceTree,

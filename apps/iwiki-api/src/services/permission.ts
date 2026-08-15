@@ -112,6 +112,53 @@ export function mapPage(row: {
   };
 }
 
+/** 目录树专用轻量映射：不加载正文，也不做 editor 名称等 N+1 查询（allowedUserIds 由调用方批量传入） */
+export function mapPageTreeMeta(
+  row: {
+    id: string;
+    space_id: string;
+    parent_id: string | null;
+    title: string;
+    editor_id: string;
+    visibility: Visibility;
+    updated_at: string;
+    editor_mode?: string | null;
+  },
+  allowedUserIds: string[]
+): Page {
+  return {
+    id: row.id,
+    spaceId: row.space_id,
+    parentId: row.parent_id,
+    title: row.title,
+    content: '',
+    updatedAt: row.updated_at,
+    editor: '',
+    editorId: row.editor_id,
+    visibility: row.visibility,
+    allowedUserIds,
+    editorUserIds: [],
+    editors: [],
+    viewCount: 0,
+    editorMode: row.editor_mode === 'markdown' ? 'markdown' : 'rich',
+  };
+}
+
+/** 一次性读取全部页面可见成员，避免目录树逐页 N+1 查询 */
+export function getAllowedUserIdsByPage(): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  const rows = db.prepare('SELECT page_id, user_id FROM page_allowed_users').all() as {
+    page_id: string;
+    user_id: string;
+  }[];
+  for (const r of rows) {
+    const list = map.get(r.page_id) ?? [];
+    list.push(r.user_id);
+    map.set(r.page_id, list);
+  }
+  return map;
+}
+
 export function getGrantedPageIds(userId: string): string[] {
   return (
     db.prepare('SELECT page_id FROM access_grants WHERE user_id = ?').all(userId) as {

@@ -157,6 +157,13 @@ export const api = {
     );
   },
 
+  getPagesContent(ids: string[]) {
+    return request<{ pages: { id: string; content: string; updatedAt: string }[] }>(
+      '/pages/batch-content',
+      { method: 'POST', body: JSON.stringify({ ids }) }
+    );
+  },
+
   getPageMeta(pageId: string) {
     return request<{
       page: {

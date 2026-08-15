@@ -9,9 +9,11 @@ import {
   canManageSpace,
   canViewPage,
   canViewSpace,
+  getAllowedUserIdsByPage,
   getGrantedPageIds,
   getSpaceRow,
   mapPage,
+  mapPageTreeMeta,
   mapSpace,
   setAllowedUsers,
   withCreatorAllowed,
@@ -165,12 +167,19 @@ router.get('/:spaceId/tree', authMiddleware, (req, res) => {
     [space.id, space],
   ]);
 
-  const pageRows = db.prepare('SELECT * FROM pages').all() as Parameters<typeof mapPage>[0][];
+  // 轻量取整库页面元数据（不加载正文 content，避免大字段拖慢进站），
+  // 可见成员一次性批量读出，避免逐页 N+1 查询导致目录加载卡顿
+  const pageRows = db
+    .prepare(
+      'SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode FROM pages'
+    )
+    .all() as Parameters<typeof mapPageTreeMeta>[0][];
+  const allowedByPage = getAllowedUserIdsByPage();
   const pages = pageRows
     .filter((row) => spaceIds.has(row.space_id))
-    .map(mapPage)
+    .map((row) => mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []))
     .filter((p) => canViewPage(p, spaceById.get(p.spaceId)!, userId, granted))
-    .map((p) => ({ ...p, content: '', kind: 'page' as const }))
+    .map((p) => ({ ...p, kind: 'page' as const }))
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'));
 
   // 结果确定化：子空间按名称排序，避免依赖 DB 插入顺序导致刷新顺序变化

@@ -170,6 +170,9 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
 }
 .tree-branch__item {
   margin: 0;
+  /* 长列表滚动性能：让浏览器跳过视口外条目的布局/绘制 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2rem;
 }
 .tree-branch__row {
   display: flex;
