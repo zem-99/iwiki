@@ -3,6 +3,8 @@ import { useRouter } from 'vue-router';
 import {
   api,
   type AdminUser,
+  type AiApiFormat,
+  type AiCustomEndpointInput,
   type AiProviderId,
   type AiSettingsStatus,
   type CodeWikiGitCredentialStatus,
@@ -37,6 +39,16 @@ function flattenSpaceTree(nodes: AdminSpaceTreeNode[], depth = 0): FlatAdminSpac
   return rows;
 }
 
+function emptyCustomEndpointForm(): AiCustomEndpointInput & { apiKey: string } {
+  return {
+    label: '',
+    baseUrl: '',
+    apiKey: '',
+    model: '',
+    format: 'openai',
+  };
+}
+
 export function useAdminSettings() {
   const router = useRouter();
   const wiki = useWikiStore();
@@ -56,8 +68,38 @@ export function useAdminSettings() {
   const rerankModel = ref('');
   const aiSavingProvider = ref<AiProviderId | null>(null);
   const modelAccessSaving = ref(false);
+  const customEndpointForm = ref(emptyCustomEndpointForm());
+  const editingCustomEndpointId = ref<string | null>(null);
+  const customEndpointSaving = ref(false);
+  const customEndpointDeletingId = ref<string | null>(null);
   const ragSaving = ref(false);
   const ragReindexLoading = ref(false);
+  const ragReindexJob = ref<{
+    id: string;
+    status: 'queued' | 'running' | 'done' | 'failed';
+    totalPages: number;
+    donePages: number;
+    chunks: number;
+    percent: number;
+    currentTitle: string | null;
+    error: string | null;
+  } | null>(null);
+  let ragPollTimer: ReturnType<typeof setInterval> | null = null;
+
+  const concurrency = ref<{
+    maxConcurrent: number;
+    inFlight: number;
+    queued: number;
+    envLocked: boolean;
+  } | null>(null);
+  const concurrencyDraft = ref(32);
+  const concurrencySaving = ref(false);
+
+  const userPage = ref(1);
+  const userPageSize = ref(30);
+  const userTotal = ref(0);
+  const userQuery = ref('');
+  const usersLoading = ref(false);
   const codeWikiQuota = ref(10);
   const codeWikiQuotaSaving = ref(false);
   const codeWikiUsers = ref<CodeWikiUserQuota[]>([]);
@@ -139,22 +181,39 @@ export function useAdminSettings() {
     return userNameById.value.get(space.ownerId) ?? space.ownerId;
   }
 
+  async function loadRegisteredUsers(opts?: { page?: number; q?: string }) {
+    if (opts?.page != null) userPage.value = opts.page;
+    if (opts?.q != null) userQuery.value = opts.q;
+    usersLoading.value = true;
+    try {
+      const offset = (userPage.value - 1) * userPageSize.value;
+      const res = await api.listAdminUsers({
+        q: userQuery.value,
+        limit: userPageSize.value,
+        offset,
+      });
+      registeredUsers.value = res.users;
+      userTotal.value = res.total;
+    } finally {
+      usersLoading.value = false;
+    }
+  }
+
   async function refresh() {
     loading.value = true;
     error.value = null;
     try {
-      const [adminRes, orgRes, aiRes, usersRes, ragRes, cwRes] = await Promise.all([
+      const [adminRes, orgRes, aiRes, ragRes, cwRes, concRes] = await Promise.all([
         api.listPlatformAdmins(),
         api.getAdminOrg(),
         api.getAdminAiSettings(),
-        api.listAdminUsers(),
         api.getAdminRagSettings(),
         api.getAdminCodeWikiSettings(),
+        api.getAdminConcurrency().catch(() => null),
       ]);
       admins.value = adminRes.admins;
       personalSpaces.value = orgRes.personalSpaces;
       sharedSpaces.value = orgRes.sharedSpaces;
-      registeredUsers.value = usersRes.users;
       aiSettings.value = aiRes;
       ragSettings.value = ragRes;
       embeddingModel.value = ragRes.embeddingModel;
@@ -162,7 +221,16 @@ export function useAdminSettings() {
       codeWikiQuota.value = cwRes.defaultQuota;
       applyCodeWikiUsers(cwRes.users || []);
       codeWikiGitCred.value = cwRes.gitCredentials?.gitee ?? null;
-      await wiki.bootstrap();
+      if (concRes) {
+        concurrency.value = concRes;
+        concurrencyDraft.value = concRes.maxConcurrent;
+      }
+      await Promise.all([loadRegisteredUsers({ page: 1 }), wiki.bootstrap()]);
+      const active = await api.getAdminRagReindexStatus().catch(() => ({ job: null }));
+      if (active.job && (active.job.status === 'queued' || active.job.status === 'running')) {
+        ragReindexJob.value = active.job;
+        startRagPoll(active.job.id);
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : '加载失败';
     } finally {
@@ -298,6 +366,83 @@ export function useAdminSettings() {
     }
   }
 
+  function resetCustomEndpointForm() {
+    editingCustomEndpointId.value = null;
+    customEndpointForm.value = emptyCustomEndpointForm();
+  }
+
+  function startEditCustomEndpoint(id: string) {
+    const item = aiSettings.value?.customEndpoints?.find((ep) => ep.id === id);
+    if (!item) return;
+    editingCustomEndpointId.value = id;
+    customEndpointForm.value = {
+      label: item.label,
+      baseUrl: item.baseUrl,
+      apiKey: '',
+      model: item.model,
+      format: item.format,
+    };
+  }
+
+  function onCustomFormatChange(format: AiApiFormat) {
+    customEndpointForm.value.format = format;
+    if (format === 'vllm' && !customEndpointForm.value.baseUrl.trim()) {
+      customEndpointForm.value.baseUrl = 'http://127.0.0.1:8000/v1';
+    }
+  }
+
+  async function saveCustomEndpoint() {
+    const form = customEndpointForm.value;
+    if (!form.label.trim() || !form.baseUrl.trim() || !form.model.trim()) {
+      error.value = '请填写显示名称、Base URL 与 Model';
+      return;
+    }
+    if (form.format === 'openai' && !editingCustomEndpointId.value && !form.apiKey.trim()) {
+      error.value = 'OpenAI 兼容格式需要填写 API Key';
+      return;
+    }
+    customEndpointSaving.value = true;
+    error.value = null;
+    try {
+      const payload: AiCustomEndpointInput = {
+        label: form.label.trim(),
+        baseUrl: form.baseUrl.trim(),
+        model: form.model.trim(),
+        format: form.format,
+        apiKey: form.apiKey.trim() || undefined,
+      };
+      if (editingCustomEndpointId.value) {
+        aiSettings.value = await api.updateAdminAiCustomEndpoint(
+          editingCustomEndpointId.value,
+          payload
+        );
+      } else {
+        aiSettings.value = await api.createAdminAiCustomEndpoint(payload);
+      }
+      resetCustomEndpointForm();
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存自定义 AI 配置失败';
+    } finally {
+      customEndpointSaving.value = false;
+    }
+  }
+
+  async function deleteCustomEndpoint(id: string) {
+    const item = aiSettings.value?.customEndpoints?.find((ep) => ep.id === id);
+    if (!item) return;
+    if (!confirm(`确定删除自定义配置「${item.label}」？`)) return;
+    customEndpointDeletingId.value = id;
+    error.value = null;
+    try {
+      aiSettings.value = await api.deleteAdminAiCustomEndpoint(id);
+      if (editingCustomEndpointId.value === id) resetCustomEndpointForm();
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '删除失败';
+    } finally {
+      customEndpointDeletingId.value = null;
+    }
+  }
+
   async function saveRagSettings() {
     ragSaving.value = true;
     error.value = null;
@@ -332,18 +477,58 @@ export function useAdminSettings() {
   }
 
   async function reindexRag() {
-    if (!confirm('将重建全部文档的向量索引，可能需要数分钟。继续？')) return;
+    if (!confirm('将在后台重建全部文档的向量索引，可在本页查看进度。继续？')) return;
     ragReindexLoading.value = true;
     error.value = null;
     try {
       const res = await api.reindexAdminRag();
-      ragSettings.value = res;
-      embeddingModel.value = res.embeddingModel;
-      rerankModel.value = res.rerankModel;
+      ragReindexJob.value = res.job;
+      startRagPoll(res.job.id);
     } catch (e) {
       error.value = e instanceof Error ? e.message : '重建索引失败';
-    } finally {
       ragReindexLoading.value = false;
+    }
+  }
+
+  function stopRagPoll() {
+    if (ragPollTimer) {
+      clearInterval(ragPollTimer);
+      ragPollTimer = null;
+    }
+    ragReindexLoading.value = false;
+  }
+
+  function startRagPoll(jobId: string) {
+    stopRagPoll();
+    ragReindexLoading.value = true;
+    ragPollTimer = setInterval(async () => {
+      try {
+        const res = await api.getAdminRagReindexJob(jobId);
+        ragReindexJob.value = res.job;
+        if (res.job.status === 'done' || res.job.status === 'failed') {
+          stopRagPoll();
+          if (res.job.status === 'done') {
+            ragSettings.value = await api.getAdminRagSettings();
+          } else if (res.job.error) {
+            error.value = res.job.error;
+          }
+        }
+      } catch {
+        /* ignore transient */
+      }
+    }, 1200);
+  }
+
+  async function saveConcurrency() {
+    concurrencySaving.value = true;
+    error.value = null;
+    try {
+      concurrency.value = await api.saveAdminConcurrency(Number(concurrencyDraft.value));
+      concurrencyDraft.value = concurrency.value.maxConcurrent;
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存并发上限失败';
+    } finally {
+      concurrencySaving.value = false;
     }
   }
 
@@ -509,6 +694,17 @@ export function useAdminSettings() {
     aiSavingProvider,
     ragSaving,
     ragReindexLoading,
+    ragReindexJob,
+    concurrency,
+    concurrencyDraft,
+    concurrencySaving,
+    saveConcurrency,
+    userPage,
+    userPageSize,
+    userTotal,
+    userQuery,
+    usersLoading,
+    loadRegisteredUsers,
     codeWikiQuota,
     codeWikiQuotaSaving,
     codeWikiUsers,
@@ -544,6 +740,15 @@ export function useAdminSettings() {
     clearAiKey,
     setModelEnabledForUsers,
     modelAccessSaving,
+    customEndpointForm,
+    editingCustomEndpointId,
+    customEndpointSaving,
+    customEndpointDeletingId,
+    onCustomFormatChange,
+    startEditCustomEndpoint,
+    resetCustomEndpointForm,
+    saveCustomEndpoint,
+    deleteCustomEndpoint,
     saveRagSettings,
     clearRagKey,
     reindexRag,

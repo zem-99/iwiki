@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useWikiStore, type PageVisibility } from '@/stores/wiki';
+import { useWikiStore, type PageVisibility, type EditorMode } from '@/stores/wiki';
 import { MARKDOWN_TEMPLATES } from '@/constants/markdown-templates';
 import { formatDraftTime } from '@/utils/format';
 import { saveConflictSession } from '@/utils/conflict-session';
@@ -21,6 +21,7 @@ export function usePageEditor() {
 
   const title = ref('');
   const content = ref('');
+  const editorMode = ref<EditorMode>('rich');
   const visibility = ref<PageVisibility>('public');
   const editorMembers = ref<{ id: string; name: string }[]>([]);
   const viewerMembers = ref<{ id: string; name: string }[]>([]);
@@ -32,6 +33,7 @@ export function usePageEditor() {
   const baseRevNo = ref(0);
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
+  let editorReady = false;
 
   function nameForUser(id: string): string {
     const fromEditors = page.value?.editors?.find((u) => u.id === id)?.name;
@@ -50,8 +52,22 @@ export function usePageEditor() {
     return editorMembers.value.map((u) => u.id).filter((id) => id !== creatorId.value);
   }
 
+  /**
+   * 编辑模式在创建时二选一，此后锁定不可再切换。
+   * 富文本（doc）与 Markdown 的渲染并不兼容，二者不能混用；这里只认创建时写入的 editorMode。
+   */
+  function resolveEditorMode(p: { editorMode?: EditorMode }): EditorMode {
+    if (p.editorMode === 'markdown' || p.editorMode === 'rich') return p.editorMode;
+    return 'rich';
+  }
+
   async function loadEditor() {
-    const p = page.value;
+    editorReady = false;
+    if (!pageId.value) return;
+    if (!wiki.getPage(pageId.value)) {
+      await wiki.ensurePage(pageId.value);
+    }
+    const p = wiki.getPage(pageId.value);
     if (!p) return;
 
     try {
@@ -66,6 +82,7 @@ export function usePageEditor() {
       visibility.value = p.visibility;
       baseRevNo.value = 0;
     }
+    editorMode.value = resolveEditorMode({ editorMode: p.editorMode });
     viewerMembers.value = toMembers(p.allowedUserIds.filter((id) => id !== p.editorId));
     editorMembers.value = toMembers([p.editorId, ...(p.editorUserIds ?? [])]);
 
@@ -102,6 +119,7 @@ export function usePageEditor() {
 
     published.value = false;
     activeTemplateId.value = null;
+    editorReady = true;
   }
 
   function applyTemplate(templateId: string) {
@@ -122,6 +140,7 @@ export function usePageEditor() {
         visibility: visibility.value,
         allowedUserIds: parseAllowedIds(),
         editorUserIds: editorMemberIds(),
+        editorMode: editorMode.value,
       }
     );
 
@@ -148,58 +167,47 @@ export function usePageEditor() {
     return 'ok';
   }
 
+  async function persistDraft() {
+    const { updatedAt } = await wiki.saveDraft(
+      pageId.value,
+      title.value,
+      content.value,
+      visibility.value,
+      parseAllowedIds()
+    );
+    draftSavedAt.value = updatedAt;
+    hasDraft.value = true;
+  }
+
+  /** 暂存：仅保存本地草稿，不提交正文/不改版本号（发布才提交正文） */
   async function saveDraftNow() {
-    const status = await collabSave();
-    if (status === 'ok') {
-      await wiki.saveDraft(
-        pageId.value,
-        title.value,
-        content.value,
-        visibility.value,
-        parseAllowedIds()
-      );
+    try {
+      await persistDraft();
+    } catch {
+      /* ignore */
     }
   }
 
   function scheduleDraftSave() {
+    if (!editorReady) return;
     if (draftTimer) clearTimeout(draftTimer);
     draftTimer = setTimeout(async () => {
       try {
-        const { updatedAt } = await wiki.saveDraft(
-          pageId.value,
-          title.value,
-          content.value,
-          visibility.value,
-          parseAllowedIds()
-        );
-        draftSavedAt.value = updatedAt;
-        hasDraft.value = true;
+        await persistDraft();
       } catch {
         /* ignore autosave errors */
       }
     }, 800);
   }
 
+  /** 发布：保存正式版并跳转到阅读页（发布并查看） */
   async function publish() {
     const status = await collabSave();
     if (status === 'conflict') return;
 
     published.value = true;
-    if (isNew.value) {
-      await router.replace({
-        name: 'page-edit',
-        params: { spaceId: spaceId.value, pageId: pageId.value },
-      });
-    }
-    setTimeout(() => {
-      published.value = false;
-    }, 2000);
-  }
-
-  async function publishAndBack() {
-    await publish();
     if (!route.name?.toString().includes('conflict')) {
-      router.push({ name: 'page', params: { spaceId: spaceId.value, pageId: pageId.value } });
+      await router.push({ name: 'page', params: { spaceId: spaceId.value, pageId: pageId.value } });
     }
   }
 
@@ -230,6 +238,7 @@ export function usePageEditor() {
     isNew,
     title,
     content,
+    editorMode,
     visibility,
     editorMembers,
     viewerMembers,
@@ -245,7 +254,6 @@ export function usePageEditor() {
     applyTemplate,
     saveDraftNow,
     publish,
-    publishAndBack,
     goBack,
     goToReader,
   };

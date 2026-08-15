@@ -17,6 +17,16 @@ export function useWikiTreeContextMenu() {
   const showCreateSpace = ref(false);
   const newSpaceName = ref('');
   const createSpaceParentId = ref<string | null>(null);
+  /** 无 parent = 管理员新建顶级共享空间 */
+  const createSpaceAsRoot = ref(false);
+
+  const showRenameSpace = ref(false);
+  const renameSpaceId = ref('');
+  const renameSpaceName = ref('');
+
+  const showRenamePage = ref(false);
+  const renamePageId = ref('');
+  const renamePageTitle = ref('');
 
   const showPublish = ref(false);
   const publishPageId = ref('');
@@ -27,6 +37,7 @@ export function useWikiTreeContextMenu() {
   const sharedSpaces = computed(() => wiki.getSharedSpaces());
 
   const createSpaceParentLabel = computed(() => {
+    if (createSpaceAsRoot.value) return '';
     if (!createSpaceParentId.value) return '';
     return wiki.getSpace(createSpaceParentId.value)?.name ?? '';
   });
@@ -35,6 +46,9 @@ export function useWikiTreeContextMenu() {
     const items: TreeContextMenuItem[] = [];
 
     if (t.kind === 'root') {
+      if (wiki.isPlatformAdmin) {
+        items.push({ id: 'create-root-space', label: '新建共享空间' });
+      }
       return items;
     }
 
@@ -43,11 +57,20 @@ export function useWikiTreeContextMenu() {
       if (!space) return items;
 
       if (wiki.canViewSpace(space)) {
-        items.push({ id: 'create-page', label: '新建文档' });
+        items.push({ id: 'create-page-rich', label: '新建富文本文档' });
+        items.push({ id: 'create-page-md', label: '新建 Markdown 文档' });
       }
 
       if (wiki.canCreateSubSpace(space)) {
         items.push({ id: 'create-sub-space', label: '新建子空间' });
+      }
+
+      if (wiki.canManageSpace(space)) {
+        items.push({ id: 'rename-space', label: '重命名' });
+      }
+
+      if (wiki.canDeleteSpace(space)) {
+        items.push({ id: 'delete-space', label: '删除空间', danger: true });
       }
       return items;
     }
@@ -57,6 +80,10 @@ export function useWikiTreeContextMenu() {
       if (!page) return items;
 
       items.push({ id: 'open-page', label: '打开' });
+
+      if (wiki.canEditPage(page)) {
+        items.push({ id: 'rename-page', label: '重命名' });
+      }
 
       if (t.isPersonal && page.editorId === wiki.currentUser.id) {
         items.push({ id: 'publish-page', label: '发布到空间…' });
@@ -87,12 +114,25 @@ export function useWikiTreeContextMenu() {
     target.value = null;
   }
 
-  async function createPageInSpace(spaceId: string, parentId: string | null = null) {
-    const pageId = await wiki.createPage(spaceId, '未命名文档', parentId);
+  async function createPageInSpace(
+    spaceId: string,
+    parentId: string | null = null,
+    editorMode: 'rich' | 'markdown' = 'rich'
+  ) {
+    const pageId = await wiki.createPage(
+      spaceId,
+      '未命名文档',
+      parentId,
+      undefined,
+      [],
+      '',
+      [],
+      editorMode
+    );
     await router.push({
       name: 'page-edit',
       params: { spaceId, pageId },
-      query: { new: '1' },
+      query: { new: '1', mode: editorMode },
     });
   }
 
@@ -109,18 +149,57 @@ export function useWikiTreeContextMenu() {
       return;
     }
 
+    if (id === 'rename-space' && t?.spaceId) {
+      const space = wiki.getSpace(t.spaceId);
+      if (!space || !wiki.canManageSpace(space)) return;
+      renameSpaceId.value = space.id;
+      renameSpaceName.value = space.name;
+      closeMenu();
+      showRenameSpace.value = true;
+      return;
+    }
+
+    if (id === 'rename-page' && t?.pageId) {
+      const page = wiki.getPage(t.pageId);
+      if (!page || !wiki.canEditPage(page)) return;
+      renamePageId.value = page.id;
+      renamePageTitle.value = page.title;
+      closeMenu();
+      showRenamePage.value = true;
+      return;
+    }
+
     closeMenu();
     if (!t) return;
 
+    if (id === 'create-root-space') {
+      createSpaceAsRoot.value = true;
+      createSpaceParentId.value = null;
+      newSpaceName.value = '';
+      showCreateSpace.value = true;
+      return;
+    }
+
     if (id === 'create-sub-space' && t.spaceId) {
+      createSpaceAsRoot.value = false;
       createSpaceParentId.value = t.spaceId;
       newSpaceName.value = '';
       showCreateSpace.value = true;
       return;
     }
 
+    if (id === 'create-page-rich' && t.spaceId) {
+      await createPageInSpace(t.spaceId, null, 'rich');
+      return;
+    }
+
+    if (id === 'create-page-md' && t.spaceId) {
+      await createPageInSpace(t.spaceId, null, 'markdown');
+      return;
+    }
+
     if (id === 'create-page' && t.spaceId) {
-      await createPageInSpace(t.spaceId);
+      await createPageInSpace(t.spaceId, null, 'rich');
       return;
     }
 
@@ -129,12 +208,27 @@ export function useWikiTreeContextMenu() {
       return;
     }
 
+    if (id === 'delete-space' && t.spaceId) {
+      const space = wiki.getSpace(t.spaceId);
+      if (!space || !wiki.canDeleteSpace(space)) return;
+      if (!confirm(`确定删除空间「${space.name}」？需先清空其下子空间与文档。`)) return;
+      try {
+        await wiki.deleteSpace(t.spaceId);
+      } catch (e) {
+        window.alert(e instanceof Error ? e.message : '删除失败');
+        return;
+      }
+      const route = router.currentRoute.value;
+      if (route.params.spaceId === t.spaceId) {
+        await router.push({ name: 'spaces' });
+      }
+      return;
+    }
+
     if (id === 'delete-page' && t.pageId) {
       const page = wiki.getPage(t.pageId);
       if (!page || !wiki.canDeletePage(page)) return;
-      const hasChildren = wiki
-        .getPagesBySpace(page.spaceId)
-        .some((p) => p.parentId === page.id);
+      const hasChildren = wiki.getPagesBySpace(page.spaceId).some((p) => p.parentId === page.id);
       const suffix = hasChildren ? '（含子文档）' : '';
       if (!confirm(`确定删除「${page.title}」${suffix}？`)) return;
       try {
@@ -156,14 +250,48 @@ export function useWikiTreeContextMenu() {
 
   async function submitCreateSpace() {
     const name = newSpaceName.value.trim();
-    if (!name || !createSpaceParentId.value) return;
-    const parent = wiki.getSpace(createSpaceParentId.value);
-    if (!parent || !wiki.canCreateSubSpace(parent)) return;
+    if (!name) return;
 
-    await wiki.createSpace(name, '', createSpaceParentId.value);
+    if (createSpaceAsRoot.value) {
+      if (!wiki.isPlatformAdmin) return;
+      await wiki.createSpace(name, '');
+    } else {
+      if (!createSpaceParentId.value) return;
+      const parent = wiki.getSpace(createSpaceParentId.value);
+      if (!parent || !wiki.canCreateSubSpace(parent)) return;
+      await wiki.createSpace(name, '', createSpaceParentId.value);
+    }
+
     showCreateSpace.value = false;
     newSpaceName.value = '';
     createSpaceParentId.value = null;
+    createSpaceAsRoot.value = false;
+  }
+
+  async function submitRenameSpace() {
+    const name = renameSpaceName.value.trim();
+    if (!name || !renameSpaceId.value) return;
+    try {
+      await wiki.updateSpace(renameSpaceId.value, { name });
+      showRenameSpace.value = false;
+      renameSpaceId.value = '';
+      renameSpaceName.value = '';
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '重命名失败');
+    }
+  }
+
+  async function submitRenamePage() {
+    const title = renamePageTitle.value.trim();
+    if (!title || !renamePageId.value) return;
+    try {
+      await wiki.renamePage(renamePageId.value, title);
+      showRenamePage.value = false;
+      renamePageId.value = '';
+      renamePageTitle.value = '';
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '重命名失败');
+    }
   }
 
   async function submitPublish() {
@@ -195,7 +323,14 @@ export function useWikiTreeContextMenu() {
     showCreateSpace,
     newSpaceName,
     createSpaceParentLabel,
+    createSpaceAsRoot,
     submitCreateSpace,
+    showRenameSpace,
+    renameSpaceName,
+    submitRenameSpace,
+    showRenamePage,
+    renamePageTitle,
+    submitRenamePage,
     showPublish,
     publishTargetSpaceId,
     publishVisibility,

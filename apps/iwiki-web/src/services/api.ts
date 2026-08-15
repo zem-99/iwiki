@@ -157,6 +157,18 @@ export const api = {
     );
   },
 
+  getPageMeta(pageId: string) {
+    return request<{
+      page: {
+        id: string;
+        spaceId: string;
+        title: string;
+        updatedAt: string;
+        visibility: import('@/stores/wiki').PageVisibility;
+      };
+    }>(`/pages/${pageId}/meta`);
+  },
+
   recordView(pageId: string) {
     return request<{ ok: boolean; viewCount: number }>(`/pages/${pageId}/view`, { method: 'POST' });
   },
@@ -194,6 +206,54 @@ export const api = {
     });
   },
 
+  getSpaceCatalog(
+    spaceId: string,
+    opts?: { limit?: number; offset?: number; parentPageId?: string | null }
+  ) {
+    const q = new URLSearchParams();
+    if (opts?.limit != null) q.set('limit', String(opts.limit));
+    if (opts?.offset != null) q.set('offset', String(opts.offset));
+    if (opts?.parentPageId) q.set('parentPageId', opts.parentPageId);
+    const qs = q.toString();
+    return request<{
+      space: import('@/stores/wiki').WikiSpace;
+      childSpaces: import('@/stores/wiki').WikiSpace[];
+      pages: import('@/stores/wiki').WikiPage[];
+      parentPageId: string | null;
+      total: number;
+      limit: number;
+      offset: number;
+      hasMore: boolean;
+    }>(`/spaces/${encodeURIComponent(spaceId)}/catalog${qs ? `?${qs}` : ''}`);
+  },
+
+  getSpaceTree(spaceId: string) {
+    return request<{
+      space: import('@/stores/wiki').WikiSpace;
+      childSpaces: (import('@/stores/wiki').WikiSpace & { kind: 'space' })[];
+      pages: (import('@/stores/wiki').WikiPage & { kind: 'page' })[];
+    }>(`/spaces/${encodeURIComponent(spaceId)}/tree`);
+  },
+
+  updateSpace(
+    spaceId: string,
+    data: { name?: string; description?: string }
+  ) {
+    return request<{ space: import('@/stores/wiki').WikiSpace }>(
+      `/spaces/${encodeURIComponent(spaceId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  deleteSpace(spaceId: string) {
+    return request<{ ok: boolean }>(`/spaces/${encodeURIComponent(spaceId)}`, {
+      method: 'DELETE',
+    });
+  },
+
   createPage(body: {
     spaceId: string;
     title: string;
@@ -202,6 +262,7 @@ export const api = {
     allowedUserIds?: string[];
     editorUserIds?: string[];
     content?: string;
+    editorMode?: 'rich' | 'markdown';
   }) {
     return request<{ page: import('@/stores/wiki').WikiPage }>('/pages', {
       method: 'POST',
@@ -212,10 +273,11 @@ export const api = {
   updatePage(
     pageId: string,
     body: {
-      title: string;
-      content: string;
-      visibility: string;
-      allowedUserIds: string[];
+      title?: string;
+      content?: string;
+      visibility?: string;
+      allowedUserIds?: string[];
+      editorMode?: 'rich' | 'markdown';
     }
   ) {
     return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}`, {
@@ -304,6 +366,7 @@ export const api = {
     visibility?: string;
     allowedUserIds?: string[];
     editorUserIds?: string[];
+    editorMode?: 'rich' | 'markdown';
   }) {
     const { ok, status, body: data } = await wikiCollabFetch<{
       code: number;
@@ -475,8 +538,10 @@ export const api = {
   askAi(
     question: string,
     options: {
-      scope?: 'global' | 'document';
+      scope?: 'global' | 'document' | 'space' | 'pages';
       pageId?: string;
+      spaceId?: string;
+      pageIds?: string[];
       searchQuery?: string;
       model?: string;
       history?: { role: 'user' | 'assistant'; content: string }[];
@@ -496,8 +561,36 @@ export const api = {
     }>('/ai/models');
   },
 
-  listAdminUsers() {
-    return request<{ users: AdminUser[] }>('/admin/users');
+  listAdminUsers(params?: { q?: string; limit?: number; offset?: number }) {
+    const q = new URLSearchParams();
+    if (params?.q?.trim()) q.set('q', params.q.trim());
+    if (params?.limit != null) q.set('limit', String(params.limit));
+    if (params?.offset != null) q.set('offset', String(params.offset));
+    const qs = q.toString();
+    return request<{ users: AdminUser[]; total: number; limit: number; offset: number }>(
+      `/admin/users${qs ? `?${qs}` : ''}`
+    );
+  },
+
+  getAdminConcurrency() {
+    return request<{
+      maxConcurrent: number;
+      inFlight: number;
+      queued: number;
+      envLocked: boolean;
+    }>('/admin/settings/concurrency');
+  },
+
+  saveAdminConcurrency(maxConcurrent: number) {
+    return request<{
+      maxConcurrent: number;
+      inFlight: number;
+      queued: number;
+      envLocked: boolean;
+    }>('/admin/settings/concurrency', {
+      method: 'PUT',
+      body: JSON.stringify({ maxConcurrent }),
+    });
   },
 
   listPlatformAdmins() {
@@ -591,6 +684,26 @@ export const api = {
     });
   },
 
+  createAdminAiCustomEndpoint(data: AiCustomEndpointInput) {
+    return request<AiSettingsStatus>('/admin/settings/ai/custom-endpoints', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  updateAdminAiCustomEndpoint(id: string, data: AiCustomEndpointInput) {
+    return request<AiSettingsStatus>(`/admin/settings/ai/custom-endpoints/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  deleteAdminAiCustomEndpoint(id: string) {
+    return request<AiSettingsStatus>(`/admin/settings/ai/custom-endpoints/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
   getAdminRagSettings() {
     return request<RagSettingsStatus>('/admin/settings/rag');
   },
@@ -611,10 +724,48 @@ export const api = {
   },
 
   reindexAdminRag() {
-    return request<RagSettingsStatus & { ok: boolean; pages: number; chunks: number }>(
-      '/admin/rag/reindex',
-      { method: 'POST' }
-    );
+    return request<{
+      job: {
+        id: string;
+        status: 'queued' | 'running' | 'done' | 'failed';
+        totalPages: number;
+        donePages: number;
+        chunks: number;
+        percent: number;
+        currentTitle: string | null;
+        error: string | null;
+      };
+    }>('/admin/rag/reindex', { method: 'POST' });
+  },
+
+  getAdminRagReindexJob(jobId: string) {
+    return request<{
+      job: {
+        id: string;
+        status: 'queued' | 'running' | 'done' | 'failed';
+        totalPages: number;
+        donePages: number;
+        chunks: number;
+        percent: number;
+        currentTitle: string | null;
+        error: string | null;
+      };
+    }>(`/admin/rag/reindex/${encodeURIComponent(jobId)}`);
+  },
+
+  getAdminRagReindexStatus() {
+    return request<{
+      job: {
+        id: string;
+        status: 'queued' | 'running' | 'done' | 'failed';
+        totalPages: number;
+        donePages: number;
+        chunks: number;
+        percent: number;
+        currentTitle: string | null;
+        error: string | null;
+      } | null;
+    }>('/admin/rag/reindex-status');
   },
 
   getAdminCodeWikiSettings() {
@@ -773,7 +924,7 @@ export const api = {
   },
 
   deleteCodeWiki(id: string) {
-    return request<{ deletedId: string; deletedPageIds?: string[] }>(
+    return request<{ deletedId: string; deletedPageIds?: string[]; deletedSpaceIds?: string[] }>(
       `/code-wiki/${encodeURIComponent(id)}`,
       {
         method: 'DELETE',
@@ -828,8 +979,10 @@ function parseSseBuffer(
 export async function askAiStream(
   question: string,
   options: {
-    scope?: 'global' | 'document';
+    scope?: 'global' | 'document' | 'space' | 'pages';
     pageId?: string;
+    spaceId?: string;
+    pageIds?: string[];
     searchQuery?: string;
     model?: string;
     history?: { role: 'user' | 'assistant'; content: string }[];
@@ -914,6 +1067,8 @@ export async function askAiStream(
 }
 
 export type AiProviderId = 'deepseek' | 'mimo';
+export type AiModelProviderId = AiProviderId | 'custom';
+export type AiApiFormat = 'openai' | 'vllm';
 
 export type AiProviderSettings = {
   configured: boolean;
@@ -923,13 +1078,35 @@ export type AiProviderSettings = {
   baseUrl?: string;
 };
 
+export type AiCustomEndpointStatus = {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  format: AiApiFormat;
+  configured: boolean;
+  hasApiKey: boolean;
+  maskedKey: string | null;
+};
+
+export type AiCustomEndpointInput = {
+  label: string;
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+  format: AiApiFormat;
+};
+
 export type AiSettingsStatus = {
   configured: boolean;
   providers: Record<AiProviderId, AiProviderSettings>;
+  customEndpoints?: AiCustomEndpointStatus[];
   models?: {
     id: string;
     label: string;
-    provider: AiProviderId;
+    provider: AiModelProviderId;
+    format?: AiApiFormat;
+    apiModel?: string;
     configured: boolean;
     enabledForUsers: boolean;
   }[];
@@ -1039,6 +1216,7 @@ export type CodeWikiItem = {
   stageMessage: string;
   rootPageId: string | null;
   spaceId: string;
+  wikiSpaceId: string | null;
   errorMessage: string | null;
   modelId?: string | null;
   progressDetail?: CodeWikiProgressDetail | null;

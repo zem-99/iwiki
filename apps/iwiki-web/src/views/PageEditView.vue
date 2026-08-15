@@ -12,6 +12,7 @@ const {
   isNew,
   title,
   content,
+  editorMode,
   visibility,
   editorMembers,
   viewerMembers,
@@ -26,7 +27,6 @@ const {
   applyTemplate,
   saveDraftNow,
   publish,
-  publishAndBack,
   goBack,
   goToReader,
 } = usePageEditor();
@@ -49,12 +49,18 @@ async function uploadImage(file: File) {
         <span v-else-if="isNew" class="doc-edit__tag doc-edit__tag--new">新建</span>
       </div>
       <div class="doc-edit__actions">
+        <span
+          class="doc-edit__mode"
+          :class="{ 'doc-edit__mode--md': editorMode === 'markdown' }"
+          title="文档类型在创建时确定，不可更改"
+        >
+          {{ editorMode === 'markdown' ? 'Markdown' : '富文本' }}
+        </span>
         <SlButton variant="secondary" size="sm" @click="showPermModal = true">
           权限 · {{ wiki.visibilityLabel(visibility) }}
         </SlButton>
         <SlButton variant="secondary" size="sm" @click="saveDraftNow">暂存</SlButton>
         <SlButton size="sm" @click="publish">发布</SlButton>
-        <SlButton size="sm" @click="publishAndBack">发布并查看</SlButton>
       </div>
     </header>
 
@@ -82,10 +88,25 @@ async function uploadImage(file: File) {
             </button>
           </div>
         </section>
+
+        <p class="doc-edit__mode-hint">
+          <template v-if="editorMode === 'markdown'">
+            Markdown 双栏：左侧源码、右侧实时渲染（含流程图 mermaid）
+          </template>
+          <template v-else>
+            富文本所见即所得（粘贴 Markdown 也可自动识别）
+          </template>
+        </p>
       </div>
 
-      <div class="doc-edit__editor">
+      <div class="doc-edit__editor" :class="{ 'doc-edit__editor--split': editorMode === 'markdown' }">
+        <SlMarkdownSplitEditor
+          v-if="editorMode === 'markdown'"
+          v-model="content"
+          placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
+        />
         <SlMarkdownEditor
+          v-else
           v-model="content"
           :upload-image="uploadImage"
           placeholder="开始输入，或粘贴 Markdown…"
@@ -201,6 +222,28 @@ async function uploadImage(file: File) {
   flex-wrap: wrap;
   align-items: center;
 }
+.doc-edit__mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.4rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748b;
+  white-space: nowrap;
+}
+.doc-edit__mode--md {
+  color: #1d4ed8;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+.doc-edit__mode-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
 .doc-edit__perm-body {
   display: flex;
   flex-direction: column;
@@ -223,49 +266,46 @@ async function uploadImage(file: File) {
   margin-bottom: 0.75rem;
 }
 .doc-edit__radio {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   font-size: 0.8125rem;
-  color: #475569;
+  cursor: pointer;
+}
+.doc-edit__denied {
+  padding: 3rem 1.5rem;
 }
 .doc-edit__paper {
   flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  max-width: 56rem;
   width: 100%;
-  overflow: hidden;
-  background: #fff;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem 2rem;
 }
-.doc-edit__paper-head {
-  flex-shrink: 0;
-  padding: 1.5rem 1.5rem 0.35rem;
+.doc-edit__paper:has(.doc-edit__editor--split) {
+  max-width: 72rem;
 }
 .doc-edit__title {
   width: 100%;
   border: none;
   outline: none;
-  font-family: inherit;
-  font-size: 1.85rem;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.25;
-  margin: 0 0 0.65rem;
-  padding: 0;
-  background: transparent;
-  color: var(--iwiki-fg);
-}
-.doc-edit__title::placeholder {
-  color: #94a3b8;
+  font: inherit;
+  font-size: 1.75rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  padding: 0 0 0.5rem;
 }
 .doc-edit__templates {
-  margin-bottom: 0.5rem;
+  margin: 0.5rem 0 0.25rem;
 }
 .doc-edit__templates-label {
-  margin: 0 0 0.45rem;
+  margin: 0 0 0.4rem;
   font-size: 0.75rem;
-  color: var(--iwiki-muted-fg);
+  color: #94a3b8;
 }
 .doc-edit__templates-list {
   display: flex;
@@ -273,30 +313,28 @@ async function uploadImage(file: File) {
   gap: 0.4rem;
 }
 .doc-edit__template {
-  border: 1px solid var(--iwiki-border-subtle);
+  appearance: none;
+  border: 1px solid #e2e8f0;
   background: #fff;
-  border-radius: 999px;
-  padding: 0.3rem 0.7rem;
   font: inherit;
   font-size: 0.75rem;
-  cursor: pointer;
   color: #475569;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  cursor: pointer;
 }
 .doc-edit__template--active,
 .doc-edit__template:hover {
   border-color: #93c5fd;
-  background: #eff6ff;
   color: #1d4ed8;
+  background: #eff6ff;
 }
 .doc-edit__editor {
   flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
+  min-height: 20rem;
+  margin-top: 0.75rem;
 }
-.doc-edit__denied {
-  padding: 4rem 1.5rem;
+.doc-edit__editor--split {
+  min-height: 28rem;
 }
 </style>

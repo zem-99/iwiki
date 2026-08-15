@@ -168,7 +168,10 @@ async function removeCodeWiki(id: string) {
     const res = await api.deleteCodeWiki(id);
     await loadCodeWikis();
     // 同步清掉侧栏/缓存中的文档树，避免「登记删了文档还在」
-    if (res.deletedPageIds?.length) {
+    if (res.deletedSpaceIds?.length) {
+      // 删了子空间，需要刷新空间树
+      await wiki.bootstrap();
+    } else if (res.deletedPageIds?.length) {
       wiki.removePagesLocal(res.deletedPageIds);
     } else {
       await wiki.bootstrap();
@@ -182,7 +185,7 @@ async function removeCodeWiki(id: string) {
 
 function openCodeWikiPage(item: CodeWikiItem) {
   if (item.status === 'ready' && item.rootPageId) {
-    openDoc(item.spaceId, item.rootPageId);
+    openDoc(item.wikiSpaceId || item.spaceId, item.rootPageId);
     return;
   }
   router.push({ name: 'code-wiki-progress', params: { id: item.id } });

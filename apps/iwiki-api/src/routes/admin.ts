@@ -3,7 +3,13 @@ import { nanoid } from 'nanoid';
 import { db } from '../db/init.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { requirePlatformAdmin } from '../middleware/platform-admin.js';
-import type { AiProviderId } from '../services/ai-models.js';
+import type { BuiltinAiProviderId } from '../services/ai-models.js';
+import {
+  createCustomEndpoint,
+  deleteCustomEndpoint,
+  updateCustomEndpoint,
+  type AiCustomEndpointInput,
+} from '../services/ai-custom-endpoints.js';
 import {
   addPlatformAdmin,
   listPlatformAdmins,
@@ -15,6 +21,16 @@ import {
   setProviderApiKey,
   setUserModelEnabled,
 } from '../services/platform-settings.js';
+import {
+  getApiConcurrencyStatus,
+  setApiMaxConcurrent,
+} from '../services/api-concurrency.js';
+import {
+  getActiveRagReindexJob,
+  getRagReindexJob,
+  ragReindexProgressPayload,
+  startRagReindexJob,
+} from '../services/rag-reindex-job.js';
 import {
   clearSiliconFlowApiKey,
   getRagSettingsForAdmin,
@@ -31,7 +47,6 @@ import {
   clearGiteeGitCredential,
   setGiteeGitCredential,
 } from '../services/code-wiki-git-credentials.js';
-import { reindexAllPages } from '../services/rag-index.js';
 import { getDefaultTeamId } from '../services/default-team.js';
 import { deletePageById, getPageAdminInfo } from '../services/page-admin.js';
 import {
@@ -46,7 +61,7 @@ const router = Router();
 
 router.use(authMiddleware, requirePlatformAdmin);
 
-function parseProvider(value: unknown): AiProviderId | null {
+function parseProvider(value: unknown): BuiltinAiProviderId | null {
   if (value === 'deepseek' || value === 'mimo') return value;
   return null;
 }
@@ -123,6 +138,38 @@ router.delete('/settings/ai', (req, res) => {
   }
 });
 
+/** 自定义 AI 端点：baseUrl + apiKey + model + format(openai|vllm) */
+router.post('/settings/ai/custom-endpoints', (req, res) => {
+  const body = req.body as AiCustomEndpointInput;
+  try {
+    createCustomEndpoint(body, req.user!.id);
+    res.status(201).json(getAiSettingsForAdmin());
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '添加失败' });
+  }
+});
+
+router.put('/settings/ai/custom-endpoints/:id', (req, res) => {
+  const body = req.body as AiCustomEndpointInput;
+  try {
+    updateCustomEndpoint(req.params.id, body, req.user!.id);
+    res.json(getAiSettingsForAdmin());
+  } catch (e) {
+    const message = e instanceof Error ? e.message : '保存失败';
+    res.status(message.includes('不存在') ? 404 : 400).json({ error: message });
+  }
+});
+
+router.delete('/settings/ai/custom-endpoints/:id', (req, res) => {
+  try {
+    deleteCustomEndpoint(req.params.id, req.user!.id);
+    res.json(getAiSettingsForAdmin());
+  } catch (e) {
+    const message = e instanceof Error ? e.message : '删除失败';
+    res.status(message.includes('不存在') ? 404 : 400).json({ error: message });
+  }
+});
+
 router.get('/settings/rag', (_req, res) => {
   res.json(getRagSettingsForAdmin());
 });
@@ -155,13 +202,97 @@ router.delete('/settings/rag', (_req, res) => {
   }
 });
 
-router.post('/rag/reindex', async (_req, res) => {
+router.post('/rag/reindex', (req, res) => {
   try {
-    const result = await reindexAllPages();
-    res.json({ ok: true, ...result, ...getRagSettingsForAdmin() });
+    const job = startRagReindexJob(req.user!.id);
+    res.status(202).json(ragReindexProgressPayload(job));
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : '重建索引失败' });
   }
+});
+
+router.get('/rag/reindex/:jobId', (req, res) => {
+  const job =
+    req.params.jobId === 'active'
+      ? getActiveRagReindexJob()
+      : getRagReindexJob(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: '任务不存在' });
+    return;
+  }
+  res.json(ragReindexProgressPayload(job));
+});
+
+router.get('/rag/reindex-status', (_req, res) => {
+  const job = getActiveRagReindexJob();
+  if (!job) {
+    res.json({ job: null });
+    return;
+  }
+  res.json(ragReindexProgressPayload(job));
+});
+
+router.get('/settings/concurrency', (_req, res) => {
+  res.json(getApiConcurrencyStatus());
+});
+
+router.put('/settings/concurrency', (req, res) => {
+  const { maxConcurrent } = req.body as { maxConcurrent?: number };
+  if (getApiConcurrencyStatus().envLocked) {
+    res.status(400).json({ error: '已在 .env 中配置 API_MAX_CONCURRENT，无法从界面修改' });
+    return;
+  }
+  try {
+    setApiMaxConcurrent(Number(maxConcurrent), req.user!.id);
+    res.json(getApiConcurrencyStatus());
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
+  }
+});
+
+router.get('/users', (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+  const limitRaw = Number(req.query.limit ?? 50);
+  const offsetRaw = Number(req.query.offset ?? 0);
+  const limit = Number.isFinite(limitRaw) ? Math.min(200, Math.max(1, Math.floor(limitRaw))) : 50;
+  const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0;
+
+  const rows = db
+    .prepare(
+      'SELECT id, name, email, role, avatar_url, oauth_id FROM users ORDER BY name COLLATE NOCASE ASC'
+    )
+    .all() as {
+    id: string;
+    name: string;
+    email?: string;
+    role: string;
+    avatar_url?: string;
+    oauth_id?: string;
+  }[];
+
+  const filtered = q
+    ? rows.filter((row) => {
+        const hay = `${row.name} ${row.email || ''} ${row.oauth_id || ''} ${row.id}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : rows;
+
+  const total = filtered.length;
+  const pageRows = filtered.slice(offset, offset + limit);
+
+  res.json({
+    total,
+    limit,
+    offset,
+    users: pageRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email?.trim() || undefined,
+      role: row.role,
+      avatarUrl: row.avatar_url?.trim() || undefined,
+      oauthId: row.oauth_id ?? undefined,
+    })),
+  });
 });
 
 router.get('/settings/code-wiki', (_req, res) => {
@@ -243,31 +374,6 @@ router.put('/settings/code-wiki/users/:userId', (req, res) => {
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
   }
-});
-
-router.get('/users', (_req, res) => {
-  const rows = db
-    .prepare(
-      'SELECT id, name, email, role, avatar_url, oauth_id FROM users ORDER BY name COLLATE NOCASE ASC'
-    )
-    .all() as {
-    id: string;
-    name: string;
-    email?: string;
-    role: string;
-    avatar_url?: string;
-    oauth_id?: string;
-  }[];
-  res.json({
-    users: rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      email: row.email?.trim() || undefined,
-      role: row.role,
-      avatarUrl: row.avatar_url?.trim() || undefined,
-      oauthId: row.oauth_id ?? undefined,
-    })),
-  });
 });
 
 router.get('/org', (_req, res) => {

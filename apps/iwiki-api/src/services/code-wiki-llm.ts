@@ -1,18 +1,16 @@
-import { AI_MODELS, isKnownModel, pickDefaultModel } from './ai-models.js';
-import {
-  isModelAvailableToUser,
-  isModelConfigured,
-  isProviderConfigured,
-} from './platform-settings.js';
+import { isKnownModel, listAllModels, pickDefaultModel } from './ai-models.js';
+import { isModelAvailableToUser, isModelConfigured } from './platform-settings.js';
 import { streamChatCompletion, type ChatMessage } from './openai-chat.js';
 
 /** CodeWiki 默认优先 deepseek-v4-pro，其次 flash，再按平台模型列表 */
 export function pickCodeWikiDefaultModel(opts?: { forUser?: boolean }): string | null {
-  const available = AI_MODELS.filter((m) => {
-    if (!isProviderConfigured(m.provider)) return false;
-    if (opts?.forUser && !isModelAvailableToUser(m.id, false)) return false;
-    return true;
-  }).map((m) => m.id);
+  const available = listAllModels()
+    .filter((m) => {
+      if (!isModelConfigured(m.id)) return false;
+      if (opts?.forUser && !isModelAvailableToUser(m.id, false)) return false;
+      return true;
+    })
+    .map((m) => m.id);
   if (available.includes('deepseek-v4-pro')) return 'deepseek-v4-pro';
   if (available.includes('deepseek-v4-flash')) return 'deepseek-v4-flash';
   return pickDefaultModel(available);

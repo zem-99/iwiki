@@ -27,6 +27,7 @@ COPY dist ./dist
 ENV NODE_ENV=production
 ENV PORT=3001
 ENV IWIKI_DATA_DIR=/app/data
+ENV IWIKI_UPLOAD_DIR=/app/upload
 
 EXPOSE 3001
 

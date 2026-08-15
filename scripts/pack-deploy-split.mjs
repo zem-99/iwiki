@@ -60,6 +60,14 @@ if (withData && existsSync(localData)) {
   console.log('data/ 为空目录，请把 iwiki.db 放到服务器 data/ 下');
 }
 
+mkdirSync(join(apiOut, 'upload'), { recursive: true });
+writeFileSync(join(apiOut, 'upload', '.gitkeep'), '', 'utf8');
+const localUpload = join(root, 'apps', 'iwiki-api', 'upload');
+if (withData && existsSync(localUpload)) {
+  cpSync(localUpload, join(apiOut, 'upload'), { recursive: true });
+  console.log('已包含本地 upload/');
+}
+
 writeFileSync(
   join(apiOut, 'README.txt'),
   `sse-iwiki 后端（单独部署）
@@ -68,10 +76,12 @@ writeFileSync(
 目录:
   dist/       编译后的 API
   data/       SQLite（iwiki.db 放这里，与 IWIKI_DATA_DIR 对应）
+  upload/     上传图片（compose 挂载 ./upload → /app/upload）
   .env        配置文件
 
 方式一 Docker（推荐）
   cp .env.example .env && 编辑 .env
+  mkdir -p data upload
   docker compose up -d
 
 方式二 直接 Node
@@ -80,8 +90,9 @@ writeFileSync(
   node dist/index.js
 
 .env 要点:
-  IWIKI_DATA_DIR  指向本目录下 data 的绝对路径
-  OAUTH_REDIRECT_URI  必须是前端域名，如 https://wiki.example.com/oauth/callback
+  IWIKI_DATA_DIR    指向本目录下 data（容器内默认 /app/data）
+  IWIKI_UPLOAD_DIR  指向本目录下 upload（容器内默认 /app/upload，需 volume 持久化）
+  OAUTH_REDIRECT_URI  必须是前端域名，如 https://ssemarket.cn/iwiki/oauth/callback
 
 健康检查: curl http://127.0.0.1:3001/api/health
 `,

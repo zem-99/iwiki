@@ -186,7 +186,10 @@ async function openWiki() {
     }
     await router.push({
       name: 'page',
-      params: { spaceId: wiki.value.spaceId || spaceId.value, pageId: wiki.value.rootPageId },
+      params: {
+        spaceId: wiki.value.wikiSpaceId || wiki.value.spaceId || spaceId.value,
+        pageId: wiki.value.rootPageId,
+      },
     });
   } finally {
     opening.value = false;

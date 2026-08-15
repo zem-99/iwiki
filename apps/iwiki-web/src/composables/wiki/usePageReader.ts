@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 
@@ -14,34 +14,56 @@ export function usePageReader() {
   const canView = computed(() => (page.value ? wiki.canViewPage(page.value) : false));
   const canEdit = computed(() => (page.value ? wiki.canEditPage(page.value) : false));
   const resolving = ref(false);
+  const staleUpdate = ref(false);
 
-  watch(
-    pageId,
-    async (id) => {
-      if (!id) return;
-      if (!wiki.getPage(id)) {
-        resolving.value = true;
-        try {
-          // 优先整表刷新，保证同空间侧栏树也齐全；失败再单页拉取
-          try {
-            await wiki.bootstrap();
-          } catch {
-            /* ignore */
-          }
-          if (!wiki.getPage(id)) {
-            await wiki.ensurePage(id);
-          }
-        } finally {
-          resolving.value = false;
-        }
-      }
+  let versionTimer: ReturnType<typeof setInterval> | null = null;
+
+  async function refreshContent(force = false) {
+    const id = pageId.value;
+    if (!id) return;
+    resolving.value = true;
+    staleUpdate.value = false;
+    try {
+      await wiki.loadPageContent(id, { force });
       const p = wiki.getPage(id);
       if (p && wiki.canViewPage(p)) {
         wiki.recordPageView(id);
       }
+    } finally {
+      resolving.value = false;
+    }
+  }
+
+  async function checkVersion() {
+    const id = pageId.value;
+    if (!id || resolving.value) return;
+    const result = await wiki.checkPageVersion(id);
+    if (result.stale) staleUpdate.value = true;
+  }
+
+  watch(
+    pageId,
+    async (id) => {
+      staleUpdate.value = false;
+      if (!id) return;
+      await refreshContent(false);
     },
     { immediate: true }
   );
+
+  function onVisibility() {
+    if (document.visibilityState === 'visible') void checkVersion();
+  }
+
+  onMounted(() => {
+    versionTimer = setInterval(() => void checkVersion(), 45_000);
+    document.addEventListener('visibilitychange', onVisibility);
+  });
+
+  onUnmounted(() => {
+    if (versionTimer) clearInterval(versionTimer);
+    document.removeEventListener('visibilitychange', onVisibility);
+  });
 
   function goSpaces() {
     router.push({ name: 'spaces' });
@@ -49,6 +71,11 @@ export function usePageReader() {
 
   function goEdit() {
     router.push({ name: 'page-edit', params: { spaceId: spaceId.value, pageId: pageId.value } });
+  }
+
+  async function reloadForUpdate() {
+    await refreshContent(true);
+    window.location.reload();
   }
 
   return {
@@ -60,6 +87,8 @@ export function usePageReader() {
     canView,
     canEdit,
     resolving,
+    staleUpdate,
+    reloadForUpdate,
     goSpaces,
     goEdit,
   };

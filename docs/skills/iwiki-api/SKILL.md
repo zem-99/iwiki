@@ -36,8 +36,28 @@ Invoke-RestMethod -Uri "$Base/auth/me" -Headers $Headers
 ## 核心概念
 
 - **空间（space）**：文档的容器，有 `id`、`name`、`visibility`（public/private）。
-- **文档（page）**：属于某空间，字段含 `id`、`spaceId`、`title`、`content`（Markdown）、`visibility`、`parentId`（可构成树）、`latestRevNo`（协作版本号）。
+- **文档（page）**：属于某空间，字段含 `id`、`spaceId`、`title`、`content`（**Markdown 纯文本**）、`editorMode`（`markdown` | `rich`）、`visibility`、`parentId`（可构成树）、`latestRevNo`（协作版本号）。
+- **编辑模式**：
+  - `markdown`：源码双栏（Skill/API 带正文创建时默认）
+  - `rich`：富文本所见即所得（网页空文档创建默认）
 - **权限**：public 文档所有人可见；private 文档仅创建者、被授权用户可见。无权限时可调「申请权限」接口，由文档创建者审批。
+
+## 正文格式注意（重要）
+
+`content` 必须是 **真正的 Markdown 字符串**（JSON 里用 `\n` 表示换行即可，服务端会解析成真换行）：
+
+- **不要**把整篇再包一层 ` ```markdown ... ``` `
+- **不要**把字面量写成双反斜杠 `\\n`（会导致阅读页像纯文本，编辑保存一次才「恢复」）
+- **不要**提交 HTML；标题用 `#`～`######`，流程图用：
+
+````markdown
+```mermaid
+flowchart TD
+  A[开始] --> B[结束]
+```
+````
+
+服务端创建/更新时会自动规范化 BOM、字面 `\\n`、外包围栏。
 
 ## 操作指南
 
@@ -64,21 +84,29 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/pages/page-xxx"
 
 ### 3. 创建文档（上传）
 
+Skill / API 上传时 **默认 `editorMode=markdown`**（只要带了非空 `content`，或显式传 `editorMode`）。
+
 ```bash
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"spaceId":"space-xxx","title":"部署指南","content":"# 部署指南\n\n正文...","visibility":"public"}' \
+  -d '{"spaceId":"space-xxx","title":"部署指南","content":"# 部署指南\n\n正文...","visibility":"public","editorMode":"markdown"}' \
   "$BASE/pages"
-# → 201 { "page": { "id": "page-yyy", ... } }
+# → 201 { "page": { "id": "page-yyy", "editorMode": "markdown", ... } }
 ```
 
-PowerShell：
+PowerShell（注意用 `` `n `` 真换行，不要写成字符串 `"\\n"`）：
 
 ```powershell
-$Body = @{ spaceId = "space-xxx"; title = "部署指南"; content = "# 部署指南`n`n正文..." } | ConvertTo-Json
+$Body = @{
+  spaceId = "space-xxx"
+  title = "部署指南"
+  content = "# 部署指南`n`n正文...`n`n#### 小节`n`n```mermaid`nflowchart TD`n  A --> B`n```"
+  editorMode = "markdown"
+  visibility = "public"
+} | ConvertTo-Json
 Invoke-RestMethod -Uri "$Base/pages" -Method Post -Headers $Headers -ContentType "application/json; charset=utf-8" -Body $Body
 ```
 
-可选字段：`parentId`（挂到某文档下）、`visibility`（`public`/`private`，private 时可带 `allowedUserIds`）。
+可选字段：`parentId`（挂到某文档下）、`visibility`（`public`/`private`，private 时可带 `allowedUserIds`）、`editorMode`（`markdown`/`rich`）。
 
 ### 4. 更新文档（推荐：协作保存流程）
 

@@ -14,11 +14,13 @@ export interface RagMessage {
   streaming?: boolean;
 }
 
-export type AiScope = 'global' | 'document';
+export type AiScope = 'global' | 'document' | 'space' | 'pages';
 
 export interface AskRagOptions {
   scope?: AiScope;
   pageId?: string;
+  spaceId?: string;
+  pageIds?: string[];
   searchQuery?: string;
   model?: string;
   history?: { role: 'user' | 'assistant'; content: string }[];

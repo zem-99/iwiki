@@ -4,27 +4,39 @@ import {
   buildRagSystemPrompt,
   retrieveForQuestion,
 } from '../services/ai-rag.js';
-import { AI_MODELS, getModelDefinition, isKnownModel, pickDefaultModel } from '../services/ai-models.js';
+import {
+  getModelDefinition,
+  isKnownModel,
+  listAllModels,
+  pickDefaultModel,
+} from '../services/ai-models.js';
 import { streamChatCompletion } from '../services/openai-chat.js';
 import { isModelAvailableToUser, isModelConfigured } from '../services/platform-settings.js';
 import { isPlatformAdmin } from '../services/platform-admin.js';
 
 const router = Router();
 
+type AskScope = 'global' | 'document' | 'space' | 'pages';
+
 type AskBody = {
   question?: string;
   model?: string;
-  scope?: 'global' | 'document';
+  scope?: AskScope;
   pageId?: string;
+  spaceId?: string;
+  pageIds?: string[];
   searchQuery?: string;
   history?: { role: 'user' | 'assistant'; content: string }[];
 };
 
+const ASK_SCOPES = new Set<AskScope>(['global', 'document', 'space', 'pages']);
+
 function listModelsPayload(isAdmin: boolean) {
-  const models = AI_MODELS.map((model) => ({
+  const models = listAllModels().map((model) => ({
     id: model.id,
     label: model.label,
     provider: model.provider,
+    format: model.format,
     available: isModelAvailableToUser(model.id, isAdmin),
   }));
   const availableIds = models.filter((model) => model.available).map((model) => model.id);
@@ -41,14 +53,28 @@ function validateAskBody(body: AskBody, isAdmin: boolean) {
   const {
     question,
     model,
-    scope = 'global',
+    scope: rawScope = 'global',
     pageId,
+    spaceId,
+    pageIds,
     searchQuery,
     history = [],
   } = body;
 
   if (!question?.trim()) {
     return { error: '缺少 question' as const };
+  }
+
+  const scope: AskScope = ASK_SCOPES.has(rawScope) ? rawScope : 'global';
+
+  if (scope === 'document' && !pageId?.trim()) {
+    return { error: 'document 范围需要 pageId' as const };
+  }
+  if (scope === 'space' && !spaceId?.trim()) {
+    return { error: 'space 范围需要 spaceId' as const };
+  }
+  if (scope === 'pages' && (!Array.isArray(pageIds) || pageIds.length === 0)) {
+    return { error: 'pages 范围需要非空 pageIds' as const };
   }
 
   const modelPayload = listModelsPayload(isAdmin);
@@ -78,11 +104,17 @@ function validateAskBody(body: AskBody, isAdmin: boolean) {
     };
   }
 
+  const cleanedPageIds = Array.isArray(pageIds)
+    ? [...new Set(pageIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 200)
+    : undefined;
+
   return {
     question: question.trim(),
     model: resolvedModel,
     scope,
-    pageId,
+    pageId: pageId?.trim() || undefined,
+    spaceId: spaceId?.trim() || undefined,
+    pageIds: cleanedPageIds,
     searchQuery,
     history,
   };
@@ -92,8 +124,10 @@ function buildChatMessages(
   userId: string,
   question: string,
   options: {
-    scope: 'global' | 'document';
+    scope: AskScope;
     pageId?: string;
+    spaceId?: string;
+    pageIds?: string[];
     searchQuery?: string;
     history: { role: 'user' | 'assistant'; content: string }[];
   }
@@ -101,6 +135,8 @@ function buildChatMessages(
   return retrieveForQuestion(userId, question, {
     scope: options.scope,
     pageId: options.pageId,
+    spaceId: options.spaceId,
+    pageIds: options.pageIds,
     searchQuery: options.searchQuery,
     history: options.history,
   }).then(({ citations, contextBlocks, scopePage }) => {
@@ -145,6 +181,8 @@ router.post('/ask', authMiddleware, async (req, res) => {
   const built = await buildChatMessages(userId, validated.question, {
     scope: validated.scope,
     pageId: validated.pageId,
+    spaceId: validated.spaceId,
+    pageIds: validated.pageIds,
     searchQuery: validated.searchQuery,
     history: validated.history,
   });
@@ -186,6 +224,8 @@ router.post('/ask/stream', authMiddleware, async (req, res) => {
   const built = await buildChatMessages(userId, validated.question, {
     scope: validated.scope,
     pageId: validated.pageId,
+    spaceId: validated.spaceId,
+    pageIds: validated.pageIds,
     searchQuery: validated.searchQuery,
     history: validated.history,
   });

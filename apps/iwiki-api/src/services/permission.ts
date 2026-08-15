@@ -89,9 +89,11 @@ export function mapPage(row: {
   editor_id: string;
   view_count: number;
   updated_at: string;
+  editor_mode?: string | null;
 }): Page {
   const editor = getUserById(row.editor_id);
   const editorUserIds = getPageEditorIds(row.id);
+  const editorMode = row.editor_mode === 'markdown' ? 'markdown' : 'rich';
   return {
     id: row.id,
     spaceId: row.space_id,
@@ -106,6 +108,7 @@ export function mapPage(row: {
     allowedUserIds: getAllowedUserIds('page', row.id),
     editorUserIds,
     editors: getPageEditorsForDisplay(row.editor_id, row.id),
+    editorMode,
   };
 }
 
@@ -137,6 +140,30 @@ export function canCreateSubSpace(space: Space, userId: string): boolean {
   if (!canViewSpace(space, userId)) return false;
   if (space.isPersonal) return space.ownerId === userId;
   return isPlatformAdmin(userId);
+}
+
+/**
+ * 重命名/编辑空间：
+ * - 个人根空间：仅所有者可改名
+ * - 个人下的子空间：所有者可改
+ * - 共享空间：平台管理员
+ */
+export function canManageSpace(space: Space, userId: string): boolean {
+  if (space.isPersonal) {
+    return space.ownerId === userId;
+  }
+  return isPlatformAdmin(userId);
+}
+
+/**
+ * 删除空间：
+ * - 个人根空间不可删
+ * - 个人子空间：所有者可删
+ * - 共享空间：平台管理员
+ */
+export function canDeleteSpace(space: Space, userId: string): boolean {
+  if (space.isPersonal && !space.parentId) return false;
+  return canManageSpace(space, userId);
 }
 
 export function canViewPage(

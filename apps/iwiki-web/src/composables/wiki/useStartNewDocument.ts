@@ -19,7 +19,11 @@ export function useStartNewDocument() {
     return wiki.spaces.find((s) => wiki.canViewSpace(s))?.id ?? null;
   }
 
-  async function startNewDocument(spaceId?: string, parentId: string | null = null) {
+  async function startNewDocument(
+    spaceId?: string,
+    parentId: string | null = null,
+    editorMode: 'rich' | 'markdown' = 'rich'
+  ) {
     if (starting.value) return;
     const resolved = spaceId ?? resolveSpaceId();
     if (!resolved) return;
@@ -28,11 +32,20 @@ export function useStartNewDocument() {
     try {
       const space = wiki.getSpace(resolved);
       const visibility = space?.isPersonal ? 'private' : 'public';
-      const pageId = await wiki.createPage(resolved, '未命名文档', parentId, visibility, [], '');
+      const pageId = await wiki.createPage(
+        resolved,
+        '未命名文档',
+        parentId,
+        visibility,
+        [],
+        '',
+        [],
+        editorMode
+      );
       await router.push({
         name: 'page-edit',
         params: { spaceId: resolved, pageId },
-        query: { new: '1' },
+        query: { new: '1', mode: editorMode },
       });
     } finally {
       starting.value = false;

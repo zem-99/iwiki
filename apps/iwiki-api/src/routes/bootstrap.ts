@@ -15,6 +15,7 @@ import { db } from '../db/init.js';
 
 const router = Router();
 
+/** 进站只返回空间列表（目录骨架），不返回文档正文/全文目录 */
 router.get('/bootstrap', authMiddleware, (req, res) => {
   const userId = req.user!.id;
   repairPersonalSpaces();
@@ -26,31 +27,6 @@ router.get('/bootstrap', authMiddleware, (req, res) => {
   >[0][];
   const spaces = spaceRows.map(mapSpace).filter((s) => canViewSpace(s, userId));
 
-  const pageRows = db.prepare('SELECT * FROM pages').all() as Parameters<typeof mapPage>[0][];
-  const accessiblePages = pageRows
-    .map(mapPage)
-    .filter((p) => {
-      const spaceRow = getSpaceRow(p.spaceId);
-      if (!spaceRow) return false;
-      return canViewPage(p, mapSpace(spaceRow), userId, grantedPageIds);
-    });
-
-  const lockedPages = pageRows
-    .map(mapPage)
-    .filter((p) => {
-      const spaceRow = getSpaceRow(p.spaceId);
-      if (!spaceRow) return false;
-      const space = mapSpace(spaceRow);
-      if (!canViewSpace(space, userId)) return false;
-      return !canViewPage(p, space, userId, grantedPageIds);
-    })
-    .map((p) => ({
-      ...p,
-      content: '',
-      locked: true,
-    }));
-
-  const pages = [...accessiblePages, ...lockedPages];
   const pendingRequestPageIds = getUserPendingRequestPageIds(userId);
 
   res.json({
@@ -63,7 +39,7 @@ router.get('/bootstrap', authMiddleware, (req, res) => {
       isPlatformAdmin: isPlatformAdmin(req.user!.id),
     },
     spaces,
-    pages,
+    pages: [],
     grantedPageIds,
     pendingRequestPageIds,
   });

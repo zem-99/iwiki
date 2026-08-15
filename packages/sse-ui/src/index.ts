@@ -19,6 +19,7 @@ import SlCopyField from './components/SlCopyField.vue';
 import SlTree from './components/SlTree.vue';
 import SlMarkdownView from './components/SlMarkdownView.vue';
 import SlMarkdownEditor from './components/SlMarkdownEditor.vue';
+import SlMarkdownSplitEditor from './components/SlMarkdownSplitEditor.vue';
 import SlSpinner from './components/SlSpinner.vue';
 
 import './styles/tokens.css';
@@ -43,8 +44,12 @@ export {
   SlTree,
   SlMarkdownView,
   SlMarkdownEditor,
+  SlMarkdownSplitEditor,
   SlSpinner,
 };
+
+export { normalizeMarkdownContent } from './markdown/normalize';
+export { renderMarkdownToHtml } from './markdown/render-markdown';
 
 export type { TreeNode } from './components/SlTree.vue';
 export type { BreadcrumbItem } from './components/SlBreadcrumb.vue';
@@ -70,6 +75,7 @@ const components = {
   SlTree,
   SlMarkdownView,
   SlMarkdownEditor,
+  SlMarkdownSplitEditor,
   SlSpinner,
 };
 

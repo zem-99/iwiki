@@ -29,6 +29,8 @@ export interface Space {
   parentId?: string | null;
 }
 
+export type EditorMode = 'rich' | 'markdown';
+
 export interface Page {
   id: string;
   spaceId: string;
@@ -43,6 +45,8 @@ export interface Page {
   editorUserIds?: string[];
   editors?: { id: string; name: string }[];
   viewCount: number;
+  /** rich=所见即所得；markdown=源码双栏 */
+  editorMode?: EditorMode;
 }
 
 export interface Draft {

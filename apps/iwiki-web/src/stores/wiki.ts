@@ -4,6 +4,7 @@ import type { TreeNode } from '@sse/ui';
 import { api, getToken } from '@/services/api';
 
 export type PageVisibility = 'public' | 'private' | 'restricted';
+export type EditorMode = 'rich' | 'markdown';
 
 export interface WikiPage {
   id: string;
@@ -20,6 +21,8 @@ export interface WikiPage {
   editors?: { id: string; name: string }[];
   viewCount: number;
   locked?: boolean;
+  /** rich=所见即所得；markdown=源码双栏 */
+  editorMode?: EditorMode;
 }
 
 export interface WikiSpace {
@@ -115,6 +118,17 @@ export const useWikiStore = defineStore('wiki', () => {
   const recentReadCache = ref<{ record: ReadRecord; page: WikiPage; space: WikiSpace }[]>([]);
   const grantedPageIds = ref<string[]>([]);
   const pendingRequestPageIds = ref<Set<string>>(new Set());
+  /** 已加载过的目录键：`${spaceId}::${parentPageId ?? ''}` */
+  const catalogLoaded = ref<Set<string>>(new Set());
+  const catalogHasMore = ref<Record<string, boolean>>({});
+  const catalogLoading = ref<Set<string>>(new Set());
+  /** 已一次性加载整棵目录的空间 ID（子空间 + 文档元数据，无正文） */
+  const spaceTreesLoaded = ref<Set<string>>(new Set());
+  const spaceTreeLoading = ref<Set<string>>(new Set());
+
+  function catalogKey(spaceId: string, parentPageId: string | null = null) {
+    return `${spaceId}::${parentPageId ?? ''}`;
+  }
 
   function reset() {
     initialized.value = false;
@@ -130,6 +144,11 @@ export const useWikiStore = defineStore('wiki', () => {
     pendingApprovals.value = [];
     recentReadCache.value = [];
     allUsers.value = [];
+    catalogLoaded.value = new Set();
+    catalogHasMore.value = {};
+    catalogLoading.value = new Set();
+    spaceTreesLoaded.value = new Set();
+    spaceTreeLoading.value = new Set();
   }
 
   async function bootstrap() {
@@ -144,7 +163,15 @@ export const useWikiStore = defineStore('wiki', () => {
       currentUser.value = data.user;
       isPlatformAdmin.value = Boolean(data.user.isPlatformAdmin);
       spaces.value = data.spaces;
-      pages.value = data.pages;
+      // 进站不拉文档目录正文；侧栏/空间页按需 loadSpaceCatalog
+      pages.value = [];
+      // bootstrap 会清空 pages，必须同步失效目录缓存，否则命中旧的 spaceTreesLoaded
+      // 导致空间目录不再加载（刷新后目录为空/不一致）
+      spaceTreesLoaded.value = new Set();
+      spaceTreeLoading.value = new Set();
+      catalogLoaded.value = new Set();
+      catalogHasMore.value = {};
+      catalogLoading.value = new Set();
       grantedPageIds.value = data.grantedPageIds;
       pendingRequestPageIds.value = new Set(data.pendingRequestPageIds ?? []);
       initialized.value = true;
@@ -199,9 +226,7 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function getTree(spaceId: string) {
-    return buildTree(
-      getPagesBySpace(spaceId).filter((p) => canViewPage(p) || p.locked)
-    );
+    return buildTree(getPagesBySpace(spaceId).filter((p) => canViewPage(p)));
   }
 
   function isPersonalSpace(space: WikiSpace) {
@@ -234,6 +259,16 @@ export const useWikiStore = defineStore('wiki', () => {
     if (!canViewSpace(space, userId)) return false;
     if (isPersonalSpace(space)) return space.ownerId === userId;
     return isPlatformAdmin.value;
+  }
+
+  function canManageSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
+    if (isPersonalSpace(space)) return space.ownerId === userId;
+    return isPlatformAdmin.value;
+  }
+
+  function canDeleteSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
+    if (isPersonalSpace(space) && !space.parentId) return false;
+    return canManageSpace(space, userId);
   }
 
   function wikiCanViewSpace(space: WikiSpace, userId = currentUser.value.id) {
@@ -404,6 +439,15 @@ export const useWikiStore = defineStore('wiki', () => {
     const idx = pages.value.findIndex((p) => p.id === page.id);
     if (idx >= 0) pages.value[idx] = page;
     else pages.value.push(page);
+    if (page.content) {
+      void import('@/services/page-content-cache').then(({ putCachedPageContent }) =>
+        putCachedPageContent({
+          id: page.id,
+          content: page.content,
+          updatedAt: page.updatedAt,
+        })
+      );
+    }
   }
 
   function upsertSpace(space: WikiSpace) {
@@ -412,17 +456,146 @@ export const useWikiStore = defineStore('wiki', () => {
     else spaces.value.push(space);
   }
 
+  /** 按需加载某空间下一层目录（子空间 + 文档元数据），带条数上限 */
+  async function loadSpaceCatalog(
+    spaceId: string,
+    opts?: {
+      parentPageId?: string | null;
+      limit?: number;
+      offset?: number;
+      force?: boolean;
+      append?: boolean;
+    }
+  ) {
+    const parentPageId = opts?.parentPageId ?? null;
+    const key = catalogKey(spaceId, parentPageId);
+    const offset = opts?.offset ?? 0;
+    if (!opts?.force && !opts?.append && catalogLoaded.value.has(key) && offset === 0) {
+      return {
+        hasMore: Boolean(catalogHasMore.value[key]),
+        total: 0,
+      };
+    }
+    if (catalogLoading.value.has(key) && !opts?.append) {
+      return { hasMore: Boolean(catalogHasMore.value[key]), total: 0 };
+    }
+
+    catalogLoading.value = new Set(catalogLoading.value).add(key);
+    try {
+      const res = await api.getSpaceCatalog(spaceId, {
+        limit: opts?.limit ?? 12,
+        offset,
+        parentPageId,
+      });
+      upsertSpace(res.space);
+      for (const s of res.childSpaces) upsertSpace(s);
+      for (const p of res.pages) {
+        const existing = getPage(p.id);
+        upsertPage(existing?.content ? { ...p, content: existing.content } : p);
+      }
+      const nextLoaded = new Set(catalogLoaded.value);
+      nextLoaded.add(key);
+      catalogLoaded.value = nextLoaded;
+      catalogHasMore.value = { ...catalogHasMore.value, [key]: res.hasMore };
+      return { hasMore: res.hasMore, total: res.total, limit: res.limit, offset: res.offset };
+    } finally {
+      const next = new Set(catalogLoading.value);
+      next.delete(key);
+      catalogLoading.value = next;
+    }
+  }
+
+  /** 一次性加载某空间整棵目录（全部后代子空间 + 文档元数据，无正文） */
+  async function loadSpaceTree(spaceId: string, opts?: { force?: boolean }) {
+    if (!opts?.force && spaceTreesLoaded.value.has(spaceId)) return;
+    if (spaceTreeLoading.value.has(spaceId)) return;
+
+    spaceTreeLoading.value = new Set(spaceTreeLoading.value).add(spaceId);
+    try {
+      const res = await api.getSpaceTree(spaceId);
+      upsertSpace(res.space);
+      for (const s of res.childSpaces) upsertSpace(s);
+      for (const p of res.pages) {
+        const existing = getPage(p.id);
+        upsertPage(existing?.content ? { ...p, content: existing.content } : p);
+      }
+      spaceTreesLoaded.value = new Set(spaceTreesLoaded.value).add(spaceId);
+    } finally {
+      const next = new Set(spaceTreeLoading.value);
+      next.delete(spaceId);
+      spaceTreeLoading.value = next;
+    }
+  }
+
+  function isSpaceTreeLoaded(spaceId: string) {
+    return spaceTreesLoaded.value.has(spaceId);
+  }
+
+  function isCatalogLoaded(spaceId: string, parentPageId: string | null = null) {
+    return (
+      spaceTreesLoaded.value.has(spaceId) ||
+      catalogLoaded.value.has(catalogKey(spaceId, parentPageId))
+    );
+  }
+
+  function catalogHasMoreEntries(spaceId: string, parentPageId: string | null = null) {
+    if (spaceTreesLoaded.value.has(spaceId)) return false;
+    return Boolean(catalogHasMore.value[catalogKey(spaceId, parentPageId)]);
+  }
+
+  function isCatalogLoading(spaceId: string, parentPageId: string | null = null) {
+    return catalogLoading.value.has(catalogKey(spaceId, parentPageId));
+  }
+
   /** 本地缓存没有时，按 id 拉取并写入 store（CodeWiki 刚生成等场景） */
   async function ensurePage(pageId: string) {
+    return loadPageContent(pageId);
+  }
+
+  /** 按需加载正文：优先 IndexedDB 缓存（版本=updatedAt），否则请求接口 */
+  async function loadPageContent(pageId: string, opts?: { force?: boolean }) {
+    const { getCachedPageContent, putCachedPageContent } = await import(
+      '@/services/page-content-cache'
+    );
+
     const existing = getPage(pageId);
-    if (existing) return existing;
+    if (!opts?.force && existing) {
+      const cached = await getCachedPageContent(pageId, existing.updatedAt);
+      if (cached != null) {
+        if (cached !== existing.content) upsertPage({ ...existing, content: cached });
+        return getPage(pageId);
+      }
+      // 本地已有正文直接复用，避免重复请求
+      if (existing.content) return existing;
+    }
+
     try {
       const { page, space } = await api.getPage(pageId);
       upsertSpace(space);
       upsertPage(page);
+      await putCachedPageContent({
+        id: page.id,
+        content: page.content,
+        updatedAt: page.updatedAt,
+      });
       return page;
     } catch {
-      return undefined;
+      return existing;
+    }
+  }
+
+  /** 仅校验当前页版本；若服务端已更新返回新 updatedAt */
+  async function checkPageVersion(pageId: string): Promise<{ stale: boolean; updatedAt?: string }> {
+    const local = getPage(pageId);
+    if (!local) return { stale: false };
+    try {
+      const { page } = await api.getPageMeta(pageId);
+      if (page.updatedAt !== local.updatedAt) {
+        return { stale: true, updatedAt: page.updatedAt };
+      }
+      return { stale: false, updatedAt: page.updatedAt };
+    } catch {
+      return { stale: false };
     }
   }
 
@@ -484,6 +657,7 @@ export const useWikiStore = defineStore('wiki', () => {
       visibility?: PageVisibility;
       allowedUserIds?: string[];
       editorUserIds?: string[];
+      editorMode?: EditorMode;
     }
   ) {
     const result = await api.saveWikiPage(pageId, {
@@ -493,6 +667,7 @@ export const useWikiStore = defineStore('wiki', () => {
       visibility: meta?.visibility,
       allowedUserIds: meta?.allowedUserIds,
       editorUserIds: meta?.editorUserIds,
+      editorMode: meta?.editorMode,
     });
     if (result.conflict) {
       return {
@@ -543,7 +718,48 @@ export const useWikiStore = defineStore('wiki', () => {
   async function createSpace(name: string, description = '', parentId?: string | null) {
     const { space } = await api.createSpace({ name, description, parentId: parentId ?? undefined });
     spaces.value.push(space);
+    if (parentId) {
+      const key = catalogKey(parentId, null);
+      const next = new Set(catalogLoaded.value);
+      next.delete(key);
+      catalogLoaded.value = next;
+    }
     return space.id;
+  }
+
+  async function updateSpace(spaceId: string, data: { name?: string; description?: string }) {
+    const { space } = await api.updateSpace(spaceId, data);
+    upsertSpace(space);
+    return space;
+  }
+
+  async function deleteSpace(spaceId: string) {
+    const space = getSpace(spaceId);
+    await api.deleteSpace(spaceId);
+    spaces.value = spaces.value.filter((s) => s.id !== spaceId);
+    pages.value = pages.value.filter((p) => p.spaceId !== spaceId);
+    if (space?.parentId) {
+      const key = catalogKey(space.parentId, null);
+      const next = new Set(catalogLoaded.value);
+      next.delete(key);
+      catalogLoaded.value = next;
+    }
+  }
+
+  async function renamePage(pageId: string, title: string) {
+    const page = getPage(pageId);
+    if (!page) throw new Error('文档不存在');
+    const { page: updated } = await api.updatePage(pageId, {
+      title: title.trim(),
+      visibility: page.visibility,
+      allowedUserIds: page.allowedUserIds,
+    });
+    // 保留本地已加载正文，避免被空 content 覆盖
+    upsertPage({
+      ...updated,
+      content: updated.content || page.content,
+    });
+    return updated;
   }
 
   async function createPage(
@@ -553,7 +769,8 @@ export const useWikiStore = defineStore('wiki', () => {
     visibility?: PageVisibility,
     allowedUserIds: string[] = [],
     content = '',
-    editorUserIds: string[] = []
+    editorUserIds: string[] = [],
+    editorMode?: EditorMode
   ) {
     const space = getSpace(spaceId);
     const vis = visibility ?? (space?.isPersonal ? 'private' : 'public');
@@ -565,6 +782,7 @@ export const useWikiStore = defineStore('wiki', () => {
       allowedUserIds,
       editorUserIds,
       content,
+      editorMode,
     });
     pages.value.push(page);
     return page.id;
@@ -647,11 +865,21 @@ export const useWikiStore = defineStore('wiki', () => {
     getRootSharedSpaces,
     getChildSpaces,
     canCreateSubSpace,
+    canManageSpace,
+    canDeleteSpace,
     getPagesBySpace,
     getPagesBySpaceRecursive,
     countViewablePagesBySpaceRecursive,
     getPage,
     ensurePage,
+    loadPageContent,
+    checkPageVersion,
+    loadSpaceCatalog,
+    loadSpaceTree,
+    isSpaceTreeLoaded,
+    isCatalogLoaded,
+    catalogHasMoreEntries,
+    isCatalogLoading,
     upsertPage,
     upsertSpace,
     getTree,
@@ -683,6 +911,9 @@ export const useWikiStore = defineStore('wiki', () => {
     resolveWikiConflict,
     createPage,
     createSpace,
+    updateSpace,
+    deleteSpace,
+    renamePage,
     deletePage,
     removePagesLocal,
     publishPageToSpace,

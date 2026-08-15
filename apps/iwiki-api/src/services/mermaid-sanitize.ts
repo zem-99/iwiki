@@ -59,13 +59,26 @@ export function sanitizeMermaidSource(raw: string): string {
     return `|${quoteLabel(L)}|`;
   });
 
-  // 3) 矩形 / 菱形 / 圆角节点
+  // 3) 节点形状：圆角/体育场先于普通 []，再 () / (( ))
+  s = s.replace(/(\b[\w.-]+)\(\[([^\]\n]*)\]\)/g, (_m, id: string, text: string) =>
+    quoteShape(id, '([', '])', text)
+  );
+  s = s.replace(/(\b[\w.-]+)\[\[([^\]\n]*)\]\]/g, (_m, id: string, text: string) =>
+    quoteShape(id, '[[', ']]', text)
+  );
   s = s.replace(/(\b[\w.-]+)\[([^\]\n]*)\]/g, (_m, id: string, text: string) =>
     quoteShape(id, '[', ']', text)
   );
   s = s.replace(/(\b[\w.-]+)\{([^\}\n]*)\}/g, (_m, id: string, text: string) =>
     quoteShape(id, '{', '}', text)
   );
+  s = s.replace(/(\b[\w.-]+)\(\(([^)\n]*)\)\)/g, (_m, id: string, text: string) =>
+    quoteShape(id, '((', '))', text)
+  );
+  s = s.replace(/(\b[\w.-]+)\(([^)\n]*)\)/g, (_m, id: string, text: string) => {
+    if (text.startsWith('[')) return `${id}(${text})`;
+    return quoteShape(id, '(', ')', text);
+  });
 
   return s;
 }

@@ -1,13 +1,18 @@
 import { db } from '../db/init.js';
-import type { AiProviderId } from './ai-models.js';
-import { AI_MODELS } from './ai-models.js';
+import {
+  listCustomEndpointsForAdmin,
+  listCustomEndpoints,
+  isCustomEndpointConfigured,
+} from './ai-custom-endpoints.js';
+import type { BuiltinAiProviderId } from './ai-models.js';
+import { AI_MODELS, isCustomModelConfigured, listAllModels } from './ai-models.js';
 
-const PROVIDER_KEYS: Record<AiProviderId, string> = {
+const PROVIDER_KEYS: Record<BuiltinAiProviderId, string> = {
   deepseek: 'deepseek_api_key',
   mimo: 'mimo_api_key',
 };
 
-const PROVIDER_ENV_KEYS: Record<AiProviderId, string> = {
+const PROVIDER_ENV_KEYS: Record<BuiltinAiProviderId, string> = {
   deepseek: 'DEEPSEEK_API_KEY',
   mimo: 'MIMO_API_KEY',
 };
@@ -28,12 +33,12 @@ function getDbSetting(key: string): string | null {
   return value || null;
 }
 
-function getEnvKey(provider: AiProviderId): string | null {
+function getEnvKey(provider: BuiltinAiProviderId): string | null {
   const value = process.env[PROVIDER_ENV_KEYS[provider]]?.trim();
   return value || null;
 }
 
-function getDbProviderKey(provider: AiProviderId): string | null {
+function getDbProviderKey(provider: BuiltinAiProviderId): string | null {
   return getDbSetting(PROVIDER_KEYS[provider]);
 }
 
@@ -65,18 +70,26 @@ export function isMimoConfigured(): boolean {
   return Boolean(getMimoApiKey());
 }
 
-export function isProviderConfigured(provider: AiProviderId): boolean {
+export function isProviderConfigured(provider: BuiltinAiProviderId): boolean {
   if (provider === 'deepseek') return isDeepSeekConfigured();
   return isMimoConfigured();
 }
 
 export function isAiConfigured(): boolean {
-  return AI_MODELS.some((model) => isProviderConfigured(model.provider));
+  if (
+    AI_MODELS.some((model) =>
+      model.provider === 'custom' ? false : isProviderConfigured(model.provider)
+    )
+  ) {
+    return true;
+  }
+  return listCustomEndpoints().some((endpoint) => isCustomEndpointConfigured(endpoint));
 }
 
 export function isModelConfigured(modelId: string): boolean {
-  const model = AI_MODELS.find((item) => item.id === modelId);
+  const model = listAllModels().find((item) => item.id === modelId);
   if (!model) return false;
+  if (model.provider === 'custom') return isCustomModelConfigured(modelId);
   return isProviderConfigured(model.provider);
 }
 
@@ -118,15 +131,16 @@ export function setUserModelEnabled(
   updates: Record<string, boolean>,
   updatedBy: string | null
 ) {
+  const allModels = listAllModels();
   const next = { ...getUserModelEnabledMap() };
-  for (const model of AI_MODELS) {
+  for (const model of allModels) {
     if (Object.prototype.hasOwnProperty.call(updates, model.id)) {
       next[model.id] = Boolean(updates[model.id]);
     }
   }
   // 只保留已知模型 id
   const cleaned: Record<string, boolean> = {};
-  for (const model of AI_MODELS) {
+  for (const model of allModels) {
     cleaned[model.id] = Object.prototype.hasOwnProperty.call(next, model.id)
       ? next[model.id] !== false
       : true;
@@ -148,7 +162,7 @@ export type AiProviderAdminStatus = {
   baseUrl?: string;
 };
 
-function getProviderAdminStatus(provider: AiProviderId): AiProviderAdminStatus {
+function getProviderAdminStatus(provider: BuiltinAiProviderId): AiProviderAdminStatus {
   const fromEnv = Boolean(getEnvKey(provider));
   const dbKey = getDbProviderKey(provider);
   const activeKey = provider === 'deepseek' ? getDeepSeekApiKey() : getMimoApiKey();
@@ -175,10 +189,13 @@ export function getAiSettingsForAdmin() {
       deepseek: getProviderAdminStatus('deepseek'),
       mimo: getProviderAdminStatus('mimo'),
     },
-    models: AI_MODELS.map((model) => ({
+    customEndpoints: listCustomEndpointsForAdmin(),
+    models: listAllModels().map((model) => ({
       id: model.id,
       label: model.label,
       provider: model.provider,
+      format: model.format,
+      apiModel: model.apiModel,
       configured: isModelConfigured(model.id),
       enabledForUsers: Object.prototype.hasOwnProperty.call(enabledMap, model.id)
         ? enabledMap[model.id] !== false
@@ -198,7 +215,11 @@ export function getDeepSeekSettingsForAdmin() {
   };
 }
 
-export function setProviderApiKey(provider: AiProviderId, apiKey: string, updatedBy: string | null) {
+export function setProviderApiKey(
+  provider: BuiltinAiProviderId,
+  apiKey: string,
+  updatedBy: string | null
+) {
   if (getEnvKey(provider)) {
     throw new Error(
       `已在 .env 中配置 ${PROVIDER_ENV_KEYS[provider]}，请修改环境变量或移除后重试`
@@ -221,7 +242,7 @@ export function setProviderApiKey(provider: AiProviderId, apiKey: string, update
   ).run(PROVIDER_KEYS[provider], trimmed, now, updatedBy);
 }
 
-export function clearProviderApiKey(provider: AiProviderId) {
+export function clearProviderApiKey(provider: BuiltinAiProviderId) {
   if (getEnvKey(provider)) {
     throw new Error(`已在 .env 中配置 ${PROVIDER_ENV_KEYS[provider]}，无法从界面清除`);
   }

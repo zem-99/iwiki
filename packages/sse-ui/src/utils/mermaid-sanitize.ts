@@ -49,11 +49,26 @@ export function sanitizeMermaidSource(raw: string): string {
     return `|${quoteLabel(L)}|`;
   });
 
+  // 圆角矩形 ([text]) / 体育馆 [[text]] 先于普通 []
+  s = s.replace(/(\b[\w.-]+)\(\[([^\]\n]*)\]\)/g, (_m, id: string, text: string) =>
+    quoteShape(id, '([', '])', text)
+  );
+  s = s.replace(/(\b[\w.-]+)\[\[([^\]\n]*)\]\]/g, (_m, id: string, text: string) =>
+    quoteShape(id, '[[', ']]', text)
+  );
   s = s.replace(/(\b[\w.-]+)\[([^\]\n]*)\]/g, (_m, id: string, text: string) =>
     quoteShape(id, '[', ']', text)
   );
   s = s.replace(/(\b[\w.-]+)\{([^\}\n]*)\}/g, (_m, id: string, text: string) =>
     quoteShape(id, '{', '}', text)
+  );
+  s = s.replace(/(\b[\w.-]+)\(([^)\n]*)\)/g, (_m, id: string, text: string) => {
+    // 跳过已处理的 ([...])
+    if (text.startsWith('[')) return `${id}(${text})`;
+    return quoteShape(id, '(', ')', text);
+  });
+  s = s.replace(/(\b[\w.-]+)\(\(([^)\n]*)\)\)/g, (_m, id: string, text: string) =>
+    quoteShape(id, '((', '))', text)
   );
 
   return s;

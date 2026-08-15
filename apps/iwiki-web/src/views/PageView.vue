@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import DocNavPanel from '@/components/DocNavPanel.vue';
 import EditRequestButton from '@/components/EditRequestButton.vue';
 import PermissionGate from '@/components/PermissionGate.vue';
+import PageStaleBanner from '@/components/PageStaleBanner.vue';
 import { usePageReader } from '@/composables/wiki/usePageReader';
 import { formatPageEditorsSummary } from '@/utils/page-editors';
 import { appPath } from '@/utils/app-path';
@@ -15,11 +16,22 @@ const {
   canView,
   canEdit,
   resolving,
+  staleUpdate,
+  reloadForUpdate,
   goSpaces,
   goEdit,
 } = usePageReader();
 
 const router = useRouter();
+const staleDismissed = ref(false);
+const showStaleBanner = computed(() => staleUpdate.value && !staleDismissed.value);
+
+watch(
+  () => page.value?.id,
+  () => {
+    staleDismissed.value = false;
+  }
+);
 
 const editorsModalOpen = ref(false);
 
@@ -129,6 +141,11 @@ function onMarkdownNavigate(path: string) {
 </script>
 
 <template>
+  <PageStaleBanner
+    :visible="showStaleBanner"
+    @reload="reloadForUpdate"
+    @dismiss="staleDismissed = true"
+  />
   <div v-if="page" class="doc-page">
     <div class="doc-page__scroll">
       <PermissionGate v-if="!canView" :page="page" />
@@ -171,7 +188,8 @@ function onMarkdownNavigate(path: string) {
         </header>
 
         <div class="doc-article__body iwiki-prose">
-          <SlMarkdownView :content="displayContent" @navigate="onMarkdownNavigate" />
+          <p v-if="resolving && !page.content" class="doc-article__loading">正在加载文档…</p>
+          <SlMarkdownView v-else :content="displayContent" @navigate="onMarkdownNavigate" />
         </div>
       </article>
     </div>
@@ -293,6 +311,27 @@ function onMarkdownNavigate(path: string) {
 .doc-article__edit { flex-shrink: 0; margin-top: 0.25rem; }
 .doc-article__body {
   padding: 0 0.125rem;
+}
+.doc-article__loading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 2rem 0;
+  font-size: 0.875rem;
+  color: var(--iwiki-muted-fg);
+}
+.doc-article__loading::before {
+  content: '';
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  border: 2px solid var(--iwiki-border-subtle);
+  border-top-color: var(--iwiki-primary);
+  border-radius: 50%;
+  animation: doc-spin 0.8s linear infinite;
+}
+@keyframes doc-spin {
+  to { transform: rotate(360deg); }
 }
 .doc-editors-list {
   list-style: none;

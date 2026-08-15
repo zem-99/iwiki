@@ -124,6 +124,7 @@ export function initSchema() {
   ensureSpacePersonalColumns();
   ensureSpaceParentColumn();
   ensurePageEditorsTable();
+  ensurePageEditorModeColumn();
   ensurePageRagChunksTable();
   ensureWikiCollabTables();
   ensureAccessRequestColumns();
@@ -132,6 +133,14 @@ export function initSchema() {
   ensureCodeWikiTables();
   ensureCodeWikiQuotaRequestTable();
   ensureCodeWikiProUsageTable();
+}
+
+/** rich = 所见即所得；markdown = 源码双栏。Skill/API 带正文创建默认 markdown */
+function ensurePageEditorModeColumn() {
+  const cols = db.prepare('PRAGMA table_info(pages)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'editor_mode')) {
+    db.exec(`ALTER TABLE pages ADD COLUMN editor_mode TEXT NOT NULL DEFAULT 'rich'`);
+  }
 }
 
 function ensureCodeWikiTables() {
@@ -173,6 +182,9 @@ function ensureCodeWikiTables() {
   }
   if (!names.has('progress_detail')) {
     db.exec(`ALTER TABLE code_wikis ADD COLUMN progress_detail TEXT`);
+  }
+  if (!names.has('wiki_space_id')) {
+    db.exec(`ALTER TABLE code_wikis ADD COLUMN wiki_space_id TEXT`);
   }
 
   db.exec(`

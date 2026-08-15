@@ -1,5 +1,10 @@
 import { getModelDefinition } from './ai-models.js';
 import {
+  getCustomEndpoint,
+  isCustomEndpointConfigured,
+  normalizeChatCompletionsUrl,
+} from './ai-custom-endpoints.js';
+import {
   getDeepSeekApiKey,
   getMimoApiKey,
   getMimoChatCompletionsUrl,
@@ -52,6 +57,15 @@ type StreamDelta = {
   }[];
 };
 
+type ResolvedEndpoint = {
+  apiUrl: string;
+  apiKey: string | null;
+  label: string;
+  apiModel: string;
+  /** vLLM 等自部署可无 Key */
+  requireAuth: boolean;
+};
+
 function parseSseLines(buffer: string, onData: (payload: string) => void): string {
   const parts = buffer.split('\n');
   const rest = parts.pop() ?? '';
@@ -67,34 +81,55 @@ function parseSseLines(buffer: string, onData: (payload: string) => void): strin
   return rest;
 }
 
-function resolveProviderEndpoint(provider: 'deepseek' | 'mimo') {
+function resolveProviderEndpoint(provider: 'deepseek' | 'mimo'): Omit<ResolvedEndpoint, 'apiModel'> {
   if (provider === 'deepseek') {
     return {
       apiUrl: 'https://api.deepseek.com/chat/completions',
       apiKey: getDeepSeekApiKey(),
       label: 'DeepSeek',
+      requireAuth: true,
     };
   }
   return {
     apiUrl: getMimoChatCompletionsUrl(),
     apiKey: getMimoApiKey(),
     label: 'MiMo',
+    requireAuth: true,
   };
 }
 
-function resolveEndpoint(modelId: string) {
+function resolveEndpoint(modelId: string): ResolvedEndpoint {
   const model = getModelDefinition(modelId);
   if (!model) {
     throw new Error(`不支持的模型：${modelId}`);
   }
-  if (!isProviderConfigured(model.provider)) {
+
+  if (model.provider === 'custom') {
+    const endpoint = getCustomEndpoint(modelId);
+    if (!endpoint || !isCustomEndpointConfigured(endpoint)) {
+      throw new Error(
+        `${model.label} 未完整配置（baseUrl / model${endpoint?.format === 'openai' ? ' / apiKey' : ''}）`
+      );
+    }
+    const apiKey = endpoint.apiKey.trim() || null;
+    return {
+      apiUrl: normalizeChatCompletionsUrl(endpoint.baseUrl),
+      apiKey,
+      label: model.label,
+      apiModel: endpoint.model,
+      requireAuth: endpoint.format === 'openai',
+    };
+  }
+
+  const builtinProvider = model.provider;
+  if (!isProviderConfigured(builtinProvider)) {
     throw new Error(`${model.label} 的 API Key 未配置，请在平台管理或 .env 中设置`);
   }
-  const { apiUrl, apiKey, label } = resolveProviderEndpoint(model.provider);
+  const { apiUrl, apiKey, label, requireAuth } = resolveProviderEndpoint(builtinProvider);
   if (!apiKey) {
     throw new Error(`${label} API Key 未配置`);
   }
-  return { apiUrl, apiKey, label, model };
+  return { apiUrl, apiKey, label, apiModel: model.apiModel, requireAuth };
 }
 
 async function readErrorMessage(res: Response, label: string): Promise<string> {
@@ -109,27 +144,85 @@ async function readErrorMessage(res: Response, label: string): Promise<string> {
   return message;
 }
 
+function formatFetchError(label: string, err: unknown): Error {
+  const base = err instanceof Error ? err.message : String(err);
+  const cause =
+    err instanceof Error && err.cause instanceof Error
+      ? err.cause.message
+      : err instanceof Error && err.cause
+        ? String(err.cause)
+        : '';
+  const detail = cause && cause !== base ? `${base} (${cause})` : base;
+  return new Error(
+    `${label} 网络请求失败：${detail}。请检查本机能否访问模型 API，或稍后重试。`
+  );
+}
+
+function isRetryableFetchError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = `${err.message} ${err.cause instanceof Error ? err.cause.message : ''}`.toLowerCase();
+  return (
+    msg.includes('fetch failed') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('econnrefused') ||
+    msg.includes('socket') ||
+    msg.includes('network')
+  );
+}
+
+async function fetchChatCompletions(
+  apiUrl: string,
+  apiKey: string | null,
+  body: Record<string, unknown>,
+  label: string,
+  requireAuth: boolean
+): Promise<Response> {
+  if (requireAuth && !apiKey) {
+    throw new Error(`${label} API Key 未配置`);
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const doFetch = () =>
+    fetch(apiUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+
+  try {
+    return await doFetch();
+  } catch (err) {
+    if (!isRetryableFetchError(err)) throw formatFetchError(label, err);
+    try {
+      await new Promise((r) => setTimeout(r, 400));
+      return await doFetch();
+    } catch (err2) {
+      throw formatFetchError(label, err2);
+    }
+  }
+}
+
 export async function streamChatCompletion(
   messages: ChatMessage[],
   handlers: StreamChunkHandlers,
   modelId: string
 ): Promise<void> {
-  const { apiUrl, apiKey, label } = resolveEndpoint(modelId);
+  const { apiUrl, apiKey, label, apiModel, requireAuth } = resolveEndpoint(modelId);
 
   const body: Record<string, unknown> = {
-    model: modelId,
+    model: apiModel,
     messages,
     stream: true,
   };
 
-  const res = await fetch(apiUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
+  const res = await fetchChatCompletions(apiUrl, apiKey, body, label, requireAuth);
 
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, label));
@@ -211,10 +304,10 @@ export async function chatCompletion(
     temperature?: number;
   }
 ): Promise<ChatCompletionResult> {
-  const { apiUrl, apiKey, label } = resolveEndpoint(opts.modelId);
+  const { apiUrl, apiKey, label, apiModel, requireAuth } = resolveEndpoint(opts.modelId);
 
   const body: Record<string, unknown> = {
-    model: opts.modelId,
+    model: apiModel,
     messages,
     stream: false,
   };
@@ -224,14 +317,7 @@ export async function chatCompletion(
     body.tool_choice = opts.tool_choice ?? 'auto';
   }
 
-  const res = await fetch(apiUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
+  const res = await fetchChatCompletions(apiUrl, apiKey, body, label, requireAuth);
 
   if (!res.ok) {
     throw new Error(await readErrorMessage(res, label));

@@ -13,6 +13,7 @@ import type { Visibility } from '../../types.js';
 import { deleteConflictDraft, getConflictDraft, saveConflictDraft } from './conflict-draft.js';
 import { acquireEditLock, refreshEditLock, type LockInfo } from './edit-lock.js';
 import { hasConflictMarkers, threeWayMerge } from './merge-service.js';
+import { normalizeMarkdownContent } from '../markdown-normalize.js';
 import { ensureInitialRevision, appendRevision } from './revision-writer.js';
 import { getLatestRevNo, getLatestPageText, loadRevisionText } from './revision-loader.js';
 import { enqueueWrite } from './write-queue.js';
@@ -66,6 +67,7 @@ export type SavePageInput = {
   visibility?: Visibility;
   allowedUserIds?: string[];
   editorUserIds?: string[];
+  editorMode?: 'rich' | 'markdown';
 };
 
 export type SavePageResult =
@@ -125,7 +127,11 @@ export function savePageWithMerge(input: SavePageInput): Promise<SavePageResult>
       finalText = merge.mergedText;
     }
 
-    const { newRevNo } = appendRevision(input.pageId, input.userId, finalText);
+    const { newRevNo } = appendRevision(
+      input.pageId,
+      input.userId,
+      normalizeMarkdownContent(finalText)
+    );
 
     if (input.title !== undefined || input.visibility !== undefined || input.allowedUserIds) {
       const title = input.title ?? page.title;
@@ -140,6 +146,13 @@ export function savePageWithMerge(input: SavePageInput): Promise<SavePageResult>
         input.pageId
       );
       setAllowedUsers('page', input.pageId, allowed);
+    }
+
+    if (input.editorMode === 'rich' || input.editorMode === 'markdown') {
+      db.prepare('UPDATE pages SET editor_mode = ? WHERE id = ?').run(
+        input.editorMode,
+        input.pageId
+      );
     }
 
     recordPageEditors(input.pageId, page.editorId, input.userId, input.editorUserIds);
@@ -174,7 +187,7 @@ export function resolveConflictSave(
     }
 
     const page = assertEditable(pageId, userId, userRole);
-    const { newRevNo } = appendRevision(pageId, userId, finalContent);
+    const { newRevNo } = appendRevision(pageId, userId, normalizeMarkdownContent(finalContent));
     deleteConflictDraft(pageId, userId);
 
     if (meta?.title !== undefined || meta?.visibility !== undefined || meta?.allowedUserIds) {

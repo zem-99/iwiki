@@ -15,7 +15,7 @@ import {
 import { buildRepoTreeSummary, collectRepoFiles, type RepoFile } from './code-wiki-filter.js';
 import { completeChat, resolveCodeWikiModelId } from './code-wiki-llm.js';
 import { getCodeWikiWorkDir } from './code-wiki-paths.js';
-import { CODE_WIKI_SPACE_ID } from './code-wiki-space.js';
+import { ensureCodeWikiSubSpace } from './code-wiki-space.js';
 import { appPath } from './public-url.js';
 import { fetchRepoArchive } from './code-wiki-fetch.js';
 import {
@@ -720,7 +720,8 @@ function buildIndexContent(
   plan: WikiPlan,
   exploration: RepoExploration,
   modelId: string,
-  children: { title: string; id: string; parentSlug: string | null; slug: string }[]
+  children: { title: string; id: string; parentSlug: string | null; slug: string }[],
+  spaceId: string
 ) {
   const top = children.filter((c) => !c.parentSlug);
   const byParent = new Map<string, typeof children>();
@@ -731,7 +732,7 @@ function buildIndexContent(
     byParent.set(c.parentSlug, list);
   }
   const linkLine = (c: { title: string; id: string }) =>
-    `- [${c.title}](${appPath(`/space/${CODE_WIKI_SPACE_ID}/page/${c.id}`)})`;
+    `- [${c.title}](${appPath(`/space/${spaceId}/page/${c.id}`)})`;
   const links = top
     .map((c) => {
       const nested = byParent.get(c.slug) || [];
@@ -1548,8 +1549,15 @@ export async function runCodeWikiPipeline(
 
     if (!getCodeWikiRow(id)) return;
 
+    // 每个仓库对应一个子空间（挂在「代码仓库 Wiki」下），而非根文档
+    const wikiSpaceId = ensureCodeWikiSubSpace(
+      row.wiki_space_id ?? null,
+      plan!.rootTitle || row.repo_name || 'CodeWiki'
+    );
+    updateCodeWikiProgress(id, { wikiSpaceId });
+
     const rootId = insertPage({
-      spaceId: CODE_WIKI_SPACE_ID,
+      spaceId: wikiSpaceId,
       parentId: null,
       title: plan!.rootTitle,
       content: `生成中，请稍候刷新…`,
@@ -1570,7 +1578,7 @@ export async function runCodeWikiPipeline(
           ? slugToId.get(child.parentSlug)!
           : rootId;
       const pid = insertPage({
-        spaceId: CODE_WIKI_SPACE_ID,
+        spaceId: wikiSpaceId,
         parentId,
         title: child.title,
         content: child.content,
@@ -1602,7 +1610,7 @@ export async function runCodeWikiPipeline(
         | undefined;
       if (!parentRow) continue;
       const toc = kids
-        .map((k) => `- [${k.title}](${appPath(`/space/${CODE_WIKI_SPACE_ID}/page/${k.id}`)})`)
+        .map((k) => `- [${k.title}](${appPath(`/space/${wikiSpaceId}/page/${k.id}`)})`)
         .join('\n');
       const appendix = `\n\n## 子文档\n\n${toc}\n`;
       if (parentRow.content.includes('## 子文档')) continue;
@@ -1619,7 +1627,8 @@ export async function runCodeWikiPipeline(
       plan!,
       exploration!,
       modelId,
-      publishedChildren
+      publishedChildren,
+      wikiSpaceId
     );
     indexMd = ensureRepoLinkMarkdown(indexMd, row.repo_url);
     db.prepare('UPDATE pages SET content = ?, updated_at = ? WHERE id = ?').run(indexMd, now, rootId);

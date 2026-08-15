@@ -17,6 +17,11 @@ import {
 import type { Visibility } from '../types.js';
 import { deleteOwnPage, publishPageToSpace } from '../services/page-publish.js';
 import { indexPageAsync } from '../services/rag-index.js';
+import {
+  normalizeMarkdownContent,
+  parseEditorMode,
+  resolveCreateEditorMode,
+} from '../services/markdown-normalize.js';
 
 const router = Router();
 
@@ -46,17 +51,51 @@ router.get('/hot', authMiddleware, (req, res) => {
   res.json({ pages });
 });
 
+/** 搜索打分：标题优先 + 多词 AND 语义 + 词元兜底 */
+function searchScore(title: string, content: string, rawQuery: string): number {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return -1;
+  const t = title.toLowerCase();
+  const c = content.toLowerCase();
+
+  // 英文/空格切词；中文整体保留参与子串匹配
+  const tokens = q.split(/\s+/).filter(Boolean);
+
+  const titleHas = t.includes(q);
+  const contentHas = c.includes(q);
+
+  let score = 0;
+  if (t === q) score += 1000;
+  else if (t.startsWith(q)) score += 500;
+  else if (titleHas) score += 300;
+  if (contentHas) score += 120;
+
+  // 多词：全部命中标题/正文额外加分（AND 语义）
+  if (tokens.length > 1) {
+    if (tokens.every((tk) => t.includes(tk))) score += 200;
+    else if (tokens.every((tk) => c.includes(tk))) score += 80;
+  }
+
+  if (titleHas || contentHas) return score;
+
+  // 兜底：部分词元命中（标题权重高）
+  const titleHit = tokens.filter((tk) => t.includes(tk)).length;
+  const contentHit = tokens.filter((tk) => c.includes(tk)).length;
+  return titleHit || contentHit ? titleHit * 20 + contentHit * 5 : -1;
+}
+
 router.get('/search', authMiddleware, (req, res) => {
-  const q = String(req.query.q ?? '')
-    .toLowerCase()
-    .trim();
+  const q = String(req.query.q ?? '').trim();
   if (!q) {
     res.json({ pages: [] });
     return;
   }
-  const pages = accessiblePages(req.user!).filter(
-    (p) => p.title.toLowerCase().includes(q) || p.content.toLowerCase().includes(q)
-  );
+  const pages = accessiblePages(req.user!)
+    .map((p) => ({ p, score: searchScore(p.title, p.content, q) }))
+    .filter((x) => x.score >= 0)
+    .sort((a, b) => b.score - a.score || a.p.title.localeCompare(b.p.title, 'zh'))
+    .slice(0, 50)
+    .map((x) => x.p);
   res.json({ pages });
 });
 
@@ -91,6 +130,37 @@ router.get('/recent', authMiddleware, (req, res) => {
     })
     .filter(Boolean);
   res.json({ records });
+});
+
+router.get('/:pageId/meta', authMiddleware, (req, res) => {
+  const row = db.prepare('SELECT * FROM pages WHERE id = ?').get(req.params.pageId) as
+    | Parameters<typeof mapPage>[0]
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: '页面不存在' });
+    return;
+  }
+  const page = mapPage(row);
+  const spaceRow = getSpaceRow(page.spaceId);
+  if (!spaceRow) {
+    res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const space = mapSpace(spaceRow);
+  const granted = getGrantedPageIds(req.user!.id);
+  if (!canViewPage(page, space, req.user!.id, granted, req.user!.role)) {
+    res.status(403).json({ error: '无权查看' });
+    return;
+  }
+  res.json({
+    page: {
+      id: page.id,
+      spaceId: page.spaceId,
+      title: page.title,
+      updatedAt: page.updatedAt,
+      visibility: page.visibility,
+    },
+  });
 });
 
 router.get('/:pageId', authMiddleware, (req, res) => {
@@ -153,6 +223,7 @@ router.post('/', authMiddleware, (req, res) => {
     allowedUserIds = [],
     editorUserIds = [],
     content = '',
+    editorMode,
   } = req.body as {
     spaceId?: string;
     title?: string;
@@ -161,6 +232,7 @@ router.post('/', authMiddleware, (req, res) => {
     allowedUserIds?: string[];
     editorUserIds?: string[];
     content?: string;
+    editorMode?: string;
   };
   if (!spaceId || !title?.trim()) {
     res.status(400).json({ error: '缺少 spaceId 或 title' });
@@ -181,20 +253,24 @@ router.post('/', authMiddleware, (req, res) => {
   const vis = visibility ?? defaultVis;
   const allowed =
     vis === 'public' ? [] : withCreatorAllowed(userId, allowedUserIds ?? []);
+  const rawContent = typeof content === 'string' ? content : '';
+  const normalizedContent = normalizeMarkdownContent(rawContent);
+  const mode = resolveCreateEditorMode(editorMode, normalizedContent);
   const id = `page-${nanoid(8)}`;
   const now = new Date().toISOString().slice(0, 10);
   db.prepare(`
-    INSERT INTO pages (id, space_id, parent_id, title, content, visibility, editor_id, view_count, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+    INSERT INTO pages (id, space_id, parent_id, title, content, visibility, editor_id, view_count, updated_at, editor_mode)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
   `).run(
     id,
     spaceId,
     parentId,
     title.trim(),
-    typeof content === 'string' ? content : '',
+    normalizedContent,
     vis,
     req.user!.id,
-    now
+    now,
+    mode
   );
   setAllowedUsers('page', id, allowed);
   recordPageEditors(id, userId, userId, editorUserIds);
@@ -202,6 +278,9 @@ router.post('/', authMiddleware, (req, res) => {
   const page = mapPage(
     db.prepare('SELECT * FROM pages WHERE id = ?').get(id) as Parameters<typeof mapPage>[0]
   );
+  if (normalizedContent.trim()) {
+    indexPageAsync(page.id, page.title, page.content);
+  }
   res.status(201).json({ page });
 });
 
@@ -225,12 +304,13 @@ router.put('/:pageId', authMiddleware, (req, res) => {
     return;
   }
 
-  const { title, content, visibility, allowedUserIds, editorUserIds } = req.body as {
+  const { title, content, visibility, allowedUserIds, editorUserIds, editorMode } = req.body as {
     title?: string;
     content?: string;
     visibility?: Visibility;
     allowedUserIds?: string[];
     editorUserIds?: string[];
+    editorMode?: string;
   };
   const vis = visibility ?? page.visibility;
   const allowed =
@@ -238,14 +318,20 @@ router.put('/:pageId', authMiddleware, (req, res) => {
       ? []
       : withCreatorAllowed(req.user!.id, allowedUserIds ?? page.allowedUserIds);
   const now = new Date().toISOString().slice(0, 10);
+  const nextContent =
+    content !== undefined
+      ? normalizeMarkdownContent(typeof content === 'string' ? content : '')
+      : page.content;
+  const mode = parseEditorMode(editorMode) ?? page.editorMode ?? 'rich';
   db.prepare(`
-    UPDATE pages SET title = ?, content = ?, visibility = ?, updated_at = ?
+    UPDATE pages SET title = ?, content = ?, visibility = ?, updated_at = ?, editor_mode = ?
     WHERE id = ?
   `).run(
     title ?? page.title,
-    content ?? page.content,
+    nextContent,
     vis,
     now,
+    mode,
     page.id
   );
   setAllowedUsers('page', page.id, allowed);

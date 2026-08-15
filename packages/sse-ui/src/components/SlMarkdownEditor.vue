@@ -1177,5 +1177,17 @@ onBeforeUnmount(() => {
   .sl-live__bar {
     padding: 0.4rem 0.85rem;
   }
+  .sl-live__editor {
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-user-select: text;
+    user-select: text;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    caret-color: #0f172a;
+  }
+  .sl-live__editor:focus {
+    outline: none;
+  }
 }
 </style>

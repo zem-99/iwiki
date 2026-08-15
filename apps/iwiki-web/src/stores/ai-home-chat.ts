@@ -1,16 +1,48 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref, triggerRef } from 'vue';
 import type { RagMessage } from '@/services/ai-rag';
 
-const STORAGE_PREFIX = 'iwiki-ai-home';
+const STORAGE_PREFIX = 'iwiki-ai-chat-v2';
+const LEGACY_PREFIX = 'iwiki-ai-home';
+const MAX_SESSIONS = 40;
 
-type PersistedPayload = {
+export type AiMountMode = 'global' | 'space' | 'document' | 'pages';
+
+export type AiMountConfig = {
+  mode: AiMountMode;
+  /** space / pages 模式下的空间（pages 可选，用于筛选添加文档） */
+  spaceId?: string;
+  /** document 模式 */
+  pageId?: string;
+  /** pages 模式：显式挂载的文档 id */
+  pageIds?: string[];
+};
+
+export type AiChatSession = {
+  id: string;
+  title: string;
   messages: RagMessage[];
   draft: string;
+  mount: AiMountConfig;
+  createdAt: number;
+  updatedAt: number;
+};
+
+type PersistedPayload = {
+  sessions: AiChatSession[];
+  activeSessionId: string | null;
 };
 
 function storageKey(userId: string) {
   return `${STORAGE_PREFIX}:${userId}`;
+}
+
+function legacyKey(userId: string) {
+  return `${LEGACY_PREFIX}:${userId}`;
+}
+
+function newId() {
+  return `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function toPersistedMessages(messages: RagMessage[]): RagMessage[] {
@@ -19,64 +51,270 @@ function toPersistedMessages(messages: RagMessage[]): RagMessage[] {
     .map(({ streaming: _s, ...rest }) => rest);
 }
 
+function deriveTitle(messages: RagMessage[]): string {
+  const firstUser = messages.find((m) => m.role === 'user' && m.content.trim());
+  if (!firstUser) return '新对话';
+  const t = firstUser.content.trim().replace(/\s+/g, ' ');
+  return t.length > 28 ? `${t.slice(0, 28)}…` : t;
+}
+
+function createEmptySession(mount: AiMountConfig = { mode: 'global' }): AiChatSession {
+  const now = Date.now();
+  return {
+    id: newId(),
+    title: '新对话',
+    messages: [],
+    draft: '',
+    mount: { ...mount, pageIds: mount.pageIds ? [...mount.pageIds] : undefined },
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function migrateLegacy(userId: string): PersistedPayload | null {
+  try {
+    const raw = localStorage.getItem(legacyKey(userId));
+    if (!raw) return null;
+    const data = JSON.parse(raw) as { messages?: RagMessage[]; draft?: string };
+    const session = createEmptySession({ mode: 'global' });
+    session.messages = (data.messages ?? []).map((m) => ({ ...m, streaming: false }));
+    session.draft = data.draft ?? '';
+    session.title = deriveTitle(session.messages);
+    session.updatedAt = Date.now();
+    localStorage.removeItem(legacyKey(userId));
+    return { sessions: [session], activeSessionId: session.id };
+  } catch {
+    return null;
+  }
+}
+
 export const useAiHomeChatStore = defineStore('aiHomeChat', () => {
   const userId = ref<string | null>(null);
-  const messages = ref<RagMessage[]>([]);
-  const draft = ref('');
+  const sessions = ref<AiChatSession[]>([]);
+  const activeSessionId = ref<string | null>(null);
   const loaded = ref(false);
+  /** 每次消息变更递增，保证 UI 一定刷新（嵌套数组 mutation 有时不触发） */
+  const messagesRevision = ref(0);
+
+  const activeSession = computed(() =>
+    sessions.value.find((s) => s.id === activeSessionId.value) ?? null
+  );
+
+  const messages = computed(() => {
+    // 显式依赖 revision，避免只读到同一数组引用时不刷新
+    void messagesRevision.value;
+    return activeSession.value?.messages ?? [];
+  });
+
+  const draft = computed({
+    get: () => activeSession.value?.draft ?? '',
+    set: (value: string) => {
+      const s = activeSession.value;
+      if (!s) return;
+      s.draft = value;
+      s.updatedAt = Date.now();
+    },
+  });
+
+  const sessionList = computed(() =>
+    [...sessions.value].sort((a, b) => b.updatedAt - a.updatedAt)
+  );
+
+  function bumpMessages(_reason: string) {
+    messagesRevision.value += 1;
+    triggerRef(sessions);
+  }
+
+  function getActiveMessages(): RagMessage[] | null {
+    const s = sessions.value.find((x) => x.id === activeSessionId.value);
+    return s?.messages ?? null;
+  }
+
+  function pushMessage(msg: RagMessage) {
+    const s = ensureActive();
+    s.messages.push(msg);
+    s.updatedAt = Date.now();
+    if (msg.role === 'user') s.title = deriveTitle(s.messages);
+    bumpMessages(`push:${msg.role}:${msg.id}`);
+  }
+
+  function appendToMessage(id: string, field: 'content' | 'thinking', chunk: string) {
+    const list = getActiveMessages();
+    if (!list) return false;
+    const index = list.findIndex((m) => m.id === id);
+    if (index < 0) return false;
+    const current = list[index]!;
+    list.splice(index, 1, {
+      ...current,
+      [field]: `${current[field] ?? ''}${chunk}`,
+    });
+    bumpMessages(`append:${field}:${id}`);
+    return true;
+  }
+
+  function patchMessage(id: string, patch: Partial<RagMessage>) {
+    const list = getActiveMessages();
+    if (!list) return false;
+    const index = list.findIndex((m) => m.id === id);
+    if (index < 0) return false;
+    list.splice(index, 1, { ...list[index]!, ...patch });
+    bumpMessages(`patch:${id}`);
+    return true;
+  }
+
+  function persist() {
+    if (!userId.value) return;
+    const payload: PersistedPayload = {
+      sessions: sessions.value.map((s) => ({
+        ...s,
+        // 仅落盘时去掉 streaming 中的半截回复，内存里要保留以便 UI 更新
+        messages: toPersistedMessages(s.messages),
+        mount: {
+          ...s.mount,
+          pageIds: s.mount.pageIds ? [...s.mount.pageIds] : undefined,
+        },
+      })),
+      activeSessionId: activeSessionId.value,
+    };
+    localStorage.setItem(storageKey(userId.value), JSON.stringify(payload));
+  }
 
   function loadForUser(id: string) {
     if (userId.value === id && loaded.value) return;
     userId.value = id;
     try {
       const raw = localStorage.getItem(storageKey(id));
-      if (!raw) {
-        messages.value = [];
-        draft.value = '';
+      let data: PersistedPayload | null = raw
+        ? (JSON.parse(raw) as PersistedPayload)
+        : migrateLegacy(id);
+
+      if (!data?.sessions?.length) {
+        const s = createEmptySession({ mode: 'global' });
+        sessions.value = [s];
+        activeSessionId.value = s.id;
       } else {
-        const data = JSON.parse(raw) as PersistedPayload;
-        messages.value = (data.messages ?? []).map((m) => ({ ...m, streaming: false }));
-        draft.value = data.draft ?? '';
+        sessions.value = data.sessions.map((s) => ({
+          ...s,
+          messages: (s.messages ?? []).map((m) => ({ ...m, streaming: false })),
+          mount: s.mount ?? { mode: 'global' },
+          title: s.title || deriveTitle(s.messages ?? []),
+          createdAt: s.createdAt || Date.now(),
+          updatedAt: s.updatedAt || Date.now(),
+        }));
+        activeSessionId.value =
+          data.activeSessionId && sessions.value.some((s) => s.id === data!.activeSessionId)
+            ? data.activeSessionId
+            : sessions.value[0]!.id;
       }
     } catch {
-      messages.value = [];
-      draft.value = '';
+      const s = createEmptySession({ mode: 'global' });
+      sessions.value = [s];
+      activeSessionId.value = s.id;
     }
     loaded.value = true;
+    persist();
   }
 
   function save() {
-    if (!userId.value) return;
-    const payload: PersistedPayload = {
-      messages: toPersistedMessages(messages.value),
-      draft: draft.value,
+    const s = activeSession.value;
+    if (s) {
+      s.title = deriveTitle(s.messages);
+      s.updatedAt = Date.now();
+    }
+    persist();
+  }
+
+  function ensureActive() {
+    if (activeSession.value) return activeSession.value;
+    const s = createEmptySession({ mode: 'global' });
+    sessions.value.unshift(s);
+    activeSessionId.value = s.id;
+    persist();
+    return s;
+  }
+
+  function newSession(mount?: AiMountConfig) {
+    const s = createEmptySession(mount ?? activeSession.value?.mount ?? { mode: 'global' });
+    sessions.value.unshift(s);
+    if (sessions.value.length > MAX_SESSIONS) {
+      sessions.value = sessions.value
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, MAX_SESSIONS);
+    }
+    activeSessionId.value = s.id;
+    persist();
+    return s;
+  }
+
+  function switchSession(id: string) {
+    if (!sessions.value.some((s) => s.id === id)) return;
+    activeSessionId.value = id;
+    persist();
+  }
+
+  function deleteSession(id: string) {
+    const idx = sessions.value.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    sessions.value.splice(idx, 1);
+    if (!sessions.value.length) {
+      const s = createEmptySession({ mode: 'global' });
+      sessions.value = [s];
+      activeSessionId.value = s.id;
+    } else if (activeSessionId.value === id) {
+      activeSessionId.value = sessions.value[0]!.id;
+    }
+    persist();
+  }
+
+  function clearMessages() {
+    const s = ensureActive();
+    s.messages = [];
+    s.draft = '';
+    s.title = '新对话';
+    s.updatedAt = Date.now();
+    bumpMessages('clear');
+    persist();
+  }
+
+  function setMount(mount: AiMountConfig) {
+    const s = ensureActive();
+    s.mount = {
+      ...mount,
+      pageIds: mount.pageIds ? [...mount.pageIds] : undefined,
     };
-    localStorage.setItem(storageKey(userId.value), JSON.stringify(payload));
+    s.updatedAt = Date.now();
+    persist();
   }
 
   function resetSession() {
     userId.value = null;
-    messages.value = [];
-    draft.value = '';
+    sessions.value = [];
+    activeSessionId.value = null;
     loaded.value = false;
-  }
-
-  function clearMessages() {
-    messages.value = [];
-    draft.value = '';
-    if (userId.value) {
-      localStorage.removeItem(storageKey(userId.value));
-    }
   }
 
   return {
     userId,
+    sessions,
+    sessionList,
+    activeSessionId,
+    activeSession,
     messages,
+    messagesRevision,
     draft,
     loaded,
     loadForUser,
     save,
-    resetSession,
+    persist,
+    ensureActive,
+    newSession,
+    switchSession,
+    deleteSession,
     clearMessages,
+    setMount,
+    resetSession,
+    pushMessage,
+    appendToMessage,
+    patchMessage,
   };
 });

@@ -18,10 +18,12 @@ services:
       - "127.0.0.1:${API_PORT:-3001}:3001"
     volumes:
       - ./data:/app/data
+      - ./upload:/app/upload
       - ./.env:/app/.env:ro
     environment:
       NODE_ENV: production
       PORT: 3001
       IWIKI_DATA_DIR: /app/data
+      IWIKI_UPLOAD_DIR: /app/upload
       IWIKI_ENV_FILE: /app/.env
     restart: unless-stopped

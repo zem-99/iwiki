@@ -5,8 +5,13 @@ import { authMiddleware } from '../middleware/auth.js';
 import { getDefaultTeamId } from '../services/default-team.js';
 import {
   canCreateSubSpace,
+  canDeleteSpace,
+  canManageSpace,
+  canViewPage,
   canViewSpace,
+  getGrantedPageIds,
   getSpaceRow,
+  mapPage,
   mapSpace,
   setAllowedUsers,
   withCreatorAllowed,
@@ -15,6 +20,8 @@ import { isPlatformAdmin } from '../services/platform-admin.js';
 import type { Visibility } from '../types.js';
 
 const router = Router();
+const DEFAULT_CATALOG_LIMIT = 12;
+const MAX_CATALOG_LIMIT = 100;
 
 router.get('/', authMiddleware, (req, res) => {
   const rows = db.prepare('SELECT * FROM spaces ORDER BY updated_at DESC').all() as Parameters<
@@ -22,6 +29,158 @@ router.get('/', authMiddleware, (req, res) => {
   >[0][];
   const spaces = rows.map(mapSpace).filter((s) => canViewSpace(s, req.user!.id));
   res.json({ spaces });
+});
+
+/**
+ * 按需目录：某空间下一层子空间 + 根级/指定父文档的子页（仅元数据，无正文）
+ * query: limit, offset, parentPageId（空=空间根文档）
+ */
+router.get('/:spaceId/catalog', authMiddleware, (req, res) => {
+  const spaceRow = getSpaceRow(req.params.spaceId);
+  if (!spaceRow) {
+    res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const space = mapSpace(spaceRow);
+  const userId = req.user!.id;
+  if (!canViewSpace(space, userId)) {
+    res.status(403).json({ error: '无权查看该空间' });
+    return;
+  }
+
+  const limitRaw = Number(req.query.limit ?? DEFAULT_CATALOG_LIMIT);
+  const offsetRaw = Number(req.query.offset ?? 0);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(MAX_CATALOG_LIMIT, Math.max(1, Math.floor(limitRaw)))
+    : DEFAULT_CATALOG_LIMIT;
+  const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0;
+  const parentPageId =
+    typeof req.query.parentPageId === 'string' && req.query.parentPageId.trim()
+      ? req.query.parentPageId.trim()
+      : null;
+
+  const granted = getGrantedPageIds(userId);
+
+  // 仅空间根层（无 parentPageId）返回子空间
+  let childSpaces: ReturnType<typeof mapSpace>[] = [];
+  if (!parentPageId) {
+    const childRows = db
+      .prepare(
+        `SELECT * FROM spaces WHERE parent_id = ? ORDER BY name COLLATE NOCASE ASC`
+      )
+      .all(space.id) as Parameters<typeof mapSpace>[0][];
+    childSpaces = childRows.map(mapSpace).filter((s) => canViewSpace(s, userId));
+  }
+
+  const pageRows = (
+    parentPageId
+      ? (db
+          .prepare(
+            `SELECT * FROM pages WHERE space_id = ? AND parent_id = ? ORDER BY title COLLATE NOCASE ASC`
+          )
+          .all(space.id, parentPageId) as Parameters<typeof mapPage>[0][])
+      : (db
+          .prepare(
+            `SELECT * FROM pages WHERE space_id = ? AND parent_id IS NULL ORDER BY title COLLATE NOCASE ASC`
+          )
+          .all(space.id) as Parameters<typeof mapPage>[0][])
+  )
+    .map(mapPage)
+    .filter((p) => canViewPage(p, space, userId, granted))
+    .map((p) => ({ ...p, content: '' }));
+
+  // 子空间 + 文档合并后按 limit 截断（空间根层）
+  type Entry =
+    | { kind: 'space'; space: (typeof childSpaces)[0] }
+    | { kind: 'page'; page: (typeof pageRows)[0] };
+
+  const entries: Entry[] = parentPageId
+    ? pageRows.map((page) => ({ kind: 'page' as const, page }))
+    : [
+        ...childSpaces.map((s) => ({ kind: 'space' as const, space: s })),
+        ...pageRows.map((page) => ({ kind: 'page' as const, page })),
+      ];
+
+  const total = entries.length;
+  const slice = entries.slice(offset, offset + limit);
+  const hasMore = offset + slice.length < total;
+
+  res.json({
+    space,
+    childSpaces: slice.filter((e) => e.kind === 'space').map((e) => e.space),
+    pages: slice.filter((e) => e.kind === 'page').map((e) => e.page),
+    parentPageId,
+    total,
+    limit,
+    offset,
+    hasMore,
+  });
+});
+
+/**
+ * 整棵目录：一次性返回空间 + 全部可见后代子空间 + 全部可见文档（仅元数据，无正文）。
+ * 每个子空间/文档带 kind 标记（'space' | 'page'），供前端区分渲染。
+ */
+router.get('/:spaceId/tree', authMiddleware, (req, res) => {
+  const spaceRow = getSpaceRow(req.params.spaceId);
+  if (!spaceRow) {
+    res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const space = mapSpace(spaceRow);
+  const userId = req.user!.id;
+  if (!canViewSpace(space, userId)) {
+    res.status(403).json({ error: '无权查看该空间' });
+    return;
+  }
+
+  const granted = getGrantedPageIds(userId);
+
+  // 当前用户可见的全部空间，按 parentId 分组，用于递归收集后代子空间
+  const spaceRows = db.prepare('SELECT * FROM spaces').all() as Parameters<
+    typeof mapSpace
+  >[0][];
+  const visibleByParent = new Map<string, ReturnType<typeof mapSpace>[]>();
+  for (const row of spaceRows) {
+    const s = mapSpace(row);
+    if (!canViewSpace(s, userId)) continue;
+    const key = s.parentId ?? '';
+    const list = visibleByParent.get(key) ?? [];
+    list.push(s);
+    visibleByParent.set(key, list);
+  }
+
+  const childSpaces: ReturnType<typeof mapSpace>[] = [];
+  const collect = (parentId: string) => {
+    for (const s of visibleByParent.get(parentId) ?? []) {
+      childSpaces.push(s);
+      collect(s.id);
+    }
+  };
+  collect(space.id);
+
+  const spaceIds = new Set([space.id, ...childSpaces.map((s) => s.id)]);
+  const spaceById = new Map<string, ReturnType<typeof mapSpace>>([
+    ...childSpaces.map((s) => [s.id, s] as const),
+    [space.id, space],
+  ]);
+
+  const pageRows = db.prepare('SELECT * FROM pages').all() as Parameters<typeof mapPage>[0][];
+  const pages = pageRows
+    .filter((row) => spaceIds.has(row.space_id))
+    .map(mapPage)
+    .filter((p) => canViewPage(p, spaceById.get(p.spaceId)!, userId, granted))
+    .map((p) => ({ ...p, content: '', kind: 'page' as const }))
+    .sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+
+  // 结果确定化：子空间按名称排序，避免依赖 DB 插入顺序导致刷新顺序变化
+  childSpaces.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+
+  res.json({
+    space,
+    childSpaces: childSpaces.map((s) => ({ ...s, kind: 'space' as const })),
+    pages,
+  });
 });
 
 router.post('/', authMiddleware, (req, res) => {
@@ -84,6 +243,75 @@ router.post('/', authMiddleware, (req, res) => {
 
   const row = db.prepare('SELECT * FROM spaces WHERE id = ?').get(id);
   res.status(201).json({ space: mapSpace(row as Parameters<typeof mapSpace>[0]) });
+});
+
+router.put('/:spaceId', authMiddleware, (req, res) => {
+  const row = getSpaceRow(req.params.spaceId);
+  if (!row) {
+    res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const space = mapSpace(row);
+  const userId = req.user!.id;
+  if (!canManageSpace(space, userId)) {
+    res.status(403).json({ error: '无权编辑该空间' });
+    return;
+  }
+
+  const { name, description } = req.body as { name?: string; description?: string };
+  if (!name?.trim() && description === undefined) {
+    res.status(400).json({ error: '缺少要更新的字段' });
+    return;
+  }
+  if (name?.trim()) {
+    db.prepare('UPDATE spaces SET name = ? WHERE id = ?').run(name.trim(), space.id);
+  }
+  if (description !== undefined) {
+    db.prepare('UPDATE spaces SET description = ? WHERE id = ?').run(
+      description.trim(),
+      space.id
+    );
+  }
+  db.prepare('UPDATE spaces SET updated_at = ? WHERE id = ?').run(
+    new Date().toISOString().slice(0, 10),
+    space.id
+  );
+  const updated = db.prepare('SELECT * FROM spaces WHERE id = ?').get(space.id);
+  res.json({ space: mapSpace(updated as Parameters<typeof mapSpace>[0]) });
+});
+
+router.delete('/:spaceId', authMiddleware, (req, res) => {
+  const row = getSpaceRow(req.params.spaceId);
+  if (!row) {
+    res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const space = mapSpace(row);
+  const userId = req.user!.id;
+  if (!canDeleteSpace(space, userId)) {
+    res.status(403).json({
+      error: space.isPersonal && !space.parentId ? '个人根空间不可删除' : '无权删除该空间',
+    });
+    return;
+  }
+
+  const childCount = db
+    .prepare('SELECT COUNT(*) as c FROM spaces WHERE parent_id = ?')
+    .get(space.id) as { c: number };
+  if (childCount.c > 0) {
+    res.status(400).json({ error: '请先删除该空间下的所有子空间' });
+    return;
+  }
+  const pageCount = db
+    .prepare('SELECT COUNT(*) as c FROM pages WHERE space_id = ?')
+    .get(space.id) as { c: number };
+  if (pageCount.c > 0) {
+    res.status(400).json({ error: '请先删除该空间下的所有文档' });
+    return;
+  }
+
+  db.prepare('DELETE FROM spaces WHERE id = ?').run(space.id);
+  res.json({ ok: true });
 });
 
 export default router;

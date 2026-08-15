@@ -3,6 +3,7 @@ import cors from 'cors';
 import { existsSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { loadEnvFile } from './config/load-env.js';
 import { initSchema } from './db/init.js';
 import { seedDatabase } from './db/seed.js';
 import { ensureBootstrapAdmins } from './services/platform-admin.js';
@@ -25,8 +26,13 @@ import { runCollabMaintenance } from './services/collab/maintenance.js';
 import { countStaleChunks } from './services/rag-index.js';
 import { isRagVectorConfigured } from './services/rag-settings.js';
 import { ensureCodeWikiSpace } from './services/code-wiki-space.js';
+import { backfillCodeWikiSubSpaces } from './services/code-wiki.js';
 import { startCodeWikiWorker } from './services/code-wiki-queue.js';
 import { getUploadDir } from './services/upload-store.js';
+import { apiConcurrencyMiddleware } from './services/api-concurrency.js';
+
+// 确保 .env 已加载（oauth 也会加载；此处再调一次保证 PORT 等生效）
+loadEnvFile();
 
 const PORT = Number(process.env.PORT) || 3001;
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -44,6 +50,7 @@ seedDatabase({
 ensureBootstrapAdmins();
 ensureDefaultTeam();
 ensureCodeWikiSpace();
+backfillCodeWikiSubSpaces();
 startCodeWikiWorker();
 
 const app = express();
@@ -63,6 +70,8 @@ app.use(express.json({ limit: '2mb' }));
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'iwiki-api' });
 });
+
+app.use('/api', apiConcurrencyMiddleware);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/spaces', spacesRoutes);

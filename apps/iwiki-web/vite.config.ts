@@ -15,14 +15,15 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      port: 5173,
+      port: Number(env.VITE_DEV_PORT || 5173),
+      strictPort: true,
       open: true,
       fs: {
         allow: [resolve(__dirname, '../..')],
       },
       proxy: {
         '/api': {
-          target: 'http://localhost:3001',
+          target: env.VITE_DEV_API_PROXY || 'http://localhost:3001',
           changeOrigin: true,
           configure: (proxy) => {
             proxy.on('proxyRes', (proxyRes) => {

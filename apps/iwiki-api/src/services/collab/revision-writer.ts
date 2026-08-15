@@ -3,6 +3,7 @@ import { gzipText } from './gzip.js';
 import { buildReverseDiffPatch } from './diff-generator.js';
 import { getLatestRevNo, loadRevisionText } from './revision-loader.js';
 import { SNAPSHOT_INTERVAL } from './types.js';
+import { normalizeMarkdownContent } from '../markdown-normalize.js';
 
 /** 若页面尚无版本，从 pages.content 初始化 rev 1 快照 */
 export function ensureInitialRevision(pageId: string, editorUid: string): number {
@@ -31,6 +32,7 @@ export function appendRevision(
   editorUid: string,
   newText: string
 ): { newRevNo: number } {
+  const normalized = normalizeMarkdownContent(newText);
   const prevRevNo = ensureInitialRevision(pageId, editorUid);
   const prevText = loadRevisionText(pageId, prevRevNo);
   const newRevNo = prevRevNo + 1;
@@ -42,9 +44,9 @@ export function appendRevision(
       `INSERT INTO wiki_revision
         (page_id, rev_no, editor_uid, is_snapshot, full_content, reverse_diff, create_ts, expire_mark)
        VALUES (?, ?, ?, 1, ?, NULL, ?, 0)`
-    ).run(pageId, newRevNo, editorUid, gzipText(newText), now);
+    ).run(pageId, newRevNo, editorUid, gzipText(normalized), now);
   } else {
-    const patch = buildReverseDiffPatch(prevText, newText);
+    const patch = buildReverseDiffPatch(prevText, normalized);
     db.prepare(
       `INSERT INTO wiki_revision
         (page_id, rev_no, editor_uid, is_snapshot, full_content, reverse_diff, create_ts, expire_mark)
@@ -54,7 +56,7 @@ export function appendRevision(
 
   const updatedAt = new Date().toISOString().slice(0, 10);
   db.prepare('UPDATE pages SET content = ?, latest_rev_no = ?, updated_at = ? WHERE id = ?').run(
-    newText,
+    normalized,
     newRevNo,
     updatedAt,
     pageId

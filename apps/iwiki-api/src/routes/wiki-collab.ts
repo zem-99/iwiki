@@ -45,6 +45,7 @@ router.post('/:pageId/save', authMiddleware, async (req, res) => {
       visibility?: Visibility;
       allowedUserIds?: string[];
       editorUserIds?: string[];
+      editorMode?: 'rich' | 'markdown';
     };
 
     if (typeof body.baseRevNo !== 'number' || typeof body.draftContent !== 'string') {
@@ -62,6 +63,7 @@ router.post('/:pageId/save', authMiddleware, async (req, res) => {
       visibility: body.visibility,
       allowedUserIds: body.allowedUserIds,
       editorUserIds: body.editorUserIds,
+      editorMode: body.editorMode,
     });
 
     if (result.code === 409) {

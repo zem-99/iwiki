@@ -3,8 +3,12 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 import { useWikiUiStore, type AiContext } from '@/stores/wiki-ui';
-import { useAiHomeChatStore } from '@/stores/ai-home-chat';
-import { askRagStream, type RagMessage } from '@/services/ai-rag';
+import {
+  useAiHomeChatStore,
+  type AiMountConfig,
+  type AiMountMode,
+} from '@/stores/ai-home-chat';
+import { askRagStream, type AskRagOptions, type RagMessage } from '@/services/ai-rag';
 import { api, getToken } from '@/services/api';
 import { useUserAvatar } from '@/composables/useUserAvatar';
 
@@ -23,6 +27,7 @@ const props = withDefaults(
     size?: 'default' | 'hero';
     context?: AiContext;
     pageId?: string;
+    spaceId?: string;
     searchQuery?: string;
   }>(),
   { placement: 'inline', size: 'default', context: 'global' }
@@ -34,20 +39,20 @@ const isHero = computed(() => props.size === 'hero' && !isFloat.value);
 const router = useRouter();
 const wiki = useWikiStore();
 const ui = useWikiUiStore();
-const homeChat = useAiHomeChatStore();
-
-const persistsHomeChat = computed(() => isHero.value);
+const chat = useAiHomeChatStore();
 
 const input = ref('');
 const streaming = ref(false);
-const localMessages = ref<RagMessage[]>([]);
 const modelOpen = ref(false);
+const sessionsOpen = ref(false);
+const mountOpen = ref(false);
+const pickerOpen = ref(false);
+const pickerQuery = ref('');
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const historyRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 const stickToBottom = ref(true);
 let scrollRaf = 0;
-/** 流式期间节流后的 markdown 文本，避免每个 chunk 都全量重渲染 */
 const streamingDisplay = ref('');
 let streamRenderTimer: number | null = null;
 let pendingStreamContent = '';
@@ -55,37 +60,65 @@ const abortRef = ref<AbortController | null>(null);
 const aiAvailable = ref<boolean | null>(null);
 const thinkingExpanded = ref<Record<string, boolean>>({});
 
-const messages = computed(() =>
-  persistsHomeChat.value ? homeChat.messages : localMessages.value
+const messages = computed(() => {
+  void chat.messagesRevision;
+  return chat.messages;
+});
+
+const effectiveContext = computed(() => props.context ?? ui.aiContext);
+const effectivePageId = computed(() => props.pageId ?? ui.currentPageId);
+const effectiveSpaceId = computed(() => props.spaceId ?? ui.currentSpaceId);
+
+function defaultMount(): AiMountConfig {
+  if (effectiveContext.value === 'document' && effectivePageId.value) {
+    return {
+      mode: 'document',
+      pageId: effectivePageId.value,
+      spaceId: effectiveSpaceId.value,
+    };
+  }
+  if (effectiveContext.value === 'space' && effectiveSpaceId.value) {
+    return { mode: 'space', spaceId: effectiveSpaceId.value };
+  }
+  return { mode: 'global' };
+}
+
+const currentMount = computed(
+  (): AiMountConfig => chat.activeSession?.mount ?? defaultMount()
 );
 
+function ensureSessionReady() {
+  chat.ensureActive();
+  const session = chat.activeSession;
+  if (!session) return;
+  // 空会话跟随当前页面上下文默认挂载
+  if (session.messages.length === 0) {
+    const next = defaultMount();
+    const cur = session.mount;
+    const changed =
+      cur.mode !== next.mode ||
+      cur.pageId !== next.pageId ||
+      cur.spaceId !== next.spaceId;
+    if (changed) chat.setMount(next);
+  }
+}
+
 function appendMessage(msg: RagMessage) {
-  if (persistsHomeChat.value) homeChat.messages.push(msg);
-  else localMessages.value.push(msg);
+  chat.pushMessage(msg);
 }
 
 function findMessage(id: string) {
-  return messages.value.find((m) => m.id === id);
+  return chat.messages.find((m) => m.id === id);
 }
 
-function persistHomeChatIfNeeded() {
-  if (persistsHomeChat.value) homeChat.save();
+function persistChat() {
+  chat.save();
 }
 
-function clearChatHistory() {
-  if (streaming.value) return;
-  if (!window.confirm('确定清空当前对话记录？')) return;
-
-  abortRef.value?.abort();
-  streaming.value = false;
-
-  if (persistsHomeChat.value) {
-    homeChat.clearMessages();
-  } else {
-    localMessages.value = [];
-  }
-  input.value = '';
-  if (!isFloat.value) ui.aiInlineFocused = false;
+function syncDraft(value: string) {
+  if (!chat.userId) return;
+  chat.draft = value;
+  chat.persist();
 }
 
 const availableModels = computed(() => aiModels.value.filter((model) => model.available));
@@ -109,15 +142,6 @@ async function refreshAiStatus() {
     aiModels.value = [];
   }
 }
-
-function syncHomeDraft(value: string) {
-  if (!persistsHomeChat.value || !homeChat.userId) return;
-  homeChat.draft = value;
-  homeChat.save();
-}
-
-const effectiveContext = computed(() => props.context ?? ui.aiContext);
-const effectivePageId = computed(() => props.pageId ?? ui.currentPageId);
 
 const inlineExpanded = computed(
   () => !isFloat.value && (ui.aiInlineFocused || messages.value.length > 0)
@@ -144,27 +168,37 @@ const floatExpanded = computed({
 const showPanel = computed(() => (isFloat.value ? floatExpanded.value : true));
 const showFloatTrigger = computed(() => isFloat.value && !floatExpanded.value);
 
-const contextHint = computed(() => {
-  if (effectiveContext.value === 'document') {
-    const p = effectivePageId.value ? wiki.getPage(effectivePageId.value) : null;
+const mountLabel = computed(() => {
+  const m = currentMount.value;
+  if (m.mode === 'document') {
+    const p = m.pageId ? wiki.getPage(m.pageId) : null;
     return p ? `当前文档 · ${p.title}` : '当前文档';
   }
-  if (effectiveContext.value === 'search') return '全库检索';
-  return '全部文档';
+  if (m.mode === 'space') {
+    const s = m.spaceId ? wiki.getSpace(m.spaceId) : null;
+    return s ? `本空间 · ${s.name}` : '本空间全部文档';
+  }
+  if (m.mode === 'pages') {
+    const n = m.pageIds?.length ?? 0;
+    return n ? `已挂载 ${n} 篇文档` : '自选文档';
+  }
+  if (effectiveContext.value === 'search') return '全部有权限文档 · 搜索';
+  return '全部有权限文档';
 });
 
 const welcomeText = computed(() => {
-  if (effectiveContext.value === 'document') {
-    return '我可以基于当前文档回答你的问题，并引用相关段落。';
-  }
-  if (effectiveContext.value === 'search') {
-    return '搜索模式下，我会优先从全库有权限文档中检索并回答。';
-  }
+  const m = currentMount.value;
+  if (m.mode === 'document') return '我可以基于当前文档回答你的问题，并引用相关段落。';
+  if (m.mode === 'space') return '我只会检索本空间内已挂载的文档来回答。';
+  if (m.mode === 'pages') return '我只会检索你选中的文档来回答。';
   return '我可以检索您有权限的文档并回答问题，回答会标注引用来源。';
 });
 
 const placeholder = computed(() => {
-  if (effectiveContext.value === 'document') return '针对本文档提问…';
+  const m = currentMount.value;
+  if (m.mode === 'document') return '针对本文档提问…';
+  if (m.mode === 'space') return '针对本空间文档提问…';
+  if (m.mode === 'pages') return '针对已挂载文档提问…';
   if (effectiveContext.value === 'search') return '结合全库搜索提问…';
   return '例如：如何部署项目？架构设计要点？';
 });
@@ -172,6 +206,38 @@ const placeholder = computed(() => {
 const currentModelLabel = computed(
   () => availableModels.value.find((m) => m.id === ui.aiModel)?.label ?? ui.aiModel
 );
+
+const mountOptions = computed(() => {
+  const opts: { mode: AiMountMode; label: string; disabled?: boolean }[] = [
+    { mode: 'global', label: '全部有权限文档' },
+  ];
+  if (effectiveSpaceId.value) {
+    opts.push({ mode: 'space', label: '本空间全部文档' });
+  }
+  if (effectivePageId.value) {
+    opts.push({ mode: 'document', label: '仅当前文档' });
+  }
+  opts.push({ mode: 'pages', label: '自选文档…' });
+  return opts;
+});
+
+const pickerPages = computed(() => {
+  const q = pickerQuery.value.trim().toLowerCase();
+  let pages = effectiveSpaceId.value
+    ? wiki.getPagesBySpaceRecursive(effectiveSpaceId.value).filter((p) => wiki.canViewPage(p))
+    : wiki.pages.filter((p) => wiki.canViewPage(p));
+  if (q) {
+    pages = pages.filter((p) => p.title.toLowerCase().includes(q));
+  }
+  return pages.slice(0, 80);
+});
+
+const mountedPageChips = computed(() => {
+  const ids = currentMount.value.pageIds ?? [];
+  return ids
+    .map((id) => wiki.getPage(id))
+    .filter((p): p is NonNullable<typeof p> => !!p);
+});
 
 function isThinkingExpanded(msg: RagMessage) {
   if (!msg.thinking) return false;
@@ -189,16 +255,7 @@ function thinkingLabel(msg: RagMessage) {
 }
 
 function appendToMessage(id: string, field: 'content' | 'thinking', chunk: string) {
-  const list = persistsHomeChat.value ? homeChat.messages : localMessages.value;
-  const index = list.findIndex((m) => m.id === id);
-  if (index < 0) return;
-  const current = list[index];
-  const updated: RagMessage = {
-    ...current,
-    [field]: `${current[field] ?? ''}${chunk}`,
-  };
-  if (persistsHomeChat.value) homeChat.messages[index] = updated;
-  else localMessages.value[index] = updated;
+  chat.appendToMessage(id, field, chunk);
 }
 
 const userAvatarUrl = useUserAvatar();
@@ -209,8 +266,32 @@ const chatHistory = computed(() =>
     .map((m) => ({ role: m.role, content: m.content }))
 );
 
+function buildAskOptions(): AskRagOptions {
+  const mount = currentMount.value;
+  const base: AskRagOptions = {
+    model: ui.aiModel,
+    history: chatHistory.value,
+  };
+
+  if (mount.mode === 'document' && mount.pageId) {
+    return { ...base, scope: 'document', pageId: mount.pageId };
+  }
+  if (mount.mode === 'space' && mount.spaceId) {
+    return { ...base, scope: 'space', spaceId: mount.spaceId };
+  }
+  if (mount.mode === 'pages' && mount.pageIds?.length) {
+    return { ...base, scope: 'pages', pageIds: mount.pageIds };
+  }
+  return {
+    ...base,
+    scope: 'global',
+    searchQuery: effectiveContext.value === 'search' ? ui.searchQuery : undefined,
+  };
+}
+
 function activateInline() {
   if (isFloat.value) return;
+  ensureSessionReady();
   ui.focusAiInline();
   void refreshAiStatus();
   nextTick(() => inputRef.value?.focus());
@@ -221,6 +302,19 @@ function onHistoryScroll() {
   if (!el) return;
   const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
   stickToBottom.value = distance < 96;
+}
+
+function onHistoryWheel(e: WheelEvent) {
+  const el = historyRef.value;
+  if (!el) return;
+  // 对话区内滚动不带动页面；到顶/底时也吞掉，避免页面被带着滚
+  e.stopPropagation();
+  const atTop = el.scrollTop <= 0 && e.deltaY < 0;
+  const atBottom =
+    el.scrollTop + el.clientHeight >= el.scrollHeight - 1 && e.deltaY > 0;
+  if (atTop || atBottom) {
+    e.preventDefault();
+  }
 }
 
 function scrollToBottom(force = false) {
@@ -252,28 +346,133 @@ function flushStreamRender() {
   streamingDisplay.value = pendingStreamContent;
 }
 
+function createNewChat() {
+  if (streaming.value) return;
+  abortRef.value?.abort();
+  streaming.value = false;
+  chat.newSession(defaultMount());
+  input.value = '';
+  sessionsOpen.value = false;
+  mountOpen.value = false;
+  pickerOpen.value = false;
+  nextTick(() => {
+    inputRef.value?.focus();
+    scrollToBottom(true);
+  });
+}
+
+function switchToSession(id: string) {
+  if (streaming.value) return;
+  abortRef.value?.abort();
+  streaming.value = false;
+  chat.switchSession(id);
+  input.value = chat.draft;
+  sessionsOpen.value = false;
+  nextTick(() => scrollToBottom(true));
+}
+
+function removeSession(id: string, e: Event) {
+  e.stopPropagation();
+  if (streaming.value) return;
+  if (!window.confirm('删除该对话？')) return;
+  if (chat.activeSessionId === id) {
+    abortRef.value?.abort();
+    streaming.value = false;
+  }
+  chat.deleteSession(id);
+  input.value = chat.draft;
+}
+
+function openDocPicker() {
+  mountOpen.value = false;
+  sessionsOpen.value = false;
+  if (currentMount.value.mode !== 'pages') {
+    const seed = effectivePageId.value ? [effectivePageId.value] : currentMount.value.pageIds ?? [];
+    chat.setMount({
+      mode: 'pages',
+      spaceId: effectiveSpaceId.value,
+      pageIds: seed,
+    });
+  }
+  pickerOpen.value = !pickerOpen.value;
+}
+
+function applyMountMode(mode: AiMountMode) {
+  if (mode === 'pages') {
+    const existing = currentMount.value.mode === 'pages' ? currentMount.value.pageIds ?? [] : [];
+    const seed =
+      existing.length > 0
+        ? existing
+        : effectivePageId.value
+          ? [effectivePageId.value]
+          : [];
+    chat.setMount({
+      mode: 'pages',
+      spaceId: effectiveSpaceId.value,
+      pageIds: seed,
+    });
+    mountOpen.value = false;
+    pickerOpen.value = true;
+    return;
+  }
+  if (mode === 'document' && effectivePageId.value) {
+    chat.setMount({
+      mode: 'document',
+      pageId: effectivePageId.value,
+      spaceId: effectiveSpaceId.value,
+    });
+  } else if (mode === 'space' && effectiveSpaceId.value) {
+    chat.setMount({ mode: 'space', spaceId: effectiveSpaceId.value });
+  } else {
+    chat.setMount({ mode: 'global' });
+  }
+  mountOpen.value = false;
+  pickerOpen.value = false;
+}
+
+function togglePickerPage(pageId: string) {
+  const mount = currentMount.value;
+  const set = new Set(mount.mode === 'pages' ? mount.pageIds ?? [] : []);
+  if (set.has(pageId)) set.delete(pageId);
+  else set.add(pageId);
+  chat.setMount({
+    mode: 'pages',
+    spaceId: effectiveSpaceId.value,
+    pageIds: [...set],
+  });
+}
+
+function isPageMounted(pageId: string) {
+  return (currentMount.value.pageIds ?? []).includes(pageId);
+}
+
+function removeMountedPage(pageId: string) {
+  const ids = (currentMount.value.pageIds ?? []).filter((id) => id !== pageId);
+  chat.setMount({
+    mode: 'pages',
+    spaceId: effectiveSpaceId.value,
+    pageIds: ids,
+  });
+}
+
 watch(
   () => wiki.currentUser.id,
   (id) => {
     if (!id) return;
     void refreshAiStatus();
-    if (!persistsHomeChat.value) return;
-    homeChat.loadForUser(id);
-    input.value = homeChat.draft;
+    chat.loadForUser(id);
+    ensureSessionReady();
+    input.value = chat.draft;
   },
   { immediate: true }
 );
 
 watch(input, (value) => {
-  syncHomeDraft(value);
+  syncDraft(value);
 });
 
-watch([effectiveContext, effectivePageId], () => {
-  if (persistsHomeChat.value) return;
-  abortRef.value?.abort();
-  localMessages.value = [];
-  streaming.value = false;
-  if (!isFloat.value) ui.aiInlineFocused = false;
+watch([effectiveContext, effectivePageId, effectiveSpaceId], () => {
+  ensureSessionReady();
 });
 
 watch(
@@ -286,12 +485,6 @@ watch(
   }
 );
 
-function applyPrompt(text: string) {
-  input.value = text;
-  ui.focusAiInline();
-  nextTick(() => inputRef.value?.focus());
-}
-
 watch(() => messages.value.length, () => scrollToBottom(true));
 
 watch(streaming, (active) => {
@@ -302,7 +495,6 @@ watch(
   () => {
     const last = messages.value.at(-1);
     if (!last || last.role !== 'assistant') return 0;
-    // 跟随实际渲染出的内容（节流后）滚动，而不是每个 chunk 都滚一次
     return streamingDisplay.value.length + (last.thinking?.length ?? 0);
   },
   () => {
@@ -310,21 +502,36 @@ watch(
   }
 );
 
+watch(floatExpanded, (open) => {
+  if (open) {
+    ensureSessionReady();
+    void refreshAiStatus();
+    nextTick(() => scrollToBottom(true));
+  }
+});
+
 async function send() {
   const q = input.value.trim();
   if (!q || streaming.value) return;
-
   if (aiAvailable.value === false) return;
+
+  ensureSessionReady();
+
+  if (currentMount.value.mode === 'pages' && !(currentMount.value.pageIds?.length)) {
+    pickerOpen.value = true;
+    return;
+  }
 
   if (!inlineExpanded.value && !isFloat.value) {
     ui.focusAiInline();
   }
 
   const historyForApi = chatHistory.value;
+  const askOptions = { ...buildAskOptions(), history: historyForApi };
 
   appendMessage({ id: `u-${Date.now()}`, role: 'user', content: q });
   input.value = '';
-  syncHomeDraft('');
+  syncDraft('');
 
   const assistantId = `a-${Date.now()}`;
   appendMessage({
@@ -334,7 +541,7 @@ async function send() {
     thinking: '',
     streaming: true,
   });
-  persistHomeChatIfNeeded();
+  persistChat();
 
   streaming.value = true;
   streamingDisplay.value = '';
@@ -342,21 +549,16 @@ async function send() {
   abortRef.value?.abort();
   const controller = new AbortController();
   abortRef.value = controller;
+  stickToBottom.value = true;
+  nextTick(() => scrollToBottom(true));
 
   try {
     await askRagStream(
       q,
-      {
-        scope: effectiveContext.value === 'document' ? 'document' : 'global',
-        pageId: effectiveContext.value === 'document' ? effectivePageId.value : undefined,
-        searchQuery: effectiveContext.value === 'search' ? ui.searchQuery : undefined,
-        model: ui.aiModel,
-        history: historyForApi,
-      },
+      askOptions,
       {
         onCitations(citations) {
-          const msg = findMessage(assistantId);
-          if (msg) msg.citations = citations;
+          chat.patchMessage(assistantId, { citations });
         },
         onDelta(content) {
           const msg = findMessage(assistantId);
@@ -378,7 +580,9 @@ async function send() {
     const msg = findMessage(assistantId);
     const errText = e instanceof Error ? e.message : '请求失败，请稍后重试';
     if (msg) {
-      msg.content = msg.content ? `${msg.content}\n\n（${errText}）` : errText;
+      chat.patchMessage(assistantId, {
+        content: msg.content ? `${msg.content}\n\n（${errText}）` : errText,
+      });
     } else {
       appendMessage({ id: `err-${Date.now()}`, role: 'assistant', content: errText });
     }
@@ -386,19 +590,26 @@ async function send() {
     flushStreamRender();
     const msg = findMessage(assistantId);
     if (msg) {
-      msg.streaming = false;
-      if (!msg.content.trim() && !msg.thinking?.trim()) {
-        msg.content = '未收到回复，请稍后重试。';
-      }
+      const content =
+        !msg.content.trim() && !msg.thinking?.trim()
+          ? '未收到回复，请稍后重试。'
+          : msg.content;
+      chat.patchMessage(assistantId, { streaming: false, content });
     }
     streaming.value = false;
     abortRef.value = null;
-    persistHomeChatIfNeeded();
+    persistChat();
     nextTick(() => {
       scrollToBottom();
       inputRef.value?.focus();
     });
   }
+}
+
+function applyPrompt(text: string) {
+  input.value = text;
+  ui.focusAiInline();
+  nextTick(() => inputRef.value?.focus());
 }
 
 function onComposerKeydown(e: KeyboardEvent) {
@@ -425,6 +636,9 @@ function collapseInline() {
   if (streaming.value) return;
   if (messages.value.length > 0) return;
   modelOpen.value = false;
+  sessionsOpen.value = false;
+  mountOpen.value = false;
+  pickerOpen.value = false;
   ui.aiInlineFocused = false;
   inputRef.value?.blur();
 }
@@ -441,13 +655,13 @@ function canCollapseOnOutsideClick() {
 function onDocumentPointerDown(e: MouseEvent) {
   const root = panelRef.value;
   if (!root) return;
-
   const target = e.target as Node;
   if (root.contains(target)) return;
 
-  if (modelOpen.value) {
-    modelOpen.value = false;
-  }
+  modelOpen.value = false;
+  sessionsOpen.value = false;
+  mountOpen.value = false;
+  pickerOpen.value = false;
 
   if (canCollapseOnOutsideClick()) {
     collapseInline();
@@ -455,8 +669,9 @@ function onDocumentPointerDown(e: MouseEvent) {
 }
 
 onMounted(() => {
-  if (persistsHomeChat.value && homeChat.loaded) {
-    input.value = homeChat.draft;
+  if (chat.loaded) {
+    input.value = chat.draft;
+    ensureSessionReady();
   }
   void refreshAiStatus();
   document.addEventListener('mousedown', onDocumentPointerDown, true);
@@ -529,8 +744,70 @@ onUnmounted(() => {
               </svg>
             </span>
             <span class="ai-panel__title">AI 问答</span>
-            <span class="ai-panel__hint">{{ contextHint }}</span>
           </div>
+
+          <div class="ai-panel__sessions-wrap">
+            <button
+              type="button"
+              class="ai-panel__tool-btn"
+              :aria-expanded="sessionsOpen"
+              title="历史对话"
+              @click="sessionsOpen = !sessionsOpen; mountOpen = false; modelOpen = false"
+            >
+              历史
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M6 9l6 6 6-6"/>
+              </svg>
+            </button>
+            <div v-if="sessionsOpen" class="ai-panel__sessions-menu">
+              <button
+                type="button"
+                class="ai-panel__session-new"
+                :disabled="streaming"
+                @click="createNewChat"
+              >
+                + 新建对话
+              </button>
+              <div class="ai-panel__session-list">
+                <div
+                  v-for="s in chat.sessionList"
+                  :key="s.id"
+                  class="ai-panel__session-item"
+                  :class="{
+                    'ai-panel__session-item--active': s.id === chat.activeSessionId,
+                    'ai-panel__session-item--disabled': streaming,
+                  }"
+                  role="button"
+                  tabindex="0"
+                  @click="!streaming && switchToSession(s.id)"
+                  @keydown.enter.prevent="!streaming && switchToSession(s.id)"
+                >
+                  <span class="ai-panel__session-title">{{ s.title }}</span>
+                  <button
+                    type="button"
+                    class="ai-panel__session-del"
+                    title="删除"
+                    aria-label="删除对话"
+                    :disabled="streaming"
+                    @click="removeSession(s.id, $event)"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="ai-panel__tool-btn ai-panel__tool-btn--primary"
+            :disabled="streaming"
+            title="新建对话"
+            @click="createNewChat"
+          >
+            新建
+          </button>
+
           <div v-if="availableModels.length > 0" class="ai-panel__model-wrap">
             <button
               type="button"
@@ -568,19 +845,7 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-        <button
-          v-if="messages.length > 0"
-          type="button"
-          class="ai-panel__clear"
-          :disabled="streaming"
-          aria-label="清空对话"
-          title="清空对话"
-          @click="clearChatHistory"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>
-          </svg>
-        </button>
+
         <button
           v-if="isFloat"
           type="button"
@@ -605,108 +870,177 @@ onUnmounted(() => {
         </button>
       </div>
 
+      <div class="ai-panel__mount">
+        <div class="ai-panel__mount-wrap">
+          <button
+            type="button"
+            class="ai-panel__mount-btn"
+            :aria-expanded="mountOpen"
+            @click="mountOpen = !mountOpen; sessionsOpen = false; modelOpen = false"
+          >
+            <span class="ai-panel__mount-label">挂载</span>
+            <span class="ai-panel__mount-value">{{ mountLabel }}</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M6 9l6 6 6-6"/>
+            </svg>
+          </button>
+          <div v-if="mountOpen" class="ai-panel__mount-menu">
+            <button
+              v-for="opt in mountOptions"
+              :key="opt.mode"
+              type="button"
+              class="ai-panel__mount-item"
+              :class="{ 'ai-panel__mount-item--active': currentMount.mode === opt.mode }"
+              :disabled="opt.disabled"
+              @click="applyMountMode(opt.mode)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <button
+          v-if="currentMount.mode === 'pages' || effectiveSpaceId || effectivePageId"
+          type="button"
+          class="ai-panel__mount-add"
+          @click="openDocPicker"
+        >
+          添加文档
+        </button>
+      </div>
+
+      <div v-if="pickerOpen" class="ai-panel__picker">
+        <input
+          v-model="pickerQuery"
+          class="ai-panel__picker-search"
+          type="search"
+          placeholder="搜索可挂载文档…"
+        />
+        <div class="ai-panel__picker-list">
+          <button
+            v-for="p in pickerPages"
+            :key="p.id"
+            type="button"
+            class="ai-panel__picker-item"
+            :class="{ 'ai-panel__picker-item--on': isPageMounted(p.id) }"
+            @click="togglePickerPage(p.id)"
+          >
+            <span>{{ p.title }}</span>
+            <span class="ai-panel__picker-check">{{ isPageMounted(p.id) ? '✓' : '+' }}</span>
+          </button>
+          <p v-if="!pickerPages.length" class="ai-panel__picker-empty">没有可挂载的文档</p>
+        </div>
+        <div v-if="mountedPageChips.length" class="ai-panel__chips">
+          <button
+            v-for="p in mountedPageChips"
+            :key="p.id"
+            type="button"
+            class="ai-panel__chip"
+            @click="removeMountedPage(p.id)"
+          >
+            {{ p.title }} ×
+          </button>
+        </div>
+      </div>
+
       <p v-if="aiAvailable === false" class="ai-panel__warn">
-        AI 未配置：请管理员在「平台管理 → AI 问答」填写 DeepSeek 或 MiMo API Key，或在服务器 <code>.env</code> 设置 <code>DEEPSEEK_API_KEY</code> / <code>MIMO_API_KEY</code> 后重启 API。
+        AI 未配置：请管理员在「平台管理 → AI 问答」填写 DeepSeek / MiMo API Key，或添加自定义 OpenAI 兼容 / vLLM 端点；也可在服务器 <code>.env</code> 设置 <code>DEEPSEEK_API_KEY</code> / <code>MIMO_API_KEY</code> 后重启 API。
       </p>
 
       <div class="ai-panel__body">
-        <Transition name="ai-history">
-          <div v-if="showHistory" ref="historyRef" class="ai-panel__history" @scroll="onHistoryScroll">
-            <article
-              v-for="msg in messages"
-              :key="msg.id"
-              class="ai-msg"
-              :class="`ai-msg--${msg.role}`"
+        <div
+          v-if="showHistory"
+          ref="historyRef"
+          class="ai-panel__history"
+          @scroll="onHistoryScroll"
+          @wheel="onHistoryWheel"
+        >
+          <article
+            v-for="msg in messages"
+            :key="msg.id"
+            class="ai-msg"
+            :class="`ai-msg--${msg.role}`"
+          >
+            <div
+              class="ai-msg__avatar"
+              :class="{ 'ai-msg__avatar--ai': msg.role === 'assistant' }"
+              aria-hidden="true"
             >
+              <template v-if="msg.role === 'assistant'">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 3a7 7 0 0 1 7 7c0 2.5-1.2 4.7-3 6.1V19l-3.5-2.1A7 7 0 1 1 12 3z"/>
+                </svg>
+              </template>
+              <template v-else-if="userAvatarUrl">
+                <img :src="userAvatarUrl" :alt="wiki.currentUser.name" class="ai-msg__avatar-img" />
+              </template>
+              <template v-else>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M5 20c0-3.314 3.134-6 7-6s7 2.686 7 6" />
+                </svg>
+              </template>
+            </div>
+
+            <div class="ai-msg__body">
+              <div class="ai-msg__meta">
+                <span class="ai-msg__name">{{ msg.role === 'assistant' ? 'AI 助手' : wiki.currentUser.name }}</span>
+              </div>
+
               <div
-                class="ai-msg__avatar"
-                :class="{ 'ai-msg__avatar--ai': msg.role === 'assistant' }"
-                aria-hidden="true"
+                v-if="msg.thinking"
+                class="ai-msg__thinking"
+                :class="{ 'ai-msg__thinking--live': msg.streaming && !msg.content.trim() }"
               >
-                <template v-if="msg.role === 'assistant'">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 3a7 7 0 0 1 7 7c0 2.5-1.2 4.7-3 6.1V19l-3.5-2.1A7 7 0 1 1 12 3z"/>
-                  </svg>
-                </template>
-                <template v-else-if="userAvatarUrl">
-                  <img :src="userAvatarUrl" :alt="wiki.currentUser.name" class="ai-msg__avatar-img" />
-                </template>
-                <template v-else>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-                    <circle cx="12" cy="8" r="4" />
-                    <path d="M5 20c0-3.314 3.134-6 7-6s7 2.686 7 6" />
-                  </svg>
-                </template>
-              </div>
-
-              <div class="ai-msg__body">
-                <div class="ai-msg__meta">
-                  <span class="ai-msg__name">{{ msg.role === 'assistant' ? 'AI 助手' : wiki.currentUser.name }}</span>
-                </div>
-
-                <div
-                  v-if="msg.thinking"
-                  class="ai-msg__thinking"
-                  :class="{ 'ai-msg__thinking--live': msg.streaming && !msg.content.trim() }"
-                >
-                  <button
-                    type="button"
-                    class="ai-msg__thinking-toggle"
-                    @click="toggleThinking(msg)"
+                <button type="button" class="ai-msg__thinking-toggle" @click="toggleThinking(msg)">
+                  <span>{{ thinkingLabel(msg) }}</span>
+                  <svg
+                    class="ai-msg__thinking-chevron"
+                    :class="{ 'ai-msg__thinking-chevron--open': isThinkingExpanded(msg) }"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    aria-hidden="true"
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                      <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v1.2a8 8 0 0 1 5.8 3.4l.9-.9a1 1 0 1 1 1.4 1.4l-.9.9A8 8 0 0 1 18.3 17v1.2a2.5 2.5 0 1 1-5 0V17a8 8 0 0 1-3.4-1.5l-.9.9a1 1 0 1 1-1.4-1.4l.9-.9A8 8 0 0 1 9.5 7.7V4.5A2.5 2.5 0 0 1 12 2Z"/>
-                    </svg>
-                    <span>{{ thinkingLabel(msg) }}</span>
-                    <svg
-                      class="ai-msg__thinking-chevron"
-                      :class="{ 'ai-msg__thinking-chevron--open': isThinkingExpanded(msg) }"
-                      width="12"
-                      height="12"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      aria-hidden="true"
-                    >
-                      <path d="M6 9l6 6 6-6"/>
-                    </svg>
-                  </button>
-                  <div v-if="isThinkingExpanded(msg)" class="ai-msg__thinking-body">
-                    <span class="ai-msg__thinking-text">{{ msg.thinking }}</span>
-                    <span v-if="msg.streaming && !msg.content.trim()" class="ai-msg__cursor" aria-hidden="true" />
-                  </div>
-                </div>
-
-                <div v-if="msg.content" class="ai-msg__bubble">
-                  <SlMarkdownView
-                    v-if="msg.role === 'assistant'"
-                    :content="msg.streaming && streaming ? streamingDisplay : msg.content"
-                    class="ai-msg__markdown"
-                  />
-                  <span v-else class="ai-msg__text">{{ msg.content }}</span>
-                  <span v-if="msg.streaming" class="ai-msg__cursor" aria-hidden="true" />
-                </div>
-
-                <div v-if="msg.citations?.length && !msg.streaming" class="ai-msg__citations">
-                  <span class="ai-msg__cite-label">引用来源</span>
-                  <div class="ai-msg__cite-list">
-                    <button
-                      v-for="c in msg.citations"
-                      :key="c.pageId"
-                      type="button"
-                      class="ai-msg__cite"
-                      @click="openCitation(c.spaceId, c.pageId)"
-                    >
-                      <span class="ai-msg__cite-title">{{ c.title }}</span>
-                      <span class="ai-msg__cite-excerpt">{{ c.excerpt }}</span>
-                    </button>
-                  </div>
+                    <path d="M6 9l6 6 6-6"/>
+                  </svg>
+                </button>
+                <div v-if="isThinkingExpanded(msg)" class="ai-msg__thinking-body">
+                  <span class="ai-msg__thinking-text">{{ msg.thinking }}</span>
+                  <span v-if="msg.streaming && !msg.content.trim()" class="ai-msg__cursor" aria-hidden="true" />
                 </div>
               </div>
-            </article>
-          </div>
-        </Transition>
+
+              <div v-if="msg.content || (msg.streaming && msg.role === 'assistant')" class="ai-msg__bubble">
+                <SlMarkdownView
+                  v-if="msg.role === 'assistant'"
+                  :content="msg.streaming && streaming ? streamingDisplay || msg.content : msg.content"
+                  class="ai-msg__markdown"
+                />
+                <span v-else class="ai-msg__text">{{ msg.content }}</span>
+                <span v-if="msg.streaming" class="ai-msg__cursor" aria-hidden="true" />
+              </div>
+
+              <div v-if="msg.citations?.length && !msg.streaming" class="ai-msg__citations">
+                <span class="ai-msg__cite-label">引用来源</span>
+                <div class="ai-msg__cite-list">
+                  <button
+                    v-for="c in msg.citations"
+                    :key="c.pageId"
+                    type="button"
+                    class="ai-msg__cite"
+                    @click="openCitation(c.spaceId, c.pageId)"
+                  >
+                    <span class="ai-msg__cite-title">{{ c.title }}</span>
+                    <span class="ai-msg__cite-excerpt">{{ c.excerpt }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
 
         <form
           class="ai-panel__composer"
@@ -743,7 +1077,7 @@ onUnmounted(() => {
           </div>
 
           <p v-if="!isHero || heroChatting" class="ai-panel__composer-tip">
-            Enter 发送 · Shift+Enter 换行
+            Enter 发送 · Shift+Enter 换行 · 挂载范围决定检索文档
           </p>
 
           <div v-if="isHero && !heroChatting" class="ai-panel__prompts">
@@ -784,6 +1118,7 @@ onUnmounted(() => {
   background: var(--iwiki-card);
   display: flex;
   flex-direction: column;
+  max-height: min(40rem, calc(100vh - 8rem));
 }
 .ai-panel--hero.ai-panel--inline-expanded {
   border: none;
@@ -792,20 +1127,23 @@ onUnmounted(() => {
 }
 .ai-panel--hero.ai-panel--hero-chatting {
   min-height: auto;
+  height: min(36rem, calc(100vh - 10rem));
+  max-height: min(36rem, calc(100vh - 10rem));
 }
 .ai-panel__body {
   display: flex;
   flex-direction: column;
   min-height: 0;
   flex: 1;
+  overflow: hidden;
 }
 .ai-panel--float {
   position: fixed;
   right: 1.25rem;
   bottom: 1.25rem;
-  width: 26rem;
+  width: 28rem;
   max-width: calc(100vw - 2.5rem);
-  max-height: min(36rem, calc(100vh - 5rem));
+  max-height: min(40rem, calc(100vh - 5rem));
   z-index: 90;
   box-shadow: var(--iwiki-shadow-lg);
   overflow: hidden;
@@ -814,8 +1152,7 @@ onUnmounted(() => {
   animation: ai-float-in 0.25s var(--iwiki-ease);
 }
 .ai-panel--float.ai-panel--chatting {
-  /* 有对话时固定面板高度，避免流式输出把面板一点点撑高 */
-  height: min(36rem, calc(100vh - 5rem));
+  height: min(40rem, calc(100vh - 5rem));
 }
 .ai-panel--float .ai-panel__body {
   flex: 1;
@@ -918,7 +1255,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.75rem 1rem;
+  padding: 0.625rem 0.875rem;
   border-bottom: 1px solid var(--iwiki-border-subtle);
   background: rgba(255, 255, 255, 0.85);
   flex-shrink: 0;
@@ -927,7 +1264,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem 0.75rem;
+  gap: 0.375rem 0.5rem;
   min-width: 0;
 }
 .ai-panel__brand {
@@ -951,15 +1288,125 @@ onUnmounted(() => {
   font-weight: 600;
   color: var(--iwiki-fg);
 }
-.ai-panel__hint {
+.ai-panel__tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 999px;
+  background: var(--iwiki-muted);
+  font-family: inherit;
   font-size: 0.6875rem;
-  color: var(--iwiki-muted-fg);
-  padding-left: 0.4375rem;
-  border-left: 1px solid var(--iwiki-border-subtle);
+  font-weight: 500;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
 }
-.ai-panel__model-wrap {
+.ai-panel__tool-btn:hover {
+  border-color: rgba(59, 130, 246, 0.3);
+  color: var(--iwiki-primary);
+}
+.ai-panel__tool-btn--primary {
+  background: var(--iwiki-primary-soft);
+  border-color: rgba(59, 130, 246, 0.22);
+  color: var(--iwiki-primary);
+}
+.ai-panel__tool-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ai-panel__sessions-wrap,
+.ai-panel__model-wrap,
+.ai-panel__mount-wrap {
   position: relative;
   flex-shrink: 0;
+}
+.ai-panel__sessions-menu,
+.ai-panel__model-menu,
+.ai-panel__mount-menu {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  left: 0;
+  min-width: 14rem;
+  max-width: 18rem;
+  padding: 0.375rem;
+  background: #fff;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  box-shadow: var(--iwiki-shadow-md);
+  z-index: 20;
+}
+.ai-panel__model-menu {
+  right: 0;
+  left: auto;
+  min-width: 11rem;
+}
+.ai-panel__session-new {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.375rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px dashed rgba(59, 130, 246, 0.35);
+  border-radius: var(--iwiki-radius);
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ai-panel__session-list {
+  max-height: 14rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ai-panel__session-item {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  padding: 0.5rem 0.5rem 0.5rem 0.625rem;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  border-radius: var(--iwiki-radius);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.ai-panel__session-item:hover { background: var(--iwiki-muted); }
+.ai-panel__session-item--active {
+  color: var(--iwiki-primary);
+  font-weight: 600;
+  background: var(--iwiki-primary-soft);
+}
+.ai-panel__session-item--disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ai-panel__session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-panel__session-del {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: none;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: var(--iwiki-muted-fg);
+  cursor: pointer;
+  font-size: 0.875rem;
+  line-height: 1;
+}
+.ai-panel__session-del:hover {
+  background: #fee2e2;
+  color: #dc2626;
 }
 .ai-panel__model-btn {
   display: inline-flex;
@@ -987,19 +1434,8 @@ onUnmounted(() => {
   border-color: rgba(59, 130, 246, 0.3);
   color: var(--iwiki-primary);
 }
-.ai-panel__model-menu {
-  position: absolute;
-  top: calc(100% + 0.375rem);
-  right: 0;
-  min-width: 11rem;
-  padding: 0.375rem;
-  background: #fff;
-  border: 1px solid var(--iwiki-border-subtle);
-  border-radius: var(--iwiki-radius);
-  box-shadow: var(--iwiki-shadow-md);
-  z-index: 10;
-}
-.ai-panel__model-item {
+.ai-panel__model-item,
+.ai-panel__mount-item {
   display: block;
   width: 100%;
   padding: 0.5rem 0.625rem;
@@ -1011,8 +1447,10 @@ onUnmounted(() => {
   border-radius: var(--iwiki-radius);
   cursor: pointer;
 }
-.ai-panel__model-item:hover { background: var(--iwiki-muted); }
-.ai-panel__model-item--active {
+.ai-panel__model-item:hover,
+.ai-panel__mount-item:hover { background: var(--iwiki-muted); }
+.ai-panel__model-item--active,
+.ai-panel__mount-item--active {
   color: var(--iwiki-primary);
   font-weight: 600;
   background: var(--iwiki-primary-soft);
@@ -1028,18 +1466,133 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .ai-panel__minimize:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
-.ai-panel__clear {
+
+.ai-panel__mount {
   display: flex;
-  padding: 0.25rem;
-  border: none;
-  background: transparent;
-  color: var(--iwiki-muted-fg);
-  cursor: pointer;
-  border-radius: var(--iwiki-radius);
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.875rem;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+  background: #fafbfd;
   flex-shrink: 0;
 }
-.ai-panel__clear:hover:not(:disabled) { background: var(--iwiki-muted); color: #dc2626; }
-.ai-panel__clear:disabled { opacity: 0.45; cursor: not-allowed; }
+.ai-panel__mount-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  padding: 0.3125rem 0.625rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 999px;
+  background: #fff;
+  font-family: inherit;
+  font-size: 0.6875rem;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
+}
+.ai-panel__mount-label {
+  font-weight: 700;
+  color: var(--iwiki-primary);
+}
+.ai-panel__mount-value {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-panel__mount-add {
+  margin-left: auto;
+  padding: 0.25rem 0.5rem;
+  border: none;
+  border-radius: 0.375rem;
+  background: transparent;
+  font-family: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--iwiki-primary);
+  cursor: pointer;
+}
+.ai-panel__mount-add:hover {
+  background: var(--iwiki-primary-soft);
+}
+
+.ai-panel__picker {
+  flex-shrink: 0;
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+  background: #fff;
+  max-height: 12rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+}
+.ai-panel__picker-search {
+  width: 100%;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 0.5rem;
+  font-family: inherit;
+  font-size: 0.75rem;
+  box-sizing: border-box;
+}
+.ai-panel__picker-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.ai-panel__picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.375rem 0.5rem;
+  border: none;
+  border-radius: 0.375rem;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: 0.75rem;
+  color: var(--iwiki-fg);
+  cursor: pointer;
+}
+.ai-panel__picker-item:hover { background: var(--iwiki-muted); }
+.ai-panel__picker-item--on {
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
+  font-weight: 600;
+}
+.ai-panel__picker-check {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+.ai-panel__picker-empty {
+  margin: 0.5rem 0;
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+  text-align: center;
+}
+.ai-panel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.ai-panel__chip {
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  border-radius: 999px;
+  background: var(--iwiki-primary-soft);
+  font-family: inherit;
+  font-size: 0.6875rem;
+  color: var(--iwiki-primary);
+  cursor: pointer;
+}
+
 .ai-panel__warn {
   margin: 0;
   padding: 0.625rem 1rem;
@@ -1048,6 +1601,7 @@ onUnmounted(() => {
   color: #92400e;
   background: #fffbeb;
   border-bottom: 1px solid #fde68a;
+  flex-shrink: 0;
 }
 .ai-panel__warn code {
   font-size: 0.6875rem;
@@ -1057,13 +1611,13 @@ onUnmounted(() => {
 }
 
 .ai-panel__history {
-  flex: 1;
-  min-height: 0;
-  /* 固定高度：流式期间内容增长只在容器内滚动，不再把页面撑开导致抖动 */
-  height: 22rem;
+  flex: 1 1 auto;
+  min-height: 12rem;
+  height: auto;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scroll-behavior: auto;
   scrollbar-gutter: stable;
   padding: 1rem;
@@ -1082,29 +1636,13 @@ onUnmounted(() => {
   margin-bottom: 0.5rem;
   font-size: 0.75rem;
 }
-.ai-panel--hero .ai-panel__history {
-  height: 24rem;
-}
-/* 仅淡入淡出，去掉 max-height 动画避免流式期间高度跳变 */
-.ai-history-enter-active,
-.ai-history-leave-active {
-  transition: opacity 0.22s var(--iwiki-ease);
-  overflow: hidden;
-}
-.ai-history-enter-from,
-.ai-history-leave-to {
-  opacity: 0;
-}
-.ai-history-enter-to,
-.ai-history-leave-from {
-  opacity: 1;
-}
 
 .ai-msg {
   display: flex;
   gap: 0.625rem;
   align-items: flex-start;
   width: 100%;
+  flex-shrink: 0;
 }
 .ai-msg--user {
   flex-direction: row-reverse;
@@ -1217,6 +1755,7 @@ onUnmounted(() => {
   padding: 0 0.75rem 0.75rem;
   max-height: 12rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .ai-msg__thinking-text {
   display: block;
@@ -1427,31 +1966,19 @@ onUnmounted(() => {
 
 @media (max-width: 640px) {
   .ai-panel__compact-hint { display: none; }
-  .ai-panel__hint { display: none; }
-  /* 手机上浮动面板改为底部全宽抽屉，接近全屏，避免窄小难用 */
   .ai-panel--float {
     left: 0;
     right: 0;
     bottom: 0;
     width: 100%;
     max-width: none;
-    max-height: calc(100vh - 3rem);
+    height: calc(100dvh - 3rem);
     max-height: calc(100dvh - 3rem);
     border-radius: var(--iwiki-radius-lg) var(--iwiki-radius-lg) 0 0;
   }
-  .ai-panel--float.ai-panel--chatting {
-    height: calc(100vh - 3rem);
-    height: calc(100dvh - 3rem);
-  }
-  .ai-panel__history {
-    height: 18rem;
-    padding: 0.875rem 0.75rem;
-  }
-  .ai-panel--hero .ai-panel__history {
-    height: 20rem;
-  }
-  .ai-panel--float .ai-panel__history {
-    height: auto;
+  .ai-panel--hero.ai-panel--hero-chatting {
+    height: min(28rem, calc(100dvh - 8rem));
+    max-height: min(28rem, calc(100dvh - 8rem));
   }
   .ai-panel__composer {
     padding: 0.75rem 0.75rem 0.875rem;
@@ -1464,6 +1991,9 @@ onUnmounted(() => {
     right: 1rem;
     bottom: 1rem;
     padding: 0.75rem 1rem 0.75rem 0.875rem;
+  }
+  .ai-panel__mount-value {
+    max-width: 9rem;
   }
 }
 </style>

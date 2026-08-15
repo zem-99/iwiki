@@ -1,31 +1,84 @@
-export type AiProviderId = 'deepseek' | 'mimo';
+import {
+  getCustomEndpoint,
+  isCustomEndpointConfigured,
+  listCustomEndpoints,
+} from './ai-custom-endpoints.js';
+
+export type BuiltinAiProviderId = 'deepseek' | 'mimo';
+export type AiProviderId = BuiltinAiProviderId | 'custom';
+export type AiApiFormat = 'openai' | 'vllm';
 
 export type AiModelDefinition = {
   id: string;
   label: string;
   provider: AiProviderId;
+  /** 请求体中的 model；自定义端点可与 id 不同 */
+  apiModel: string;
+  format?: AiApiFormat;
 };
 
 export const AI_MODELS: AiModelDefinition[] = [
-  { id: 'mimo-v2.5-pro', label: 'MiMo v2.5 Pro', provider: 'mimo' },
-  { id: 'mimo-v2.5', label: 'MiMo v2.5', provider: 'mimo' },
-  { id: 'deepseek-v4-flash', label: 'DeepSeek V4 Flash', provider: 'deepseek' },
-  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', provider: 'deepseek' },
+  { id: 'mimo-v2.5-pro', label: 'MiMo v2.5 Pro', provider: 'mimo', apiModel: 'mimo-v2.5-pro' },
+  { id: 'mimo-v2.5', label: 'MiMo v2.5', provider: 'mimo', apiModel: 'mimo-v2.5' },
+  {
+    id: 'deepseek-v4-flash',
+    label: 'DeepSeek V4 Flash',
+    provider: 'deepseek',
+    apiModel: 'deepseek-v4-flash',
+  },
+  {
+    id: 'deepseek-v4-pro',
+    label: 'DeepSeek V4 Pro',
+    provider: 'deepseek',
+    apiModel: 'deepseek-v4-pro',
+  },
 ];
 
-const MODEL_MAP = new Map(AI_MODELS.map((m) => [m.id, m]));
+function customEndpointsAsModels(): AiModelDefinition[] {
+  return listCustomEndpoints().map((endpoint) => ({
+    id: endpoint.id,
+    label: endpoint.label,
+    provider: 'custom' as const,
+    apiModel: endpoint.model,
+    format: endpoint.format,
+  }));
+}
+
+/** 内置 + 管理员自定义端点 */
+export function listAllModels(): AiModelDefinition[] {
+  return [...AI_MODELS, ...customEndpointsAsModels()];
+}
 
 export function getModelDefinition(modelId: string): AiModelDefinition | undefined {
-  return MODEL_MAP.get(modelId);
+  const builtin = AI_MODELS.find((m) => m.id === modelId);
+  if (builtin) return builtin;
+  const custom = getCustomEndpoint(modelId);
+  if (!custom) return undefined;
+  return {
+    id: custom.id,
+    label: custom.label,
+    provider: 'custom',
+    apiModel: custom.model,
+    format: custom.format,
+  };
 }
 
 export function isKnownModel(modelId: string): boolean {
-  return MODEL_MAP.has(modelId);
+  return Boolean(getModelDefinition(modelId));
 }
 
-/** 默认优先 MiMo Pro，其次 MiMo / DeepSeek */
+export function isCustomModelId(modelId: string): boolean {
+  return modelId.startsWith('custom-') && Boolean(getCustomEndpoint(modelId));
+}
+
+export function isCustomModelConfigured(modelId: string): boolean {
+  const endpoint = getCustomEndpoint(modelId);
+  return endpoint ? isCustomEndpointConfigured(endpoint) : false;
+}
+
+/** 默认优先内置列表顺序，再自定义 */
 export function pickDefaultModel(availableIds: string[]): string | null {
-  for (const model of AI_MODELS) {
+  for (const model of listAllModels()) {
     if (availableIds.includes(model.id)) return model.id;
   }
   return null;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 
@@ -9,20 +9,32 @@ const wiki = useWikiStore();
 
 const spaceId = computed(() => route.params.spaceId as string);
 const space = computed(() => wiki.getSpace(spaceId.value));
+const loading = ref(false);
 
-const childSpaces = computed(() =>
+const childSpacesAll = computed(() =>
   wiki.getChildSpaces(spaceId.value).sort((a, b) => a.name.localeCompare(b.name, 'zh'))
 );
 
-/** 本空间根级文档（不含子空间内的） */
-const rootPages = computed(() =>
+const rootPagesAll = computed(() =>
   wiki
     .getPagesBySpace(spaceId.value)
-    .filter((p) => !p.parentId && (wiki.canViewPage(p) || p.locked))
+    .filter((p) => !p.parentId && wiki.canViewPage(p))
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
 );
 
-const hasEntries = computed(() => childSpaces.value.length > 0 || rootPages.value.length > 0);
+const childSpaces = computed(() => childSpacesAll.value);
+const rootPages = computed(() => rootPagesAll.value);
+
+const hasEntries = computed(() => childSpacesAll.value.length > 0 || rootPagesAll.value.length > 0);
+
+onMounted(async () => {
+  loading.value = true;
+  try {
+    await wiki.loadSpaceTree(spaceId.value);
+  } finally {
+    loading.value = false;
+  }
+});
 
 function openSpace(id: string) {
   router.push({ name: 'space', params: { spaceId: id } });
@@ -33,8 +45,21 @@ function openPage(pageSpaceId: string, pageId: string) {
 }
 
 async function createPage() {
-  const id = await wiki.createPage(spaceId.value, '未命名页面');
-  router.push({ name: 'page-edit', params: { spaceId: spaceId.value, pageId: id } });
+  const id = await wiki.createPage(
+    spaceId.value,
+    '未命名页面',
+    null,
+    undefined,
+    [],
+    '',
+    [],
+    'rich'
+  );
+  router.push({
+    name: 'page-edit',
+    params: { spaceId: spaceId.value, pageId: id },
+    query: { new: '1', mode: 'rich' },
+  });
 }
 </script>
 
@@ -42,10 +67,14 @@ async function createPage() {
   <div v-if="space" class="space-view">
     <div class="space-view__inner">
       <header class="space-view__header">
-        <p class="space-view__eyebrow">空间目录</p>
-        <h1 class="space-view__title">{{ space.name }}</h1>
+        <p class="space-view__eyebrow">空间</p>
+        <div class="space-view__title-row">
+          <h1 class="space-view__title">{{ space.name }}</h1>
+        </div>
         <p class="space-view__desc">{{ space.description || '点击下方子空间或文档进入。' }}</p>
       </header>
+
+      <p v-if="loading" class="space-view__more">目录加载中…</p>
 
       <section v-if="childSpaces.length" class="space-view__section">
         <h2 class="space-view__section-title">子空间</h2>
@@ -71,6 +100,7 @@ async function createPage() {
             <button
               type="button"
               class="space-view__item space-view__item--page"
+              :title="p.title"
               @click="openPage(p.spaceId, p.id)"
             >
               <span class="space-view__item-icon" aria-hidden="true">
@@ -86,7 +116,7 @@ async function createPage() {
         </ul>
       </section>
 
-      <div v-if="!hasEntries" class="space-view__empty">
+      <div v-if="!loading && !hasEntries" class="space-view__empty">
         <p>此空间下暂无子空间或文档</p>
         <SlButton @click="createPage">创建第一篇文档</SlButton>
       </div>
@@ -119,18 +149,28 @@ async function createPage() {
   text-transform: uppercase;
   color: #94a3b8;
 }
+.space-view__title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
 .space-view__title {
   font-size: 1.5rem;
   font-weight: 700;
-  margin: 0 0 0.5rem;
+  margin: 0;
   letter-spacing: -0.02em;
   color: var(--iwiki-fg, #0f172a);
 }
 .space-view__desc {
   color: var(--iwiki-muted-fg, #64748b);
   font-size: 0.875rem;
-  margin: 0;
+  margin: 0 0 0.85rem;
   line-height: 1.6;
+}
+.space-view__actions {
+  display: flex;
+  gap: 0.5rem;
 }
 .space-view__section {
   margin-bottom: 1.75rem;
@@ -151,67 +191,61 @@ async function createPage() {
   gap: 0.35rem;
 }
 .space-view__item {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 0.65rem;
-  width: 100%;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid #e8eef5;
-  border-radius: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border-radius: 10px;
   background: #fff;
-  font: inherit;
-  font-size: 0.9rem;
-  color: #0f172a;
-  cursor: pointer;
   text-align: left;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease,
-    box-shadow 0.15s ease;
+  cursor: pointer;
+  color: inherit;
 }
 .space-view__item:hover {
-  border-color: #bfdbfe;
-  background: #f8fbff;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.06);
+  border-color: #99f6e4;
+  background: #f0fdfa;
 }
 .space-view__item-icon {
-  display: flex;
-  color: #2563eb;
   flex-shrink: 0;
-  opacity: 0.85;
-}
-.space-view__item--page .space-view__item-icon {
   color: #64748b;
 }
 .space-view__item-label {
   flex: 1;
   min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 560;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
 }
 .space-view__item-arrow {
   color: #94a3b8;
-  font-size: 0.85rem;
-  flex-shrink: 0;
 }
-.space-view__item:hover .space-view__item-arrow {
-  color: #2563eb;
+.space-view__more,
+.space-view__more-wrap {
+  margin: 0.5rem 0 1rem;
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+.space-view__more-btn {
+  border: 0;
+  background: transparent;
+  color: #0f766e;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  cursor: pointer;
+  padding: 0;
 }
 .space-view__empty {
+  padding: 2rem 0;
   text-align: center;
-  padding: 2rem 1rem;
-  color: #64748b;
-  font-size: 0.875rem;
-}
-.space-view__empty p {
-  margin: 0 0 1rem;
+  color: var(--iwiki-muted-fg);
 }
 .space-view--missing {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #64748b;
+  display: grid;
+  place-items: center;
+  color: var(--iwiki-muted-fg);
 }
 </style>

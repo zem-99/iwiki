@@ -12,16 +12,16 @@ const route = useRoute();
 const ui = useWikiUiStore();
 
 watch(
-  () => [route.name, route.params.pageId] as const,
-  ([name, pageId]) => {
-    ui.syncRoute(name, pageId as string | undefined);
+  () => [route.name, route.params.pageId, route.params.spaceId] as const,
+  ([name, pageId, spaceId]) => {
+    ui.syncRoute(name, pageId as string | undefined, spaceId as string | undefined);
     ui.closeSidebarMobile();
   },
   { immediate: true }
 );
 
 const showSidebar = computed(() =>
-  ['spaces', 'page', 'page-edit', 'space'].includes(String(route.name))
+  ['spaces', 'page', 'page-edit', 'space', 'space-catalog'].includes(String(route.name))
 );
 
 const isDocPage = computed(() =>

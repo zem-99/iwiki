@@ -2,8 +2,9 @@ import { createHash } from 'crypto';
 import { nanoid } from 'nanoid';
 import { db } from '../db/init.js';
 import { deletePageRecursive, collectPageSubtreeIds } from './page-delete.js';
+import { getSpaceRow } from './permission.js';
 import { assertCanCreateCodeWiki } from './code-wiki-settings.js';
-import { CODE_WIKI_SPACE_ID, ensureCodeWikiSpace } from './code-wiki-space.js';
+import { CODE_WIKI_SPACE_ID, ensureCodeWikiSpace, ensureCodeWikiSubSpace } from './code-wiki-space.js';
 import { enqueueCodeWikiJob, cancelQueuedJobRow, getCodeWikiQueueSnapshot, purgeCodeWikiJobs } from './code-wiki-queue.js';
 import { rmSync } from 'fs';
 import { getCodeWikiWorkDir } from './code-wiki-paths.js';
@@ -45,6 +46,7 @@ export type CodeWikiRow = {
   stage_message: string;
   root_page_id: string | null;
   space_id: string;
+  wiki_space_id: string | null;
   error_message: string | null;
   model_id: string | null;
   progress_detail: string | null;
@@ -98,6 +100,7 @@ export function mapCodeWiki(row: CodeWikiRow) {
     stageMessage: row.stage_message,
     rootPageId: row.root_page_id,
     spaceId: row.space_id,
+    wikiSpaceId: row.wiki_space_id,
     errorMessage: row.error_message,
     modelId: row.model_id,
     progressDetail: detail,
@@ -130,6 +133,7 @@ export function updateCodeWikiProgress(
     repoName: string;
     modelId: string | null;
     progressDetail: ProgressDetail | null;
+    wikiSpaceId?: string | null;
   }>
 ) {
   const row = getCodeWikiRow(id);
@@ -153,6 +157,7 @@ export function updateCodeWikiProgress(
       repo_name = ?,
       model_id = ?,
       progress_detail = ?,
+      wiki_space_id = ?,
       updated_at = ?
      WHERE id = ?`
   ).run(
@@ -166,6 +171,7 @@ export function updateCodeWikiProgress(
     patch.repoName ?? row.repo_name,
     patch.modelId !== undefined ? patch.modelId : row.model_id,
     detailJson,
+    patch.wikiSpaceId !== undefined ? patch.wikiSpaceId : row.wiki_space_id,
     now,
     id
   );
@@ -263,7 +269,7 @@ export function requestCodeWikiUpdate(
   return mapCodeWiki(getCodeWikiRow(id)!);
 }
 
-/** 删除登记，并递归删除对应 wiki 文档树、队列任务与工作目录（生成中也可删，闭环停跑） */
+/** 删除登记，并递归删除对应 wiki 文档树、子空间、队列任务与工作目录（生成中也可删，闭环停跑） */
 export function deleteCodeWiki(userId: string, id: string, asAdmin = false) {
   const row = getCodeWikiRow(id);
   if (!row) throw Object.assign(new Error('记录不存在'), { status: 404 });
@@ -271,10 +277,12 @@ export function deleteCodeWiki(userId: string, id: string, asAdmin = false) {
     throw Object.assign(new Error('无权删除'), { status: 403 });
   }
 
+  const wikiSpaceId = row.wiki_space_id ?? null;
   const deletedPageIds =
     row.root_page_id && db.prepare('SELECT id FROM pages WHERE id = ?').get(row.root_page_id)
       ? collectPageSubtreeIds(row.root_page_id)
       : [];
+  const deletedSpaceIds: string[] = [];
 
   const workDir = getCodeWikiWorkDir(id);
 
@@ -283,12 +291,13 @@ export function deleteCodeWiki(userId: string, id: string, asAdmin = false) {
     const purgedJobs = purgeCodeWikiJobs(id);
     // 未开跑的 Pro 预留退还；已 consumed 保留计入限额
     refundCodeWikiProUsage(id);
-    db.prepare('UPDATE code_wikis SET root_page_id = NULL, updated_at = ? WHERE id = ?').run(
-      new Date().toISOString(),
-      id
-    );
+    // 先删文档树（含 wiki_temp_draft 清理），再删子空间
     if (row.root_page_id) {
       deletePageRecursive(row.root_page_id);
+    }
+    if (wikiSpaceId && getSpaceRow(wikiSpaceId)) {
+      db.prepare('DELETE FROM spaces WHERE id = ?').run(wikiSpaceId);
+      deletedSpaceIds.push(wikiSpaceId);
     }
     db.prepare('DELETE FROM code_wikis WHERE id = ?').run(id);
     return purgedJobs;
@@ -305,7 +314,43 @@ export function deleteCodeWiki(userId: string, id: string, asAdmin = false) {
   } catch {
     /* ignore */
   }
-  return { deletedId: id, deletedPageIds, purgedJobs };
+  return { deletedId: id, deletedPageIds, deletedSpaceIds, purgedJobs };
+}
+
+/**
+ * 一次性迁移历史数据：把仍挂在 `space-code-wiki` 下的旧 CodeWiki 文档树搬进各自的子空间。
+ * 幂等：已迁移（wiki_space_id 存在且空间仍在）的跳过；根文档已丢失的跳过。
+ */
+export function backfillCodeWikiSubSpaces() {
+  ensureCodeWikiSpace();
+  const rows = db
+    .prepare(
+      `SELECT id, repo_name, repo_url, root_page_id, wiki_space_id FROM code_wikis WHERE root_page_id IS NOT NULL`
+    )
+    .all() as {
+    id: string;
+    repo_name: string;
+    repo_url: string;
+    root_page_id: string;
+    wiki_space_id: string | null;
+  }[];
+
+  for (const row of rows) {
+    if (row.wiki_space_id && getSpaceRow(row.wiki_space_id)) continue;
+    const pageIds = collectPageSubtreeIds(row.root_page_id);
+    if (!pageIds.length) continue;
+    const titleRow = db.prepare('SELECT title FROM pages WHERE id = ?').get(row.root_page_id) as
+      | { title: string }
+      | undefined;
+    const name = titleRow?.title || row.repo_name || row.repo_url || 'CodeWiki';
+    const subId = ensureCodeWikiSubSpace(row.wiki_space_id ?? null, name);
+    const upd = db.prepare('UPDATE pages SET space_id = ? WHERE id = ?');
+    const tx = db.transaction((ids: string[]) => {
+      for (const pid of ids) upd.run(subId, pid);
+    });
+    tx(pageIds);
+    db.prepare('UPDATE code_wikis SET wiki_space_id = ? WHERE id = ?').run(subId, row.id);
+  }
 }
 
 /**

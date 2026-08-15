@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 
-export type AiContext = 'global' | 'search' | 'document';
+export type AiContext = 'global' | 'search' | 'document' | 'space';
 
 export const useWikiUiStore = defineStore('wikiUi', () => {
   const searchOpen = ref(false);
@@ -13,31 +13,61 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
   const aiPromptText = ref('');
   const routeName = ref<string>('spaces');
   const routePageId = ref<string | undefined>();
+  const routeSpaceId = ref<string | undefined>();
 
   const isReadingDoc = computed(
     () => routeName.value === 'page' || routeName.value === 'page-edit'
   );
 
+  const isSpaceBrowse = computed(() => routeName.value === 'space');
+
   const currentPageId = computed(() =>
     isReadingDoc.value ? routePageId.value : undefined
   );
 
-  const aiFloating = computed(() => searchOpen.value || isReadingDoc.value);
+  const currentSpaceId = computed(() => {
+    if (isReadingDoc.value || isSpaceBrowse.value) return routeSpaceId.value;
+    return undefined;
+  });
+
+  /** 文档页、空间目录页、搜索时使用右下角浮窗 */
+  const aiFloating = computed(
+    () => searchOpen.value || isReadingDoc.value || isSpaceBrowse.value
+  );
 
   const aiContext = computed((): AiContext => {
     if (searchOpen.value) return 'search';
     if (isReadingDoc.value) return 'document';
+    if (isSpaceBrowse.value) return 'space';
     return 'global';
   });
 
   const aiPlacement = computed(() => (aiFloating.value ? 'float' : 'inline'));
 
-  function syncRoute(name: string | symbol | undefined, pageId?: string) {
+  function syncRoute(
+    name: string | symbol | undefined,
+    pageId?: string,
+    spaceId?: string
+  ) {
+    const prevFloating =
+      searchOpen.value ||
+      routeName.value === 'page' ||
+      routeName.value === 'page-edit' ||
+      routeName.value === 'space';
+
     routeName.value = String(name ?? '');
     routePageId.value = pageId;
+    routeSpaceId.value = spaceId;
     searchOpen.value = false;
     searchQuery.value = '';
-    if (!isReadingDoc.value) {
+
+    const nextFloating =
+      routeName.value === 'page' ||
+      routeName.value === 'page-edit' ||
+      routeName.value === 'space';
+
+    // 离开浮窗场景时收起面板，避免残留
+    if (prevFloating && !nextFloating) {
       aiExpanded.value = false;
     }
   }
@@ -101,6 +131,9 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
     aiContext,
     aiPlacement,
     currentPageId,
+    currentSpaceId,
+    isReadingDoc,
+    isSpaceBrowse,
     sidebarMobileOpen,
     syncRoute,
     openSearch,

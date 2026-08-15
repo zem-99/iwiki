@@ -159,11 +159,54 @@ export type RagRetrieveResult = {
 type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
 type RetrieveOptions = {
-  scope?: 'global' | 'document';
+  /** global=有权限全库；document=单文档；space=空间内文档；pages=显式文档列表 */
+  scope?: 'global' | 'document' | 'space' | 'pages';
   pageId?: string;
+  spaceId?: string;
+  /** pages 模式：按文档颗粒度限定检索范围（向量仍按文档内 chunk 存储） */
+  pageIds?: string[];
   searchQuery?: string;
   history?: ChatTurn[];
 };
+
+/** 按挂载范围筛选候选文档（向量按 page_id 文档颗粒度归属） */
+function filterCandidatesByScope(
+  candidates: ReturnType<typeof getAccessiblePages>,
+  options: RetrieveOptions
+) {
+  const { scope = 'global', pageId, spaceId, pageIds } = options;
+
+  if (scope === 'document' && pageId) {
+    return candidates.filter((p) => p.id === pageId);
+  }
+
+  if (scope === 'space' && spaceId) {
+    // 含当前空间及嵌套子空间文档
+    const spaceIds = new Set<string>([spaceId]);
+    const rows = db.prepare('SELECT id, parent_id FROM spaces').all() as {
+      id: string;
+      parent_id: string | null;
+    }[];
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const row of rows) {
+        if (row.parent_id && spaceIds.has(row.parent_id) && !spaceIds.has(row.id)) {
+          spaceIds.add(row.id);
+          grew = true;
+        }
+      }
+    }
+    return candidates.filter((p) => spaceIds.has(p.spaceId));
+  }
+
+  if (scope === 'pages' && pageIds?.length) {
+    const allow = new Set(pageIds);
+    return candidates.filter((p) => allow.has(p.id));
+  }
+
+  return candidates;
+}
 
 /** 问题过短时拼接最近的用户提问，补全指代上下文 */
 function buildRetrievalQuery(question: string, options: RetrieveOptions): string {
@@ -267,13 +310,11 @@ function retrieveWithKeywords(
   options: RetrieveOptions
 ): RagRetrieveResult {
   const { scope = 'global', pageId } = options;
-  let candidates = getAccessiblePages(userId);
+  const candidates = filterCandidatesByScope(getAccessiblePages(userId), options);
 
-  if (scope === 'document' && pageId) {
-    candidates = candidates.filter((p) => p.id === pageId);
-  }
-
-  const scopePage = scope === 'document' ? candidates[0] : undefined;
+  const scopePage = scope === 'document' && pageId
+    ? candidates.find((p) => p.id === pageId)
+    : undefined;
   const query = buildRetrievalQuery(question, options);
   const tokens = tokenize(query);
 
@@ -332,13 +373,11 @@ async function retrieveWithVectors(
   options: RetrieveOptions
 ): Promise<RagRetrieveResult> {
   const { scope = 'global', pageId } = options;
-  let candidates = getAccessiblePages(userId);
+  const candidates = filterCandidatesByScope(getAccessiblePages(userId), options);
 
-  if (scope === 'document' && pageId) {
-    candidates = candidates.filter((p) => p.id === pageId);
-  }
-
-  const scopePage = scope === 'document' ? candidates[0] : undefined;
+  const scopePage = scope === 'document' && pageId
+    ? candidates.find((p) => p.id === pageId)
+    : undefined;
   const query = buildRetrievalQuery(question, options);
   const pageIds = candidates.map((p) => p.id);
   const chunks = loadChunksForPages(pageIds);

@@ -2,7 +2,7 @@
 export interface BranchNode {
   id: string;
   label: string;
-  kind: 'team' | 'space' | 'folder' | 'file';
+  kind: 'team' | 'space' | 'folder' | 'file' | 'more';
   spaceId?: string;
   pageId?: string;
   editorId?: string;
@@ -32,6 +32,7 @@ function isOpen(id: string) {
 }
 
 function isActive(node: BranchNode) {
+  if (node.kind === 'more') return false;
   if (node.kind === 'file' || node.kind === 'folder') {
     return props.activePageId === node.pageId;
   }
@@ -43,11 +44,11 @@ function isActive(node: BranchNode) {
 }
 
 function hasChildren(node: BranchNode) {
-  return (node.children?.length ?? 0) > 0;
+  return node.kind !== 'more' && (node.children?.length ?? 0) > 0;
 }
 
 function showChevron(node: BranchNode) {
-  return node.kind === 'space' || hasChildren(node);
+  return node.kind === 'space' || (node.kind !== 'more' && hasChildren(node));
 }
 
 function onRowClick(node: BranchNode) {
@@ -81,7 +82,8 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
         <button
           type="button"
           class="tree-branch__main"
-          :title="node.label"
+          :class="{ 'tree-branch__main--more': node.kind === 'more' }"
+          :title="node.kind === 'more' ? '打开完整目录' : node.label"
           @click="onRowClick(node)"
         >
           <span v-if="node.kind === 'space'" class="tree-branch__icon" aria-hidden="true">
@@ -89,6 +91,8 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
             </svg>
           </span>
+
+          <span v-else-if="node.kind === 'more'" class="tree-branch__icon tree-branch__icon--more" aria-hidden="true"></span>
 
           <span v-else-if="node.kind === 'file'" class="tree-branch__icon tree-branch__icon--file" aria-hidden="true">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -103,7 +107,10 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
             </svg>
           </span>
 
-          <span class="tree-branch__label">{{ node.label }}</span>
+          <span
+            class="tree-branch__label"
+            :class="{ 'tree-branch__label--more': node.kind === 'more' }"
+          >{{ node.label }}</span>
           <svg
             v-if="node.locked"
             class="tree-branch__lock"
@@ -270,6 +277,20 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tree-branch__label--more {
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--iwiki-primary);
+}
+.tree-branch__main--more:hover .tree-branch__label--more {
+  text-decoration: underline;
+}
+.tree-branch__icon--more {
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  opacity: 0.85;
+  color: var(--iwiki-primary);
 }
 .tree-branch__lock {
   flex-shrink: 0;

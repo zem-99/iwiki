@@ -8,21 +8,10 @@ const {
   error,
   admins,
   registeredUsers,
-  personalSpaces,
-  flatSharedSpaces,
-  parentSpaceOptions,
-  ownerLabel,
   newAdminOAuthId,
   adminSaving,
-  spaceForm,
-  editingSpaceId,
-  editSpaceForm,
   addAdmin,
   removeAdmin,
-  createSpace,
-  startEditSpace,
-  saveSpace,
-  deleteSpace,
   aiSettings,
   deepseekApiKey,
   mimoApiKey,
@@ -31,6 +20,15 @@ const {
   clearAiKey,
   setModelEnabledForUsers,
   modelAccessSaving,
+  customEndpointForm,
+  editingCustomEndpointId,
+  customEndpointSaving,
+  customEndpointDeletingId,
+  onCustomFormatChange,
+  startEditCustomEndpoint,
+  resetCustomEndpointForm,
+  saveCustomEndpoint,
+  deleteCustomEndpoint,
   ragSettings,
   siliconflowApiKey,
   embeddingModel,
@@ -40,6 +38,17 @@ const {
   saveRagSettings,
   clearRagKey,
   reindexRag,
+  ragReindexJob,
+  concurrency,
+  concurrencyDraft,
+  concurrencySaving,
+  saveConcurrency,
+  userPage,
+  userPageSize,
+  userTotal,
+  userQuery,
+  usersLoading,
+  loadRegisteredUsers,
   codeWikiQuota,
   codeWikiQuotaSaving,
   saveCodeWikiQuota,
@@ -82,8 +91,12 @@ const {
         <p class="admin-hint">
           通过 OAuth 登录过的用户及其系统内 ID，可用于添加管理员或排查权限问题。
         </p>
-
-        <ul v-if="registeredUsers.length" class="admin-users">
+        <form class="admin-form" @submit.prevent="loadRegisteredUsers({ page: 1, q: userQuery })">
+          <SlInput v-model="userQuery" placeholder="搜索姓名 / 邮箱 / ID" />
+          <SlButton type="submit" size="sm" :disabled="usersLoading">搜索</SlButton>
+        </form>
+        <p v-if="usersLoading" class="iwiki-empty">加载中…</p>
+        <ul v-else-if="registeredUsers.length" class="admin-users">
           <li v-for="user in registeredUsers" :key="user.id" class="admin-users__item">
             <SlAvatar
               :name="user.name"
@@ -101,6 +114,27 @@ const {
           </li>
         </ul>
         <p v-else class="iwiki-empty">暂无已登录用户</p>
+        <div v-if="userTotal > userPageSize" class="admin-pager">
+          <SlButton
+            size="sm"
+            variant="secondary"
+            :disabled="usersLoading || userPage <= 1"
+            @click="loadRegisteredUsers({ page: userPage - 1 })"
+          >
+            上一页
+          </SlButton>
+          <span class="admin-pager__meta">
+            第 {{ userPage }} / {{ Math.max(1, Math.ceil(userTotal / userPageSize)) }} 页 · 共 {{ userTotal }} 人
+          </span>
+          <SlButton
+            size="sm"
+            variant="secondary"
+            :disabled="usersLoading || userPage * userPageSize >= userTotal"
+            @click="loadRegisteredUsers({ page: userPage + 1 })"
+          >
+            下一页
+          </SlButton>
+        </div>
       </section>
 
       <section class="admin-section iwiki-surface">
@@ -143,7 +177,7 @@ const {
       <section v-if="aiSettings" class="admin-section iwiki-surface">
         <h2 class="iwiki-section-label">AI 问答</h2>
         <p class="admin-hint">
-          分别配置 DeepSeek 与 MiMo 的 API Key。用户可在 AI 对话框中选择已配置的模型。
+          分别配置 DeepSeek、MiMo，或添加自定义 OpenAI 兼容 / vLLM 端点。用户可在 AI 对话框中选择已配置的模型。
         </p>
 
         <div class="admin-ai-status">
@@ -249,6 +283,147 @@ const {
           </form>
         </div>
 
+        <div class="admin-ai-provider">
+          <h3 class="admin-ai-provider__title">自定义端点（自部署 / 兼容服务）</h3>
+          <p class="admin-hint">
+            每组配置：Base URL + API Key + Model。协议选
+            <strong>OpenAI 兼容</strong>（需 Key）或
+            <strong>vLLM</strong>（Key 可空）。请求路径为
+            <code>{baseUrl}/chat/completions</code>。
+          </p>
+
+          <ul v-if="aiSettings.customEndpoints?.length" class="admin-custom-ep">
+            <li
+              v-for="ep in aiSettings.customEndpoints"
+              :key="ep.id"
+              class="admin-custom-ep__item"
+            >
+              <div class="admin-custom-ep__main">
+                <div class="admin-custom-ep__title-row">
+                  <span
+                    class="admin-ai-status__dot"
+                    :class="ep.configured ? 'admin-ai-status__dot--ok' : 'admin-ai-status__dot--off'"
+                  />
+                  <span class="admin-custom-ep__name">{{ ep.label }}</span>
+                  <span class="admin-ai-status__tag">{{ ep.format }}</span>
+                </div>
+                <span class="admin-custom-ep__meta">
+                  <code>{{ ep.model }}</code>
+                  · {{ ep.baseUrl }}
+                  <template v-if="ep.maskedKey"> · {{ ep.maskedKey }}</template>
+                  <template v-else-if="ep.format === 'vllm'"> · 无 Key</template>
+                </span>
+              </div>
+              <div class="admin-form__actions">
+                <SlButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  :disabled="customEndpointSaving"
+                  @click="startEditCustomEndpoint(ep.id)"
+                >
+                  编辑
+                </SlButton>
+                <SlButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  :disabled="customEndpointDeletingId === ep.id"
+                  @click="deleteCustomEndpoint(ep.id)"
+                >
+                  删除
+                </SlButton>
+              </div>
+            </li>
+          </ul>
+
+          <form class="admin-form admin-form--stack admin-custom-ep__form" @submit.prevent="saveCustomEndpoint">
+            <p class="admin-hint">
+              {{ editingCustomEndpointId ? '编辑自定义配置' : '新增自定义配置' }}
+              <template v-if="editingCustomEndpointId">
+                · 留空 API Key 表示保持原 Key
+              </template>
+            </p>
+            <SlInput
+              v-model="customEndpointForm.label"
+              placeholder="显示名称（如 校内部署 Qwen）"
+              autocomplete="off"
+            />
+            <div class="admin-custom-ep__format">
+              <label class="admin-custom-ep__radio">
+                <input
+                  type="radio"
+                  name="ai-custom-format"
+                  value="openai"
+                  :checked="customEndpointForm.format === 'openai'"
+                  @change="onCustomFormatChange('openai')"
+                />
+                OpenAI 兼容
+              </label>
+              <label class="admin-custom-ep__radio">
+                <input
+                  type="radio"
+                  name="ai-custom-format"
+                  value="vllm"
+                  :checked="customEndpointForm.format === 'vllm'"
+                  @change="onCustomFormatChange('vllm')"
+                />
+                vLLM
+              </label>
+            </div>
+            <SlInput
+              v-model="customEndpointForm.baseUrl"
+              :placeholder="
+                customEndpointForm.format === 'vllm'
+                  ? 'http://127.0.0.1:8000/v1'
+                  : 'https://api.example.com/v1'
+              "
+              autocomplete="off"
+            />
+            <SlInput
+              v-model="customEndpointForm.apiKey"
+              type="password"
+              :placeholder="
+                customEndpointForm.format === 'vllm'
+                  ? 'API Key（可选）'
+                  : editingCustomEndpointId
+                    ? 'API Key（留空则保持原值）'
+                    : 'API Key'
+              "
+              autocomplete="off"
+            />
+            <SlInput
+              v-model="customEndpointForm.model"
+              placeholder="Model 名（如 Qwen/Qwen2.5-7B-Instruct）"
+              autocomplete="off"
+            />
+            <div class="admin-form__actions">
+              <SlButton
+                type="submit"
+                size="sm"
+                :disabled="
+                  customEndpointSaving ||
+                  !customEndpointForm.label.trim() ||
+                  !customEndpointForm.baseUrl.trim() ||
+                  !customEndpointForm.model.trim()
+                "
+              >
+                {{ editingCustomEndpointId ? '保存修改' : '添加配置' }}
+              </SlButton>
+              <SlButton
+                v-if="editingCustomEndpointId"
+                type="button"
+                size="sm"
+                variant="secondary"
+                :disabled="customEndpointSaving"
+                @click="resetCustomEndpointForm"
+              >
+                取消编辑
+              </SlButton>
+            </div>
+          </form>
+        </div>
+
         <div v-if="aiSettings.models?.length" class="admin-ai-provider">
           <h3 class="admin-ai-provider__title">普通用户可用模型</h3>
           <p class="admin-hint">
@@ -260,8 +435,11 @@ const {
                 <span class="admin-model-access__name">{{ m.label }}</span>
                 <span class="admin-model-access__meta">
                   <code>{{ m.id }}</code>
-                  · {{ m.provider }}
-                  <template v-if="!m.configured"> · 未配置 Key</template>
+                  · {{ m.provider }}{{ m.format ? `/${m.format}` : '' }}
+                  <template v-if="m.apiModel && m.apiModel !== m.id">
+                    · api model <code>{{ m.apiModel }}</code>
+                  </template>
+                  <template v-if="!m.configured"> · 未配置</template>
                 </span>
               </div>
               <label class="admin-model-access__switch">
@@ -368,6 +546,41 @@ const {
               {{ ragReindexLoading ? '重建中…' : '重建全部索引' }}
             </SlButton>
           </div>
+          <div v-if="ragReindexJob" class="admin-rag-progress">
+            <div class="admin-rag-progress__bar">
+              <span :style="{ width: `${ragReindexJob.percent}%` }" />
+            </div>
+            <p class="admin-hint">
+              {{ ragReindexJob.status }} · {{ ragReindexJob.donePages }}/{{ ragReindexJob.totalPages }} 篇
+              · {{ ragReindexJob.chunks }} 片段 · {{ ragReindexJob.percent }}%
+              <template v-if="ragReindexJob.currentTitle">
+                · 当前：{{ ragReindexJob.currentTitle }}
+              </template>
+              <template v-if="ragReindexJob.error"> · {{ ragReindexJob.error }}</template>
+            </p>
+          </div>
+        </form>
+      </section>
+
+      <section v-if="concurrency" class="admin-section iwiki-surface">
+        <h2 class="iwiki-section-label">API 并发</h2>
+        <p class="admin-hint">
+          限制 API 同时处理的请求数；超出的请求排队等待。当前进行中 {{ concurrency.inFlight }}，排队
+          {{ concurrency.queued }}。
+        </p>
+        <p v-if="concurrency.envLocked" class="admin-hint admin-hint--warn">
+          已由环境变量 <code>API_MAX_CONCURRENT</code> 锁定。
+        </p>
+        <form v-else class="admin-form" @submit.prevent="saveConcurrency">
+          <SlInput
+            :model-value="String(concurrencyDraft)"
+            label="最大并发"
+            type="number"
+            @update:model-value="concurrencyDraft = Number($event) || 1"
+          />
+          <SlButton type="submit" size="sm" :disabled="concurrencySaving">
+            {{ concurrencySaving ? '保存中…' : '保存' }}
+          </SlButton>
         </form>
       </section>
 
@@ -547,88 +760,6 @@ const {
           </SlButton>
         </div>
       </section>
-
-      <section class="admin-section iwiki-surface">
-        <h2 class="iwiki-section-label">Wiki 空间</h2>
-        <p class="admin-hint">
-          共享空间支持层级结构；用户个人空间为系统自动创建，不可删除或在此编辑。
-        </p>
-
-        <form class="admin-form admin-form--stack admin-block" @submit.prevent="createSpace">
-          <h3 class="admin-block__title">新建共享空间</h3>
-          <SlInput v-model="spaceForm.name" placeholder="空间名称" />
-          <SlInput v-model="spaceForm.description" placeholder="描述（可选）" />
-          <label v-if="parentSpaceOptions.length" class="admin-select-wrap">
-            <span class="admin-select-wrap__label">父空间（可选）</span>
-            <select v-model="spaceForm.parentId" class="admin-select">
-              <option value="">顶级空间</option>
-              <option v-for="opt in parentSpaceOptions" :key="opt.value" :value="opt.value">
-                {{ opt.label }}
-              </option>
-            </select>
-          </label>
-          <SlButton type="submit" size="sm" :disabled="!spaceForm.name.trim()">创建空间</SlButton>
-        </form>
-
-        <div v-if="flatSharedSpaces.length" class="admin-space-group">
-          <h3 class="admin-space-group__title">共享空间</h3>
-          <ul class="admin-spaces">
-            <li
-              v-for="{ space, depth } in flatSharedSpaces"
-              :key="space.id"
-              class="admin-space"
-              :style="{ paddingLeft: `${depth * 1.25}rem` }"
-            >
-              <div v-if="editingSpaceId === space.id" class="admin-form admin-form--stack admin-space__edit">
-                <SlInput v-model="editSpaceForm.name" placeholder="空间名称" />
-                <SlInput v-model="editSpaceForm.description" placeholder="描述" />
-                <div class="admin-form__actions">
-                  <SlButton size="sm" @click="saveSpace">保存</SlButton>
-                  <SlButton size="sm" variant="secondary" @click="editingSpaceId = null">取消</SlButton>
-                </div>
-              </div>
-              <template v-else>
-                <div class="admin-space__main">
-                  <span v-if="depth > 0" class="admin-space__branch">↳</span>
-                  <div>
-                    <span class="admin-space__name">{{ space.name }}</span>
-                    <span class="admin-space__meta">
-                      {{ wiki.visibilityLabel(space.visibility) }}
-                      <template v-if="space.description"> · {{ space.description }}</template>
-                      · ID：{{ space.id }}
-                    </span>
-                  </div>
-                </div>
-                <div class="admin-form__actions">
-                  <SlButton size="sm" variant="secondary" @click="startEditSpace(space)">编辑</SlButton>
-                  <SlButton size="sm" variant="secondary" @click="deleteSpace(space.id)">删除</SlButton>
-                </div>
-              </template>
-            </li>
-          </ul>
-        </div>
-        <p v-else class="iwiki-empty">暂无共享空间，可在上方创建</p>
-
-        <div v-if="personalSpaces.length" class="admin-space-group">
-          <h3 class="admin-space-group__title">用户个人空间</h3>
-          <p class="admin-hint admin-hint--inline">个人默认空间受保护，管理员不可删除或编辑。</p>
-          <ul class="admin-spaces admin-spaces--personal">
-            <li v-for="space in personalSpaces" :key="space.id" class="admin-space admin-space--locked">
-              <div class="admin-space__main">
-                <div>
-                  <span class="admin-space__name">{{ space.name }}</span>
-                  <span class="admin-space__meta">
-                    所属：{{ ownerLabel(space) }}
-                    · 用户 ID：{{ space.ownerId }}
-                    · {{ wiki.visibilityLabel(space.visibility) }}
-                  </span>
-                </div>
-              </div>
-              <span class="admin-space__badge">受保护</span>
-            </li>
-          </ul>
-        </div>
-      </section>
     </template>
   </div>
 </template>
@@ -701,6 +832,61 @@ const {
   margin: 0 0 0.625rem;
   font-size: 0.875rem;
   font-weight: 600;
+}
+.admin-custom-ep {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.admin-custom-ep__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 8px;
+}
+.admin-custom-ep__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.admin-custom-ep__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.admin-custom-ep__name {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.admin-custom-ep__meta {
+  font-size: 0.75rem;
+  color: var(--iwiki-text-muted);
+  word-break: break-all;
+}
+.admin-custom-ep__form {
+  margin-top: 0.25rem;
+}
+.admin-custom-ep__format {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  font-size: 0.8125rem;
+}
+.admin-custom-ep__radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  user-select: none;
 }
 .admin-model-access {
   list-style: none;
@@ -778,11 +964,37 @@ const {
 }
 .admin-users {
   list-style: none;
-  margin: 0;
+  margin: 0.75rem 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+}
+.admin-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+}
+.admin-pager__meta {
+  font-size: 0.75rem;
+  color: var(--iwiki-text-muted, #64748b);
+}
+.admin-rag-progress {
+  margin-top: 0.75rem;
+}
+.admin-rag-progress__bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.admin-rag-progress__bar > span {
+  display: block;
+  height: 100%;
+  background: #14b8a6;
+  transition: width 0.25s ease;
 }
 .admin-users__item {
   display: flex;
