@@ -25,6 +25,7 @@ sse-iwiki 是 SSE Market 软工学院研发基建中的**团队知识库**，提
 | [RAG 方案](./rag方案.md) | 开发 / 运维 | AI 知识库检索 |
 | [OAuth 认证指南](../../../docs/OAuth认证指南.md) | 开发 | **研发部统一** SSE Market OAuth 接入（必读） |
 | [AI 编码使用规范](./AI编码使用规范.md) | 开发 | **全团队** AI 辅助编程约定 |
+| [开发/运维备忘](./notes/README.md) | 开发 / 运维 | 按日短注（删除空间幽灵文档、OAuth 端口、上传 volume 等） |
 
 ---
 
