@@ -92,7 +92,9 @@ writeFileSync(
 .env 要点:
   IWIKI_DATA_DIR    指向本目录下 data（容器内默认 /app/data）
   IWIKI_UPLOAD_DIR  指向本目录下 upload（容器内默认 /app/upload，需 volume 持久化）
-  OAUTH_REDIRECT_URI  必须是前端域名，如 https://ssemarket.cn/iwiki/oauth/callback
+  OAUTH_REDIRECT_URI  路径模式: https://ssemarket.cn/iwiki/oauth/callback
+  OAUTH_REDIRECT_URIS  追加子域: https://iwiki.ssemarket.cn/oauth/callback（OAuth 控制台须登记）
+  PUBLIC_WEB_URL       邮件链接根地址，迁移子域后改为 https://iwiki.ssemarket.cn
 
 健康检查: curl http://127.0.0.1:3001/api/health
 `,
@@ -106,6 +108,7 @@ mkdirSync(webOut, { recursive: true });
 cpSync(join(root, 'apps', 'iwiki-web', 'dist'), join(webOut, 'html'), { recursive: true });
 cpSync(join(root, 'deploy', 'split', 'web', 'nginx.conf'), join(webOut, 'nginx.conf'));
 cpSync(join(root, 'deploy', 'split', 'web', 'nginx-ssemarket-iwiki.conf.snippet'), join(webOut, 'nginx-ssemarket-iwiki.conf.snippet'));
+cpSync(join(root, 'deploy', 'split', 'web', 'nginx-iwiki-subdomain.conf.snippet'), join(webOut, 'nginx-iwiki-subdomain.conf.snippet'));
 
 writeFileSync(
   join(webOut, 'README.txt'),

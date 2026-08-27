@@ -7,6 +7,7 @@ import PermissionGate from '@/components/PermissionGate.vue';
 import PageStaleBanner from '@/components/PageStaleBanner.vue';
 import { usePageReader } from '@/composables/wiki/usePageReader';
 import { formatPageEditorsSummary } from '@/utils/page-editors';
+import { normalizeAppRoute } from '@/config/app-base';
 import { appPath } from '@/utils/app-path';
 
 const {
@@ -136,7 +137,8 @@ function onMarkdownNavigate(path: string) {
     router.push({ name: 'page', params: { spaceId: m[1], pageId: m[2] } });
     return;
   }
-  router.push(path.startsWith('/') ? path : `/${path}`);
+  const routePath = normalizeAppRoute(path.startsWith('/') ? path : `/${path}`);
+  router.push(routePath);
 }
 </script>
 

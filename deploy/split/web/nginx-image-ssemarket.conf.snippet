@@ -1,0 +1,24 @@
+# image.ssemarket.cn 图床接入 — 在 nginx_proxy server { 443 } 内添加
+# 用途：iWiki 编辑器上传图片到图床，前端直接引用 image.ssemarket.cn 域名
+#
+# 方案 A：前端直连 image.ssemarket.cn（推荐，无需 Nginx 反代）
+#   前端 uploadImage 直接 POST https://ssemarket.cn/image-api/api/upload
+#   图片 URL 写入 Markdown 为 https://ssemarket.cn/image-api/i/images/...
+#   此方案无需额外 Nginx 配置，仅需确保 CSP img-src 包含 ssemarket.cn
+#
+# 方案 B：Nginx 反代图床（统一域名，避免跨域）
+#   location /image-api/ {
+#     proxy_pass https://ssemarket.cn/image-api/;
+#     proxy_http_version 1.1;
+#     proxy_set_header Host ssemarket.cn;
+#     proxy_set_header X-Real-IP $remote_addr;
+#     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#     proxy_set_header X-Forwarded-Proto $scheme;
+#     proxy_read_timeout 60s;
+#   }
+#
+# CSP 头（如已有 add_header，合并到同一条指令）：
+#   add_header Content-Security-Policy "img-src 'self' data: blob: https://ssemarket.cn https://image.ssemarket.cn https://i.imgs.ovh;";
+
+# Nginx 上传大小限制（图床上传可能较大）：
+#   client_max_body_size 16m;

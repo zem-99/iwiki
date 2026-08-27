@@ -30,11 +30,14 @@ export interface OAuthUserInfo {
   identity?: string;
 }
 
-export async function exchangeCodeForToken(code: string): Promise<OAuthTokenResult> {
+export async function exchangeCodeForToken(
+  code: string,
+  appSecret?: string
+): Promise<OAuthTokenResult> {
   const body = new URLSearchParams({
     code,
     appid: oauthConfig.appId,
-    app_secret: oauthConfig.appSecret,
+    app_secret: appSecret ?? oauthConfig.appSecret,
   });
   body.set('app_id', oauthConfig.appId);
 

@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { getAppBasePath } from '@/config/app-base';
 import { getToken } from '@/services/api';
 import {
   isOAuthPending,
@@ -8,7 +9,7 @@ import {
 } from '@/composables/auth/oauth-guard';
 
 const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL),
+  history: createWebHistory(getAppBasePath()),
   routes: [
     {
       path: '/login',

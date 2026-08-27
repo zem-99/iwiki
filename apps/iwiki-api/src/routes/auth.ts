@@ -2,12 +2,12 @@ import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { requirePlatformAdmin } from '../middleware/platform-admin.js';
 import { db } from '../db/init.js';
-import { oauthConfig, isOAuthConfigured } from '../config/oauth.js';
+import { oauthConfig, isOAuthConfigured, resolveOAuthAppSecret } from '../config/oauth.js';
 import { getUserById } from '../services/permission.js';
 import { isPlatformAdmin } from '../services/platform-admin.js';
 import { checkOAuthApp, exchangeCodeForToken, fetchOAuthUserInfo } from '../services/oauth-client.js';
 import { createOAuthState, consumeOAuthState } from '../services/oauth-session.js';
-import { buildOAuthAuthorizeUrl } from '../services/oauth-params.js';
+import { buildOAuthAuthorizeUrl, resolveOAuthRedirectUri } from '../services/oauth-params.js';
 import { upsertOAuthUser } from '../services/oauth-user.js';
 import { proxyUserAvatar } from '../services/user-avatar.js';
 import {
@@ -48,14 +48,15 @@ router.get('/oauth/config', async (_req, res) => {
   }
 });
 
-router.get('/oauth/login-url', (_req, res) => {
+router.get('/oauth/login-url', (req, res) => {
   if (!isOAuthConfigured()) {
     res.status(503).json({ error: 'OAuth 未配置' });
     return;
   }
   const state = createOAuthState();
-  const authorizeUrl = buildOAuthAuthorizeUrl(state);
-  res.json({ authorizeUrl, state });
+  const redirectUri = resolveOAuthRedirectUri(req);
+  const authorizeUrl = buildOAuthAuthorizeUrl(state, redirectUri);
+  res.json({ authorizeUrl, state, redirectUri });
 });
 
 router.post('/oauth/token', async (req, res) => {
@@ -74,7 +75,9 @@ router.post('/oauth/token', async (req, res) => {
   }
 
   try {
-    const token = await exchangeCodeForToken(code);
+    const redirectUri = resolveOAuthRedirectUri(req);
+    const appSecret = resolveOAuthAppSecret(redirectUri);
+    const token = await exchangeCodeForToken(code, appSecret);
     const sessionId = createCallbackSession(token.access_token);
     res.json({
       sessionId,
@@ -140,7 +143,9 @@ router.post('/oauth/callback', async (req, res) => {
   }
 
   try {
-    const token = await exchangeCodeForToken(code);
+    const redirectUri = resolveOAuthRedirectUri(req);
+    const appSecret = resolveOAuthAppSecret(redirectUri);
+    const token = await exchangeCodeForToken(code, appSecret);
     const profile = await fetchOAuthUserInfo(token.access_token);
     const user = upsertOAuthUser(profile);
     res.json({ token: user.id, user: mapUser(user) });
