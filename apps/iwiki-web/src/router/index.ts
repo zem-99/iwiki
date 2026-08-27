@@ -76,6 +76,12 @@ const router = createRouter({
           name: 'page-conflict',
           component: () => import('@/views/PageConflictView.vue'),
         },
+        {
+          path: ':pathMatch(.*)*',
+          name: 'not-found',
+          component: () => import('@/views/NotFoundView.vue'),
+          meta: { public: true },
+        },
       ],
     },
   ],
@@ -96,6 +102,7 @@ router.beforeEach((to) => {
   }
 
   if (isPublicPath(to.path) || to.meta.public) return true;
+  if (to.name === 'not-found') return true;
   if (isOAuthPending()) return true;
   if (!getToken()) {
     return {

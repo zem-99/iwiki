@@ -14,17 +14,40 @@ export function usePageReader() {
   const canView = computed(() => (page.value ? wiki.canViewPage(page.value) : false));
   const canEdit = computed(() => (page.value ? wiki.canEditPage(page.value) : false));
   const resolving = ref(false);
+  const notFound = ref(false);
   const staleUpdate = ref(false);
 
   let versionTimer: ReturnType<typeof setInterval> | null = null;
 
+  function markNotFound() {
+    notFound.value = true;
+  }
+
   async function refreshContent(force = false) {
     const id = pageId.value;
-    if (!id) return;
+    const sid = spaceId.value;
+    if (!id || !sid) {
+      markNotFound();
+      return;
+    }
+
     resolving.value = true;
     staleUpdate.value = false;
+    notFound.value = false;
+
     try {
-      await wiki.loadPageContent(id, { force });
+      const loaded = await wiki.loadPageContent(id, { force });
+      if (!loaded || loaded.spaceId !== sid) {
+        markNotFound();
+        return;
+      }
+
+      const spaceOk = await wiki.loadSpaceTree(sid);
+      if (!spaceOk || !wiki.getSpace(sid)) {
+        markNotFound();
+        return;
+      }
+
       const p = wiki.getPage(id);
       if (p && wiki.canViewPage(p)) {
         wiki.recordPageView(id);
@@ -36,16 +59,19 @@ export function usePageReader() {
 
   async function checkVersion() {
     const id = pageId.value;
-    if (!id || resolving.value) return;
+    if (!id || resolving.value || notFound.value) return;
     const result = await wiki.checkPageVersion(id);
     if (result.stale) staleUpdate.value = true;
   }
 
   watch(
-    pageId,
-    async (id) => {
+    [pageId, spaceId],
+    async () => {
       staleUpdate.value = false;
-      if (!id) return;
+      if (!pageId.value || !spaceId.value) {
+        markNotFound();
+        return;
+      }
       await refreshContent(false);
     },
     { immediate: true }
@@ -87,6 +113,7 @@ export function usePageReader() {
     canView,
     canEdit,
     resolving,
+    notFound,
     staleUpdate,
     reloadForUpdate,
     goSpaces,

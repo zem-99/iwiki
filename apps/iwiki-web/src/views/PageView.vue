@@ -9,6 +9,7 @@ import { usePageReader } from '@/composables/wiki/usePageReader';
 import { formatPageEditorsSummary } from '@/utils/page-editors';
 import { normalizeAppRoute } from '@/config/app-base';
 import { appPath } from '@/utils/app-path';
+import ResourceNotFound from '@/components/ResourceNotFound.vue';
 
 const {
   wiki,
@@ -17,6 +18,7 @@ const {
   canView,
   canEdit,
   resolving,
+  notFound,
   staleUpdate,
   reloadForUpdate,
   goSpaces,
@@ -148,7 +150,15 @@ function onMarkdownNavigate(path: string) {
     @reload="reloadForUpdate"
     @dismiss="staleDismissed = true"
   />
-  <div v-if="page" class="doc-page">
+  <div v-if="notFound" class="doc-page__empty">
+    <ResourceNotFound
+      title="页面不存在"
+      description="该文档不存在、已被删除，或链接中的空间与文档不匹配。"
+    >
+      <SlButton @click="goSpaces">返回文档首页</SlButton>
+    </ResourceNotFound>
+  </div>
+  <div v-else-if="page" class="doc-page">
     <div class="doc-page__scroll">
       <PermissionGate v-if="!canView" :page="page" />
       <article v-else-if="space" class="doc-article iwiki-animate-in">
@@ -210,9 +220,9 @@ function onMarkdownNavigate(path: string) {
     <p class="doc-page__loading">正在加载文档…</p>
   </div>
   <div v-else class="doc-page__empty">
-    <SlEmpty title="文档不存在">
-      <SlButton @click="goSpaces">返回文档</SlButton>
-    </SlEmpty>
+    <ResourceNotFound title="页面不存在">
+      <SlButton @click="goSpaces">返回文档首页</SlButton>
+    </ResourceNotFound>
   </div>
 </template>
 

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
+import ResourceNotFound from '@/components/ResourceNotFound.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -10,6 +11,7 @@ const wiki = useWikiStore();
 const spaceId = computed(() => route.params.spaceId as string);
 const space = computed(() => wiki.getSpace(spaceId.value));
 const loading = ref(false);
+const notFound = ref(false);
 
 const childSpacesAll = computed(() =>
   wiki.getChildSpaces(spaceId.value).sort((a, b) => a.name.localeCompare(b.name, 'zh'))
@@ -29,12 +31,20 @@ const hasEntries = computed(() => childSpacesAll.value.length > 0 || rootPagesAl
 
 onMounted(async () => {
   loading.value = true;
+  notFound.value = false;
   try {
-    await wiki.loadSpaceTree(spaceId.value);
+    const ok = await wiki.loadSpaceTree(spaceId.value);
+    if (!ok || !wiki.getSpace(spaceId.value)) {
+      notFound.value = true;
+    }
   } finally {
     loading.value = false;
   }
 });
+
+function goSpaces() {
+  router.push({ name: 'spaces' });
+}
 
 function openSpace(id: string) {
   router.push({ name: 'space', params: { spaceId: id } });
@@ -64,7 +74,15 @@ async function createPage() {
 </script>
 
 <template>
-  <div v-if="space" class="space-view">
+  <div v-if="notFound" class="space-view space-view--missing">
+    <ResourceNotFound
+      title="空间不存在"
+      description="该空间不存在、已被删除，或您无权访问。"
+    >
+      <SlButton @click="goSpaces">返回文档首页</SlButton>
+    </ResourceNotFound>
+  </div>
+  <div v-else-if="space" class="space-view">
     <div class="space-view__inner">
       <header class="space-view__header">
         <p class="space-view__eyebrow">空间</p>
@@ -122,8 +140,13 @@ async function createPage() {
       </div>
     </div>
   </div>
+  <div v-else-if="loading" class="space-view space-view--missing">
+    <p>目录加载中…</p>
+  </div>
   <div v-else class="space-view space-view--missing">
-    <p>空间不存在或无权访问</p>
+    <ResourceNotFound title="空间不存在">
+      <SlButton @click="goSpaces">返回文档首页</SlButton>
+    </ResourceNotFound>
   </div>
 </template>
 

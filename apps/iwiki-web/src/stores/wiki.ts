@@ -533,8 +533,8 @@ export const useWikiStore = defineStore('wiki', () => {
 
   /** 一次性加载某空间整棵目录（全部后代子空间 + 文档元数据，无正文） */
   async function loadSpaceTree(spaceId: string, opts?: { force?: boolean }) {
-    if (!opts?.force && spaceTreesLoaded.value.has(spaceId)) return;
-    if (spaceTreeLoading.value.has(spaceId)) return;
+    if (!opts?.force && spaceTreesLoaded.value.has(spaceId)) return true;
+    if (spaceTreeLoading.value.has(spaceId)) return true;
 
     spaceTreeLoading.value = new Set(spaceTreeLoading.value).add(spaceId);
     try {
@@ -551,6 +551,11 @@ export const useWikiStore = defineStore('wiki', () => {
       loaded.add(spaceId);
       for (const s of res.childSpaces) loaded.add(s.id);
       spaceTreesLoaded.value = loaded;
+      return true;
+    } catch (e) {
+      const { ApiError } = await import('@/services/api');
+      if (e instanceof ApiError && e.status === 404) return false;
+      throw e;
     } finally {
       const next = new Set(spaceTreeLoading.value);
       next.delete(spaceId);
@@ -583,7 +588,7 @@ export const useWikiStore = defineStore('wiki', () => {
     return loadPageContent(pageId);
   }
 
-  /** 按需加载正文：优先 IndexedDB 缓存（版本=updatedAt），否则请求接口 */
+  /** 按需加载正文：优先 IndexedDB 缓存（版本=updatedAt），否则请求接口；404 返回 null */
   async function loadPageContent(pageId: string, opts?: { force?: boolean }) {
     const { getCachedPageContent, putCachedPageContent } = await import(
       '@/services/page-content-cache'
@@ -610,8 +615,10 @@ export const useWikiStore = defineStore('wiki', () => {
         updatedAt: page.updatedAt,
       });
       return page;
-    } catch {
-      return existing;
+    } catch (e) {
+      const { ApiError } = await import('@/services/api');
+      if (e instanceof ApiError && e.status === 404) return null;
+      return existing ?? null;
     }
   }
 

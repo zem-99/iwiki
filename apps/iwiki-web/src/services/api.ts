@@ -14,6 +14,16 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
@@ -34,7 +44,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error ?? `请求失败 (${res.status})`);
+    throw new ApiError(
+      (data as { error?: string }).error ?? `请求失败 (${res.status})`,
+      res.status
+    );
   }
   return data as T;
 }
