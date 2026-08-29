@@ -122,6 +122,7 @@ export function initSchema() {
   ensurePlatformAdminsTable();
   ensurePlatformSettingsTable();
   ensureSpacePersonalColumns();
+  ensureTeamAccessTables();
   ensureSpaceParentColumn();
   ensurePageEditorsTable();
   ensurePageEditorModeColumn();
@@ -133,6 +134,34 @@ export function initSchema() {
   ensureCodeWikiTables();
   ensureCodeWikiQuotaRequestTable();
   ensureCodeWikiProUsageTable();
+}
+
+function ensureTeamAccessTables() {
+  const teamCols = db.prepare('PRAGMA table_info(teams)').all() as { name: string }[];
+  const teamNames = new Set(teamCols.map((c) => c.name));
+  if (!teamNames.has('created_by')) db.exec(`ALTER TABLE teams ADD COLUMN created_by TEXT REFERENCES users(id)`);
+  if (!teamNames.has('created_at')) db.exec(`ALTER TABLE teams ADD COLUMN created_at TEXT`);
+  if (!teamNames.has('updated_at')) db.exec(`ALTER TABLE teams ADD COLUMN updated_at TEXT`);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS team_members (
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member')),
+      joined_at TEXT NOT NULL,
+      added_by TEXT REFERENCES users(id),
+      PRIMARY KEY (team_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(user_id, team_id);
+
+    CREATE TABLE IF NOT EXISTS space_allowed_teams (
+      space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      access_role TEXT NOT NULL DEFAULT 'viewer' CHECK (access_role IN ('viewer', 'editor')),
+      PRIMARY KEY (space_id, team_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_space_allowed_teams_team ON space_allowed_teams(team_id, space_id);
+  `);
 }
 
 /** rich = 所见即所得；markdown = 源码双栏。Skill/API 带正文创建默认 markdown */

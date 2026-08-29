@@ -15,6 +15,8 @@ import {
   mapPage,
   mapPageTreeMeta,
   mapSpace,
+  getTeamMemberRole,
+  setAllowedTeams,
   setAllowedUsers,
   withCreatorAllowed,
 } from '../services/permission.js';
@@ -198,12 +200,16 @@ router.post('/', authMiddleware, (req, res) => {
     description,
     visibility = 'public',
     allowedUserIds = [],
+    allowedTeams = [],
+    teamId: requestedTeamId,
     parentId = null,
   } = req.body as {
     name?: string;
     description?: string;
     visibility?: Visibility;
     allowedUserIds?: string[];
+    allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
+    teamId?: string;
     parentId?: string | null;
   };
 
@@ -215,7 +221,9 @@ router.post('/', authMiddleware, (req, res) => {
   const userId = req.user!.id;
   let effectiveVisibility = visibility;
   let effectiveAllowed = allowedUserIds;
+  let effectiveAllowedTeams = allowedTeams;
   let parent_id: string | null = parentId?.trim() || null;
+  let teamId = requestedTeamId?.trim() || getDefaultTeamId();
 
   if (parent_id) {
     const parentRow = getSpaceRow(parent_id);
@@ -231,12 +239,20 @@ router.post('/', authMiddleware, (req, res) => {
     effectiveVisibility = parent.visibility;
     effectiveAllowed =
       parent.visibility === 'public' ? [] : withCreatorAllowed(userId, parent.allowedUserIds);
+    effectiveAllowedTeams = parent.allowedTeams ?? [];
+    teamId = parent.teamId;
   } else if (!isPlatformAdmin(userId)) {
-    res.status(403).json({ error: '仅管理员可创建顶级空间' });
-    return;
+    const teamRole = requestedTeamId ? getTeamMemberRole(teamId, userId) : undefined;
+    if (teamRole !== 'owner' && teamRole !== 'admin') {
+      res.status(403).json({ error: '仅平台管理员或用户组管理员可创建顶级空间' });
+      return;
+    }
   }
 
-  const teamId = getDefaultTeamId();
+  if (requestedTeamId && !db.prepare('SELECT 1 FROM teams WHERE id = ?').get(teamId)) {
+    res.status(404).json({ error: '用户组不存在' });
+    return;
+  }
   const id = `space-${nanoid(8)}`;
   const now = new Date().toISOString().slice(0, 10);
   db.prepare(
@@ -249,6 +265,7 @@ router.post('/', authMiddleware, (req, res) => {
       ? effectiveAllowed
       : withCreatorAllowed(userId, effectiveAllowed);
   setAllowedUsers('space', id, allowed);
+  setAllowedTeams(id, effectiveAllowedTeams.filter((item) => item.teamId !== teamId));
 
   const row = db.prepare('SELECT * FROM spaces WHERE id = ?').get(id);
   res.status(201).json({ space: mapSpace(row as Parameters<typeof mapSpace>[0]) });
@@ -267,8 +284,14 @@ router.put('/:spaceId', authMiddleware, (req, res) => {
     return;
   }
 
-  const { name, description } = req.body as { name?: string; description?: string };
-  if (!name?.trim() && description === undefined) {
+  const { name, description, visibility, allowedUserIds, allowedTeams } = req.body as {
+    name?: string;
+    description?: string;
+    visibility?: Visibility;
+    allowedUserIds?: string[];
+    allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
+  };
+  if (!name?.trim() && description === undefined && visibility === undefined && allowedUserIds === undefined && allowedTeams === undefined) {
     res.status(400).json({ error: '缺少要更新的字段' });
     return;
   }
@@ -280,6 +303,15 @@ router.put('/:spaceId', authMiddleware, (req, res) => {
       description.trim(),
       space.id
     );
+  }
+  if (visibility !== undefined) {
+    db.prepare('UPDATE spaces SET visibility = ? WHERE id = ?').run(visibility, space.id);
+  }
+  if (allowedUserIds !== undefined) {
+    setAllowedUsers('space', space.id, visibility === 'public' ? [] : withCreatorAllowed(userId, allowedUserIds));
+  }
+  if (allowedTeams !== undefined) {
+    setAllowedTeams(space.id, allowedTeams.filter((item) => item.teamId !== space.teamId));
   }
   db.prepare('UPDATE spaces SET updated_at = ? WHERE id = ?').run(
     new Date().toISOString().slice(0, 10),

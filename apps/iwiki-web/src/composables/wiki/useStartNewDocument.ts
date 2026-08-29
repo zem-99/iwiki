@@ -12,11 +12,11 @@ export function useStartNewDocument() {
     const fromRoute = route.params.spaceId as string | undefined;
     if (fromRoute) {
       const space = wiki.getSpace(fromRoute);
-      if (space && wiki.canViewSpace(space)) return fromRoute;
+      if (space && wiki.canCreatePageInSpace(space)) return fromRoute;
     }
     const personal = wiki.getPersonalSpace();
     if (personal) return personal.id;
-    return wiki.spaces.find((s) => wiki.canViewSpace(s))?.id ?? null;
+    return wiki.spaces.find((s) => wiki.canCreatePageInSpace(s))?.id ?? null;
   }
 
   async function startNewDocument(

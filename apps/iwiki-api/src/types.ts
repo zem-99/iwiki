@@ -1,4 +1,6 @@
-export type Visibility = 'public' | 'private' | 'restricted';
+export type Visibility = 'public' | 'private' | 'restricted' | 'team';
+export type TeamMemberRole = 'owner' | 'admin' | 'member';
+export type SpaceAccessRole = 'viewer' | 'editor';
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
 
 export interface User {
@@ -14,6 +16,11 @@ export interface Team {
   id: string;
   name: string;
   description: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  myRole?: TeamMemberRole;
+  memberCount?: number;
 }
 
 export interface Space {
@@ -24,6 +31,7 @@ export interface Space {
   updatedAt: string;
   visibility: Visibility;
   allowedUserIds: string[];
+  allowedTeams?: { teamId: string; role: SpaceAccessRole }[];
   ownerId?: string;
   isPersonal?: boolean;
   parentId?: string | null;

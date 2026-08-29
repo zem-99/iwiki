@@ -62,6 +62,35 @@
 | POST | `/api/pages/:id/view` | 记录浏览 |
 | POST | `/api/pages/:id/publish-to-space` | 发布到其他空间 |
 
+### 4.1 用户组与团队空间
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/teams` | 当前用户加入或管理的用户组；平台管理员可查看全部 |
+| POST | `/api/teams` | 创建用户组，创建者自动成为 owner |
+| GET | `/api/teams/:teamId` | 用户组详情 |
+| PUT | `/api/teams/:teamId` | 修改名称或简介（owner/admin） |
+| DELETE | `/api/teams/:teamId` | 删除无团队空间的用户组（owner） |
+| GET | `/api/teams/:teamId/members` | 成员列表 |
+| POST | `/api/teams/:teamId/members` | 批量添加成员，body：`userIds`、`role` |
+| PUT | `/api/teams/:teamId/members/:userId` | 修改成员角色 |
+| DELETE | `/api/teams/:teamId/members/:userId` | 移除非 owner 成员 |
+| GET | `/api/teams/:teamId/spaces` | 该用户组的团队空间 |
+
+创建团队空间时，`POST /api/spaces` 可额外传入：
+
+```json
+{
+  "name": "软工1班资料库",
+  "teamId": "team-xxx",
+  "visibility": "team",
+  "allowedTeams": [{ "teamId": "team-yyy", "role": "viewer" }],
+  "allowedUserIds": ["user-xxx"]
+}
+```
+
+用户组角色为 `owner/admin/member`；额外空间授权为 `viewer/editor`。权限以后端判断为准，前端隐藏按钮不作为安全措施。
+
 ---
 
 ## 5. 多人协作（推荐）

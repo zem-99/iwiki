@@ -1,5 +1,5 @@
 import { db } from '../db/init.js';
-import type { Page, Space, User, Visibility } from '../types.js';
+import type { Page, Space, SpaceAccessRole, TeamMemberRole, User, Visibility } from '../types.js';
 import { isPlatformAdmin } from './platform-admin.js';
 
 function getPageEditorIds(pageId: string): string[] {
@@ -16,6 +16,22 @@ export function getAllowedUserIds(table: 'space' | 'page', id: string): string[]
       ? 'SELECT user_id FROM space_allowed_users WHERE space_id = ?'
       : 'SELECT user_id FROM page_allowed_users WHERE page_id = ?';
   return (db.prepare(sql).all(id) as { user_id: string }[]).map((r) => r.user_id);
+}
+
+export function getAllowedTeams(spaceId: string): { teamId: string; role: SpaceAccessRole }[] {
+  return (db.prepare('SELECT team_id, access_role FROM space_allowed_teams WHERE space_id = ?').all(spaceId) as { team_id: string; access_role: SpaceAccessRole }[])
+    .map((row) => ({ teamId: row.team_id, role: row.access_role }));
+}
+
+export function getTeamMemberRole(teamId: string, userId: string): TeamMemberRole | undefined {
+  return (db.prepare('SELECT role FROM team_members WHERE team_id = ? AND user_id = ?').get(teamId, userId) as { role: TeamMemberRole } | undefined)?.role;
+}
+
+function getExtraTeamAccess(space: Space, userId: string): SpaceAccessRole | undefined {
+  return (db.prepare(`SELECT sat.access_role AS role FROM space_allowed_teams sat
+    JOIN team_members tm ON tm.team_id = sat.team_id
+    WHERE sat.space_id = ? AND tm.user_id = ?
+    ORDER BY CASE sat.access_role WHEN 'editor' THEN 0 ELSE 1 END LIMIT 1`).get(space.id, userId) as { role: SpaceAccessRole } | undefined)?.role;
 }
 
 export function getUserById(id: string): User | undefined {
@@ -73,6 +89,7 @@ export function mapSpace(row: NonNullable<ReturnType<typeof getSpaceRow>>): Spac
     updatedAt: row.updated_at,
     visibility: row.visibility,
     allowedUserIds: getAllowedUserIds('space', row.id),
+    allowedTeams: getAllowedTeams(row.id),
     ownerId: row.owner_id ?? ownerFromId ?? undefined,
     isPersonal,
     parentId: row.parent_id ?? null,
@@ -171,6 +188,9 @@ export function canViewSpace(space: Space, userId: string, _userRole?: string): 
   if (space.isPersonal) return space.ownerId === userId;
   if (isPlatformAdmin(userId)) return true;
   if (space.visibility === 'public') return true;
+  if (getTeamMemberRole(space.teamId, userId)) return true;
+  if (getExtraTeamAccess(space, userId)) return true;
+  if (space.visibility === 'team') return space.allowedUserIds.includes(userId);
   if (space.visibility === 'private') return space.allowedUserIds.includes(userId);
   if (space.visibility === 'restricted') {
     return space.allowedUserIds.includes(userId);
@@ -179,14 +199,19 @@ export function canViewSpace(space: Space, userId: string, _userRole?: string): 
 }
 
 export function canCreateInSpace(space: Space, userId: string, _userRole?: string): boolean {
-  return canViewSpace(space, userId);
+  if (space.isPersonal) return space.ownerId === userId;
+  if (isPlatformAdmin(userId)) return true;
+  const role = getTeamMemberRole(space.teamId, userId);
+  if (role === 'owner' || role === 'admin') return true;
+  return getExtraTeamAccess(space, userId) === 'editor';
 }
 
 /** 在当前空间下新建子空间 */
 export function canCreateSubSpace(space: Space, userId: string): boolean {
   if (!canViewSpace(space, userId)) return false;
   if (space.isPersonal) return space.ownerId === userId;
-  return isPlatformAdmin(userId);
+  const role = getTeamMemberRole(space.teamId, userId);
+  return isPlatformAdmin(userId) || role === 'owner' || role === 'admin';
 }
 
 /**
@@ -199,7 +224,8 @@ export function canManageSpace(space: Space, userId: string): boolean {
   if (space.isPersonal) {
     return space.ownerId === userId;
   }
-  return isPlatformAdmin(userId);
+  const role = getTeamMemberRole(space.teamId, userId);
+  return isPlatformAdmin(userId) || role === 'owner' || role === 'admin';
 }
 
 /**
@@ -237,6 +263,9 @@ export function canEditPage(page: Page, space: Space, userId: string, _userRole?
   if (page.editorId === userId) return true;
   if (page.editorUserIds?.includes(userId)) return true;
   if (isPlatformAdmin(userId)) return true;
+  const teamRole = getTeamMemberRole(space.teamId, userId);
+  if (teamRole === 'owner' || teamRole === 'admin') return true;
+  if (getExtraTeamAccess(space, userId) === 'editor') return true;
   return false;
 }
 
@@ -308,4 +337,15 @@ export function setAllowedUsers(table: 'space' | 'page', id: string, userIds: st
       : db.prepare('INSERT INTO page_allowed_users (page_id, user_id) VALUES (?, ?)');
   del.run(id);
   for (const uid of userIds) ins.run(id, uid);
+}
+
+export function setAllowedTeams(spaceId: string, teams: { teamId: string; role: SpaceAccessRole }[]) {
+  db.prepare('DELETE FROM space_allowed_teams WHERE space_id = ?').run(spaceId);
+  const insert = db.prepare('INSERT INTO space_allowed_teams (space_id, team_id, access_role) VALUES (?, ?, ?)');
+  const seen = new Set<string>();
+  for (const item of teams) {
+    if (!item.teamId || seen.has(item.teamId) || !['viewer', 'editor'].includes(item.role)) continue;
+    seen.add(item.teamId);
+    insert.run(spaceId, item.teamId, item.role);
+  }
 }
