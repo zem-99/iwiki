@@ -10,6 +10,7 @@ import { ensureBootstrapAdmins } from './services/platform-admin.js';
 import { ensureDefaultTeam } from './services/default-team.js';
 import authRoutes from './routes/auth.js';
 import spacesRoutes from './routes/spaces.js';
+import teamsRoutes from './routes/teams.js';
 import pagesRoutes from './routes/pages.js';
 import draftsRoutes from './routes/drafts.js';
 import permissionsRoutes from './routes/permissions.js';
@@ -75,6 +76,7 @@ app.use('/api', apiConcurrencyMiddleware);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/spaces', spacesRoutes);
+app.use('/api/teams', teamsRoutes);
 app.use('/api/pages', pagesRoutes);
 app.use('/api/pages', draftsRoutes);
 app.use('/api/permissions', permissionsRoutes);

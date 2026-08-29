@@ -59,6 +59,16 @@ export type WikiConflictItem = {
   theirsContent: string[];
 };
 
+export type TeamRole = 'owner' | 'admin' | 'member';
+export type WikiTeam = {
+  id: string; name: string; description: string; myRole?: TeamRole;
+  memberCount: number; spaceCount: number;
+};
+export type TeamMember = {
+  id: string; name: string; email?: string; avatarUrl?: string;
+  role: TeamRole; joinedAt: string;
+};
+
 async function wikiCollabFetch<T>(path: string, options: RequestInit = {}): Promise<{
   ok: boolean;
   status: number;
@@ -213,11 +223,53 @@ export const api = {
     }>('/pages/recent');
   },
 
+  listTeams() {
+    return request<{ teams: WikiTeam[] }>('/teams');
+  },
+
+  createTeam(body: { name: string; description?: string }) {
+    return request<{ team: WikiTeam }>('/teams', { method: 'POST', body: JSON.stringify(body) });
+  },
+
+  getTeam(teamId: string) {
+    return request<{ team: WikiTeam }>(`/teams/${encodeURIComponent(teamId)}`);
+  },
+
+  updateTeam(teamId: string, body: { name?: string; description?: string }) {
+    return request<{ team: WikiTeam }>(`/teams/${encodeURIComponent(teamId)}`, { method: 'PUT', body: JSON.stringify(body) });
+  },
+
+  deleteTeam(teamId: string) {
+    return request<{ ok: boolean }>(`/teams/${encodeURIComponent(teamId)}`, { method: 'DELETE' });
+  },
+
+  listTeamMembers(teamId: string) {
+    return request<{ members: TeamMember[] }>(`/teams/${encodeURIComponent(teamId)}/members`);
+  },
+
+  addTeamMembers(teamId: string, userIds: string[], role: TeamRole = 'member') {
+    return request<{ ok: boolean; added: number }>(`/teams/${encodeURIComponent(teamId)}/members`, {
+      method: 'POST', body: JSON.stringify({ userIds, role }),
+    });
+  },
+
+  updateTeamMember(teamId: string, userId: string, role: TeamRole) {
+    return request<{ ok: boolean }>(`/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`, {
+      method: 'PUT', body: JSON.stringify({ role }),
+    });
+  },
+
+  removeTeamMember(teamId: string, userId: string) {
+    return request<{ ok: boolean }>(`/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  },
+
   createSpace(body: {
     name: string;
     description?: string;
     visibility?: string;
     allowedUserIds?: string[];
+    allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
+    teamId?: string;
     parentId?: string | null;
   }) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>('/spaces', {
@@ -257,7 +309,7 @@ export const api = {
 
   updateSpace(
     spaceId: string,
-    data: { name?: string; description?: string }
+    data: { name?: string; description?: string; visibility?: string; allowedUserIds?: string[]; allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[] }
   ) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>(
       `/spaces/${encodeURIComponent(spaceId)}`,

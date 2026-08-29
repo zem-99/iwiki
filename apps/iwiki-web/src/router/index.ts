@@ -40,6 +40,7 @@ const router = createRouter({
       component: () => import('@/layouts/WikiLayout.vue'),
       children: [
         { path: 'spaces', name: 'spaces', component: () => import('@/views/SpacesView.vue') },
+        { path: 'teams', name: 'teams', component: () => import('@/views/TeamsView.vue') },
         { path: 'me', name: 'profile', component: () => import('@/views/ProfileView.vue') },
         {
           path: 'admin',

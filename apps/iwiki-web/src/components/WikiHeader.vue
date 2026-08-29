@@ -61,6 +61,14 @@ function logout() {
         >
           文档
         </button>
+        <button
+          type="button"
+          class="wiki-header__link"
+          :class="{ 'wiki-header__link--active': isActive('teams') }"
+          @click="router.push({ name: 'teams' }); mobileOpen = false"
+        >
+          团队
+        </button>
       </nav>
 
       <div v-else class="wiki-header__spacer" />
@@ -106,6 +114,9 @@ function logout() {
       <div v-if="mobileOpen" class="wiki-header__mobile">
         <button type="button" class="wiki-header__mobile-link" @click="router.push({ name: 'spaces' }); mobileOpen = false">
           文档
+        </button>
+        <button type="button" class="wiki-header__mobile-link" @click="router.push({ name: 'teams' }); mobileOpen = false">
+          团队
         </button>
         <button type="button" class="wiki-header__mobile-link" @click="goProfile">
           个人空间

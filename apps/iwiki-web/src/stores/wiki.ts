@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import type { TreeNode } from '@sse/ui';
 import { api, getToken } from '@/services/api';
 
-export type PageVisibility = 'public' | 'private' | 'restricted';
+export type PageVisibility = 'public' | 'private' | 'restricted' | 'team';
 export type EditorMode = 'rich' | 'markdown';
 
 export interface WikiPage {
@@ -32,6 +32,9 @@ export interface WikiSpace {
   updatedAt: string;
   visibility: PageVisibility;
   allowedUserIds: string[];
+  allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
+  canManage?: boolean;
+  canEdit?: boolean;
   ownerId?: string;
   isPersonal?: boolean;
   parentId?: string | null;
@@ -284,12 +287,18 @@ export const useWikiStore = defineStore('wiki', () => {
   function canCreateSubSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
     if (!canViewSpace(space, userId)) return false;
     if (isPersonalSpace(space)) return space.ownerId === userId;
-    return isPlatformAdmin.value;
+    return space.canManage ?? isPlatformAdmin.value;
+  }
+
+  function canCreatePageInSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
+    if (!canViewSpace(space, userId)) return false;
+    if (isPersonalSpace(space)) return space.ownerId === userId;
+    return space.canEdit ?? isPlatformAdmin.value;
   }
 
   function canManageSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
     if (isPersonalSpace(space)) return space.ownerId === userId;
-    return isPlatformAdmin.value;
+    return space.canManage ?? isPlatformAdmin.value;
   }
 
   function canDeleteSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
@@ -305,6 +314,7 @@ export const useWikiStore = defineStore('wiki', () => {
     if (isPersonalSpace(space)) return space.ownerId === userId;
     if (isPlatformAdmin.value) return true;
     if (space.visibility === 'public') return true;
+    if (userId === currentUser.value.id && spaces.value.some((item) => item.id === space.id)) return true;
     if (space.visibility === 'private') return space.allowedUserIds.includes(userId);
     if (space.visibility === 'restricted') return space.allowedUserIds.includes(userId);
     return false;
@@ -330,6 +340,7 @@ export const useWikiStore = defineStore('wiki', () => {
     if (page.editorId === userId) return true;
     if (page.editorUserIds?.includes(userId)) return true;
     if (isPlatformAdmin.value) return true;
+    if (space.canEdit) return true;
     return false;
   }
 
@@ -909,7 +920,7 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function visibilityLabel(v: PageVisibility) {
-    return { public: '公开', private: '私密', restricted: '指定人' }[v];
+    return { public: '公开', private: '私密', restricted: '指定人', team: '团队成员' }[v];
   }
 
   return {
@@ -954,6 +965,7 @@ export const useWikiStore = defineStore('wiki', () => {
     upsertSpace,
     getTree,
     canViewSpace,
+    canCreatePageInSpace,
     canViewPage,
     canEditPage,
     canDeletePage,

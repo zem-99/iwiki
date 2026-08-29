@@ -3,6 +3,8 @@ import { authMiddleware } from '../middleware/auth.js';
 import {
   canViewPage,
   canViewSpace,
+  canManageSpace,
+  canCreateInSpace,
   getGrantedPageIds,
   getSpaceRow,
   mapPage,
@@ -25,7 +27,14 @@ router.get('/bootstrap', authMiddleware, (req, res) => {
   const spaceRows = db.prepare('SELECT * FROM spaces ORDER BY updated_at DESC').all() as Parameters<
     typeof mapSpace
   >[0][];
-  const spaces = spaceRows.map(mapSpace).filter((s) => canViewSpace(s, userId));
+  const spaces = spaceRows
+    .map(mapSpace)
+    .filter((s) => canViewSpace(s, userId))
+    .map((s) => ({
+      ...s,
+      canManage: canManageSpace(s, userId),
+      canEdit: canCreateInSpace(s, userId),
+    }));
 
   const pendingRequestPageIds = getUserPendingRequestPageIds(userId);
 
