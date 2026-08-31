@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import type { TreeNode } from '@sse/ui';
 import { api, getToken } from '@/services/api';
+import { MARKDOWN_TEMPLATES } from '@/constants/markdown-templates';
 
 export type PageVisibility = 'public' | 'private' | 'restricted' | 'team';
 export type EditorMode = 'rich' | 'markdown';
@@ -350,6 +351,22 @@ export const useWikiStore = defineStore('wiki', () => {
     if (isPlatformAdmin.value) return true;
     if (!space || !canViewSpace(space, userId)) return false;
     return page.editorId === userId;
+  }
+
+  /** 判断当前用户是否可查看该文档的读者列表（owner / 空间 admin / 平台管理员） */
+  function canViewReaders(page: WikiPage, userId = currentUser.value.id): boolean {
+    if (!userId) return false;
+    if (isPlatformAdmin.value) return true;
+    if (page.editorId === userId) return true;
+    const space = getSpace(page.spaceId);
+    if (space?.canManage) return true;
+    if (space?.allowedTeams?.some((team) => team.role === 'editor')) return true;
+    return false;
+  }
+
+  async function getPageReaders(pageId: string) {
+    const { readers } = await api.getPageReaders(pageId);
+    return readers;
   }
 
   function getMyDocuments(userId = currentUser.value.id) {
@@ -969,6 +986,16 @@ export const useWikiStore = defineStore('wiki', () => {
     canViewPage,
     canEditPage,
     canDeletePage,
+    canViewReaders,
+    getPageReaders,
+    /** 新建文档可选模板（供 PageEditView 渲染） */
+    templates: MARKDOWN_TEMPLATES.map((t) => ({
+      id: t.id,
+      icon: { blank: '📄', guide: '📘', api: '🔌', meeting: '📝' }[t.id] ?? '📄',
+      name: t.label,
+      desc: t.description,
+      content: t.content,
+    })),
     getMyDocuments,
     getAccessiblePages,
     hasPendingRequest,

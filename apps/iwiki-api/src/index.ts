@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { loadEnvFile } from './config/load-env.js';
 import { initSchema } from './db/init.js';
+import { ensureNotificationsTable } from './db/notifications-init.js';
 import { seedDatabase } from './db/seed.js';
 import { ensureBootstrapAdmins } from './services/platform-admin.js';
 import { ensureDefaultTeam } from './services/default-team.js';
@@ -22,6 +23,7 @@ import wikiCollabRoutes from './routes/wiki-collab.js';
 import tokensRoutes from './routes/tokens.js';
 import codeWikiRoutes from './routes/code-wiki.js';
 import uploadsRoutes from './routes/uploads.js';
+import notificationsRoutes from './routes/notifications.js';
 import { oauthConfig } from './config/oauth.js';
 import { runCollabMaintenance } from './services/collab/maintenance.js';
 import { countStaleChunks } from './services/rag-index.js';
@@ -31,6 +33,7 @@ import { backfillCodeWikiSubSpaces } from './services/code-wiki.js';
 import { startCodeWikiWorker } from './services/code-wiki-queue.js';
 import { getUploadDir } from './services/upload-store.js';
 import { apiConcurrencyMiddleware } from './services/api-concurrency.js';
+import { WebSocketServerManager } from './websocket-server-new.js';
 
 // 确保 .env 已加载（oauth 也会加载；此处再调一次保证 PORT 等生效）
 loadEnvFile();
@@ -44,7 +47,9 @@ const staticDir = process.env.STATIC_DIR
     ? resolve(__dirname, '../public')
     : null;
 
+// 初始化数据库
 initSchema();
+ensureNotificationsTable();
 seedDatabase({
   force: process.env.FORCE_RESEED === '1',
 });
@@ -54,8 +59,10 @@ ensureCodeWikiSpace();
 backfillCodeWikiSubSpaces();
 startCodeWikiWorker();
 
+// 创建Express应用
 const app = express();
 
+// 设置CORS
 const corsOrigins = process.env.CORS_ORIGIN?.split(',')
   .map((s) => s.trim())
   .filter(Boolean);
@@ -66,14 +73,18 @@ if (corsOrigins?.length) {
   app.use(cors({ origin: ['http://localhost:5173', 'http://127.0.0.1:5173'] }));
 }
 
+// 设置中间件
 app.use(express.json({ limit: '2mb' }));
 
+// 健康检查
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'iwiki-api' });
 });
 
+// 应用API并发控制中间件
 app.use('/api', apiConcurrencyMiddleware);
 
+// 设置路由
 app.use('/api/auth', authRoutes);
 app.use('/api/spaces', spacesRoutes);
 app.use('/api/teams', teamsRoutes);
@@ -87,9 +98,11 @@ app.use('/api/wiki/page', wikiCollabRoutes);
 app.use('/api/tokens', tokensRoutes);
 app.use('/api/code-wiki', codeWikiRoutes);
 app.use('/api/uploads', uploadsRoutes);
+app.use('/api/notifications', notificationsRoutes);
 app.use('/api/uploads/files', express.static(getUploadDir(), { fallthrough: false, maxAge: '7d' }));
 app.use('/api', bootstrapRoutes);
 
+// 静态文件服务
 if (staticDir && existsSync(staticDir)) {
   app.use(express.static(staticDir, { index: false }));
   app.get(/^(?!\/api\/).*/, (_req, res, next) => {
@@ -102,11 +115,13 @@ if (staticDir && existsSync(staticDir)) {
   });
 }
 
+// 404处理
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
-app.listen(PORT, () => {
+// 创建HTTP服务器
+const server = app.listen(PORT, () => {
   console.log(`iWiki running at http://localhost:${PORT}`);
   console.log(`Uploads: ${getUploadDir()}`);
   if (staticDir && existsSync(staticDir)) {
@@ -116,6 +131,8 @@ app.listen(PORT, () => {
   console.log(`OAuth redirect: ${oauthConfig.redirectUri}`);
   console.log(`OAuth 授权页: ${oauthConfig.webBaseUrl}${oauthConfig.authorizePath}`);
   console.log(`OAuth API:    ${oauthConfig.apiBaseUrl}/api/auth/connect/*`);
+  
+  // 启动维护任务
   runCollabMaintenance();
   setInterval(runCollabMaintenance, 60 * 60 * 1000);
   if (isRagVectorConfigured()) {
@@ -127,3 +144,6 @@ app.listen(PORT, () => {
     }
   }
 });
+
+// 初始化WebSocket服务器
+const wsServer = new WebSocketServerManager(server);

@@ -15,6 +15,7 @@ const props = defineProps<{
   modelValue?: string;
   placeholder?: string;
   uploadImage?: (file: File) => Promise<{ url: string; alt?: string }>;
+  uploadFile?: (file: File) => Promise<{ url: string; filename: string; name: string; type: string }>;
 }>();
 
 const emit = defineEmits<{
@@ -365,23 +366,46 @@ function insertImageHtml(url: string, alt: string) {
 }
 
 async function handleFiles(files: FileList | File[]) {
-  if (!props.uploadImage) {
-    uploadError.value = '当前未配置图片上传';
+  if (!props.uploadImage && !props.uploadFile) {
+    uploadError.value = '当前未配置上传功能';
     return;
   }
+  
   const imgs = Array.from(files).filter((f) => f.type.startsWith('image/'));
-  if (!imgs.length) return;
-  uploading.value = true;
-  uploadError.value = '';
-  try {
-    for (const file of imgs) {
-      const res = await props.uploadImage(file);
-      insertImageHtml(res.url, res.alt || file.name);
+  const otherFiles = Array.from(files).filter((f) => !f.type.startsWith('image/'));
+  
+  // 处理图片上传
+  if (imgs.length && props.uploadImage) {
+    uploading.value = true;
+    uploadError.value = '';
+    try {
+      for (const file of imgs) {
+        const res = await props.uploadImage(file);
+        insertImageHtml(res.url, res.alt || file.name);
+      }
+    } catch (e) {
+      uploadError.value = e instanceof Error ? e.message : '图片上传失败';
+    } finally {
+      uploading.value = false;
     }
-  } catch (e) {
-    uploadError.value = e instanceof Error ? e.message : '上传失败';
-  } finally {
-    uploading.value = false;
+  }
+  
+  // 处理文件上传
+  if (otherFiles.length && props.uploadFile) {
+    uploading.value = true;
+    uploadError.value = '';
+    try {
+      for (const file of otherFiles) {
+        const res = await props.uploadFile(file);
+        // 插入文件链接
+        const html = `<p><a href="${escapeAttr(res.url)}" download="${escapeAttr(res.filename)}">${escapeAttr(res.name)}</a> (${res.type})</p><p><br></p>`;
+        insertHtmlAtCaret(html);
+      }
+    } catch (e) {
+      uploadError.value = e instanceof Error ? e.message : '文件上传失败';
+    } finally {
+      uploading.value = false;
+    }
   }
 }
 
@@ -819,6 +843,16 @@ onBeforeUnmount(() => {
         >
           {{ uploading ? '上传中…' : '插图' }}
         </button>
+        <button
+          v-if="uploadFile"
+          type="button"
+          class="sl-live__tool sl-live__tool--accent"
+          :disabled="uploading"
+          title="上传文件"
+          @click="openPicker"
+        >
+          {{ uploading ? '上传中…' : '附件' }}
+        </button>
       </div>
       <p v-if="uploadError" class="sl-live__error">{{ uploadError }}</p>
     </div>
@@ -826,7 +860,7 @@ onBeforeUnmount(() => {
     <input
       ref="fileInputRef"
       type="file"
-      accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+      accept="*/*"
       multiple
       class="sl-live__file"
       @change="onFilePicked"

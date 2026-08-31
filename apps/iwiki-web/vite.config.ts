@@ -55,6 +55,12 @@ export default defineConfig(({ mode }) => {
             });
           },
         },
+        // WebSocket（通知实时推送）由 API 进程同端口提供，路径 /ws
+        '/ws': {
+          target: env.VITE_DEV_API_PROXY || 'http://localhost:3001',
+          ws: true,
+          changeOrigin: true,
+        },
       },
     },
   };

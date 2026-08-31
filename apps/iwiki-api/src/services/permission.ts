@@ -246,10 +246,14 @@ export function canViewPage(
   grantedIds: string[],
   _userRole?: string
 ): boolean {
-  if (space.isPersonal && space.ownerId !== userId) return false;
-  if (!canViewSpace(space, userId)) return false;
+  // 文档级授权：访问申请审批通过后写入 access_grants，
+  // 被授权用户可越过空间/页面可见性限制查看该文档（不含编辑权）
+  const granted = grantedIds.includes(page.id);
+  if (space.isPersonal && space.ownerId !== userId && !granted) return false;
+  if (!granted && !canViewSpace(space, userId)) return false;
   if (isPlatformAdmin(userId)) return true;
   if (page.editorId === userId) return true;
+  if (granted) return true;
   if (page.visibility === 'public') return true;
   if (page.visibility === 'private') return page.allowedUserIds.includes(userId);
   if (page.visibility === 'restricted') {

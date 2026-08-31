@@ -23,6 +23,7 @@ import {
 } from '../services/access-request.js';
 import { consumeEmailActionToken } from '../services/email-action.js';
 import { isMailConfigured, mailConfig } from '../services/mailer.js';
+import { NotificationIntegration } from '../services/notification/notification-integration.js';
 import {
   applyCodeWikiQuotaDecision,
   getCodeWikiQuotaRequestRow,
@@ -166,6 +167,22 @@ router.post('/:pageId/access-requests', authMiddleware, (req, res) => {
   ).run(id, req.params.pageId, req.user!.id, 'pending', now, type, String(message ?? '').slice(0, 500));
 
   const created = getAccessRequestRow(id)!;
+
+  // 站内通知：告知所有审批人（文档创建人 + 平台管理员），排除申请人自己
+  const requester = req.user!;
+  const requestMessage = String(message ?? '').slice(0, 500);
+  for (const approver of getPageApprovers(page.editorId)) {
+    if (approver.id === requester.id) continue;
+    NotificationIntegration.sendAccessRequestNotification(
+      approver.id,
+      requester.id,
+      requester.name,
+      page.id,
+      page.title,
+      requestMessage
+    ).catch((e) => console.error('[notify] 发送访问申请通知失败:', e));
+  }
+
   res.status(201).json({ request: mapAccessRequestDetail(created) });
 });
 
@@ -284,6 +301,15 @@ function handleDecision(action: 'approve' | 'reject') {
     }
     const updated = applyAccessRequestDecision(request, action);
     notifyApplicantResult(updated, action === 'approve');
+
+    // 站内通知：告知申请人审批结果
+    const approver = req.user!;
+    const notifyResult =
+      action === 'approve'
+        ? NotificationIntegration.sendAccessGrantedNotification(request.user_id, page.id, page.title, approver.id)
+        : NotificationIntegration.sendAccessRejectedNotification(request.user_id, page.id, page.title, approver.id);
+    notifyResult.catch((e) => console.error('[notify] 发送审批结果通知失败:', e));
+
     res.json({ request: mapAccessRequestDetail(updated) });
   };
 }

@@ -1,40 +1,45 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import UserMultiSelect from '@/components/UserMultiSelect.vue';
+import { useRouter } from 'vue-router';
 import { usePageEditor } from '@/composables/wiki/usePageEditor';
 import { api } from '@/services/api';
+import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor } from '@sse/ui';
+import UserMultiSelect from '@/components/UserMultiSelect.vue';
+
+const router = useRouter();
 
 const {
-  wiki,
   page,
   space,
-  canEdit,
   isNew,
+  hasDraft,
+  draftSavedAt,
+  formatDraftTime,
+  published,
+  canEdit,
+  creatorId,
+  wiki,
+  editorMode,
   title,
   content,
-  editorMode,
   visibility,
-  editorMembers,
   viewerMembers,
-  creatorId,
-  draftSavedAt,
-  published,
-  hasDraft,
-  activeTemplateId,
-  markdownTemplates,
+  editorMembers,
   visibilityOptions,
-  formatDraftTime,
-  applyTemplate,
   saveDraftNow,
   publish,
   goBack,
-  goToReader,
+  goToReader
 } = usePageEditor();
 
 const showPermModal = ref(false);
 
 async function uploadImage(file: File) {
   return api.uploadImage(file);
+}
+
+async function uploadFile(file: File) {
+  return api.uploadFile(file);
 }
 </script>
 
@@ -77,38 +82,35 @@ async function uploadImage(file: File) {
           <p class="doc-edit__templates-label">从模板开始（可选）</p>
           <div class="doc-edit__templates-list">
             <button
-              v-for="tpl in markdownTemplates"
-              :key="tpl.id"
+              v-for="t in wiki.templates"
+              :key="t.id"
               type="button"
-              class="doc-edit__template"
-              :class="{ 'doc-edit__template--active': activeTemplateId === tpl.id }"
-              @click="applyTemplate(tpl.id)"
+              class="doc-edit__templates-item"
+              @click="content = t.content"
             >
-              {{ tpl.label }}
+              <div class="doc-edit__templates-icon">{{ t.icon }}</div>
+              <div class="doc-edit__templates-info">
+                <div class="doc-edit__templates-name">{{ t.name }}</div>
+                <div class="doc-edit__templates-desc">{{ t.desc }}</div>
+              </div>
             </button>
           </div>
         </section>
-
-        <p class="doc-edit__mode-hint">
-          <template v-if="editorMode === 'markdown'">
-            Markdown 双栏：左侧源码、右侧实时渲染（含流程图 mermaid）
-          </template>
-          <template v-else>
-            富文本所见即所得（粘贴 Markdown 也可自动识别）
-          </template>
-        </p>
       </div>
 
       <div class="doc-edit__editor" :class="{ 'doc-edit__editor--split': editorMode === 'markdown' }">
         <SlMarkdownSplitEditor
           v-if="editorMode === 'markdown'"
           v-model="content"
+          :upload-image="uploadImage"
+          :upload-file="uploadFile"
           placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
         />
         <SlMarkdownEditor
           v-else
           v-model="content"
           :upload-image="uploadImage"
+          :upload-file="uploadFile"
           placeholder="开始输入，或粘贴 Markdown…"
         />
       </div>
@@ -147,9 +149,18 @@ async function uploadImage(file: File) {
     </SlModal>
   </div>
   <div v-else-if="page" class="doc-edit__denied">
-    <SlEmpty title="无权编辑此文档">
-      <SlButton @click="goToReader">返回阅读</SlButton>
-    </SlEmpty>
+    <div class="doc-edit__denied-inner">
+      <h2>无编辑权限</h2>
+      <p>您没有权限编辑此文档，请联系文档所有者或管理员获取权限。</p>
+      <SlButton size="sm" @click="goToReader">查看文档</SlButton>
+    </div>
+  </div>
+  <div v-else class="doc-edit__not-found">
+    <div class="doc-edit__not-found-inner">
+      <h2>文档不存在</h2>
+      <p>您访问的文档不存在，请检查文档ID或返回首页。</p>
+      <SlButton size="sm" @click="router.push('/')">返回首页</SlButton>
+    </div>
   </div>
 </template>
 
@@ -157,184 +168,257 @@ async function uploadImage(file: File) {
 .doc-edit {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - var(--iwiki-header-h));
-  height: calc(100vh - var(--iwiki-header-h));
-  border-left: 1px solid var(--iwiki-border-subtle);
-  background: #fff;
+  height: 100vh;
 }
+
 .doc-edit__top {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  flex-shrink: 0;
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  padding: 0.55rem 1.25rem;
-  background: #fff;
-  border-bottom: 1px solid var(--iwiki-border-subtle);
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--sl-color-gray-200);
+  background: var(--sl-color-bg);
 }
+
 .doc-edit__top-left {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  flex-wrap: wrap;
+  gap: 12px;
 }
+
 .doc-edit__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
   border: none;
   background: none;
-  font: inherit;
-  font-size: 0.875rem;
-  color: var(--iwiki-muted-fg);
+  color: var(--sl-color-text);
+  font-size: 14px;
   cursor: pointer;
+  border-radius: 4px;
 }
+
 .doc-edit__back:hover {
-  color: var(--iwiki-primary);
+  background: var(--sl-color-gray-100);
 }
+
 .doc-edit__space {
-  font-size: 0.75rem;
-  color: var(--iwiki-muted-fg);
-  padding: 0.15rem 0.45rem;
-  background: var(--iwiki-muted);
-  border-radius: 999px;
+  color: var(--sl-color-text-secondary);
+  font-size: 14px;
 }
+
 .doc-edit__tag {
-  font-size: 0.7rem;
-  color: #2563eb;
-  background: #eff6ff;
-  padding: 0.15rem 0.45rem;
-  border-radius: 999px;
-}
-.doc-edit__tag--ok {
-  color: #059669;
-  background: #ecfdf5;
-}
-.doc-edit__tag--new {
-  color: var(--iwiki-primary);
-  background: var(--iwiki-primary-soft);
-}
-.doc-edit__actions {
-  display: flex;
-  gap: 0.4rem;
-  flex-wrap: wrap;
+  display: inline-flex;
   align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--sl-color-gray-100);
+  color: var(--sl-color-text-secondary);
 }
+
+.doc-edit__tag--ok {
+  background: var(--sl-color-green-100);
+  color: var(--sl-color-green-700);
+}
+
+.doc-edit__tag--new {
+  background: var(--sl-color-blue-100);
+  color: var(--sl-color-blue-700);
+}
+
 .doc-edit__mode {
   display: inline-flex;
   align-items: center;
-  padding: 0.25rem 0.6rem;
-  border-radius: 0.4rem;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: #64748b;
-  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--sl-color-gray-100);
+  color: var(--sl-color-text-secondary);
 }
+
 .doc-edit__mode--md {
-  color: #1d4ed8;
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  background: var(--sl-color-purple-100);
+  color: var(--sl-color-purple-700);
 }
-.doc-edit__mode-hint {
-  margin: 0.35rem 0 0;
-  font-size: 0.75rem;
-  color: #94a3b8;
-}
-.doc-edit__perm-body {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-}
-.doc-edit__perm-label {
-  margin: 0 0 0.5rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-.doc-edit__perm-hint {
-  margin: -0.25rem 0 0.55rem;
-  font-size: 0.75rem;
-  color: #64748b;
-}
-.doc-edit__perm-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-bottom: 0.75rem;
-}
-.doc-edit__radio {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8125rem;
-  cursor: pointer;
-}
-.doc-edit__denied {
-  padding: 3rem 1.5rem;
-}
+
 .doc-edit__paper {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  max-width: 56rem;
-  width: 100%;
-  margin: 0 auto;
-  padding: 1.25rem 1.5rem 2rem;
+  overflow: hidden;
+  background: var(--sl-color-bg);
 }
-.doc-edit__paper:has(.doc-edit__editor--split) {
-  max-width: 72rem;
+
+.doc-edit__paper-head {
+  padding: 16px;
+  border-bottom: 1px solid var(--sl-color-gray-200);
 }
+
 .doc-edit__title {
   width: 100%;
-  border: none;
+  padding: 8px 12px;
+  border: 1px solid var(--sl-color-gray-300);
+  border-radius: 4px;
+  font-size: 18px;
+  font-weight: 500;
+  background: var(--sl-color-bg);
+  color: var(--sl-color-text);
+}
+
+.doc-edit__title:focus {
   outline: none;
-  font: inherit;
-  font-size: 1.75rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  color: #0f172a;
-  padding: 0 0 0.5rem;
+  border-color: var(--sl-color-primary);
+  box-shadow: 0 0 0 2px var(--sl-color-primary-20);
 }
+
 .doc-edit__templates {
-  margin: 0.5rem 0 0.25rem;
+  margin-top: 16px;
 }
+
 .doc-edit__templates-label {
-  margin: 0 0 0.4rem;
-  font-size: 0.75rem;
-  color: #94a3b8;
+  font-size: 12px;
+  color: var(--sl-color-text-secondary);
+  margin-bottom: 8px;
 }
+
 .doc-edit__templates-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.doc-edit__templates-item {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-.doc-edit__template {
-  appearance: none;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  font: inherit;
-  font-size: 0.75rem;
-  color: #475569;
-  padding: 0.25rem 0.6rem;
-  border-radius: 999px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--sl-color-gray-300);
+  border-radius: 8px;
+  background: var(--sl-color-bg);
   cursor: pointer;
+  transition: all 0.2s;
 }
-.doc-edit__template--active,
-.doc-edit__template:hover {
-  border-color: #93c5fd;
-  color: #1d4ed8;
-  background: #eff6ff;
+
+.doc-edit__templates-item:hover {
+  border-color: var(--sl-color-primary);
+  box-shadow: 0 2px 8px var(--sl-color-primary-10);
 }
+
+.doc-edit__templates-icon {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  margin-right: 12px;
+}
+
+.doc-edit__templates-info {
+  flex: 1;
+}
+
+.doc-edit__templates-name {
+  font-weight: 500;
+  color: var(--sl-color-text);
+  margin-bottom: 4px;
+}
+
+.doc-edit__templates-desc {
+  font-size: 12px;
+  color: var(--sl-color-text-secondary);
+}
+
 .doc-edit__editor {
   flex: 1;
-  min-height: 20rem;
-  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
+
 .doc-edit__editor--split {
-  min-height: 28rem;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.doc-edit__denied,
+.doc-edit__not-found {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  background: var(--sl-color-bg);
+}
+
+.doc-edit__denied-inner,
+.doc-edit__not-found-inner {
+  text-align: center;
+  max-width: 400px;
+  padding: 32px;
+}
+
+.doc-edit__denied h2,
+.doc-edit__not-found h2 {
+  font-size: 24px;
+  font-weight: 500;
+  color: var(--sl-color-text);
+  margin-bottom: 16px;
+}
+
+.doc-edit__denied p,
+.doc-edit__not-found p {
+  font-size: 14px;
+  color: var(--sl-color-text-secondary);
+  margin-bottom: 24px;
+}
+
+.doc-edit__perm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.doc-edit__perm-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.doc-edit__perm-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sl-color-text);
+}
+
+.doc-edit__perm-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.doc-edit__radio {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--sl-color-gray-300);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.doc-edit__radio:hover {
+  background: var(--sl-color-gray-100);
+}
+
+.doc-edit__radio input {
+  margin-right: 8px;
+}
+
+.doc-edit__perm-hint {
+  font-size: 12px;
+  color: var(--sl-color-text-secondary);
 }
 </style>

@@ -203,6 +203,12 @@ export const api = {
     return request<{ ok: boolean; viewCount: number }>(`/pages/${pageId}/view`, { method: 'POST' });
   },
 
+  getPageReaders(pageId: string) {
+    return request<{ readers: { userId: string; name: string; avatarUrl?: string; readAt: string }[] }>(
+      `/pages/${pageId}/readers`
+    );
+  },
+
   searchPages(q: string) {
     return request<{ pages: import('@/stores/wiki').WikiPage[] }>(
       `/pages/search?q=${encodeURIComponent(q)}`
@@ -587,6 +593,51 @@ export const api = {
             .slice(0, 64) || 'image'
         );
       })(),
+    };
+  },
+
+  /** 上传任意文件到后端 upload 目录，返回下载链接 */
+  async uploadFile(file: File): Promise<{ url: string; filename: string; name: string; type: string }> {
+    const token = getToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/octet-stream',
+      'X-Filename': encodeURIComponent(file.name || 'file.bin'),
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    let res: Response;
+    try {
+      res = await fetch(apiUrl('/uploads/file'), {
+        method: 'POST',
+        headers,
+        body: file,
+      });
+    } catch {
+      throw new Error(
+        import.meta.env.DEV
+          ? '无法连接后端 API，请确认 iwiki-api 已在 localhost:3001 运行'
+          : '无法连接后端 API'
+      );
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      url?: string;
+      filename?: string;
+      name?: string;
+      type?: string;
+    };
+    if (!res.ok || !data.url) {
+      throw new Error(
+        data.error ?? (res.status === 413 ? '文件过大，请换一个更小的文件或压缩后再试' : `上传失败 (${res.status})`)
+      );
+    }
+    // 开发代理 / 生产 VITE_API_BASE 统一成可访问地址
+    const path = data.url.startsWith('/api/') ? data.url.slice(4) : data.url;
+    return {
+      url: apiUrl(path),
+      filename: data.filename ?? '',
+      name: data.name ?? file.name,
+      type: data.type || '',
     };
   },
 

@@ -37,6 +37,9 @@ watch(
 );
 
 const editorsModalOpen = ref(false);
+const readersModalOpen = ref(false);
+const pageReaders = ref<{ userId: string; name: string; avatarUrl?: string; readAt: string }[]>([]);
+const loadingReaders = ref(false);
 
 const pageEditors = computed(() => {
   const p = page.value;
@@ -131,6 +134,22 @@ function openEditorsModal() {
   }
 }
 
+async function openReadersModal() {
+  if (!page.value || !wiki.canViewReaders(page.value)) return;
+  
+  loadingReaders.value = true;
+  try {
+    pageReaders.value = await wiki.getPageReaders(page.value.id);
+    readersModalOpen.value = true;
+  } catch (error) {
+    console.error('Failed to load readers:', error);
+    // 可以在这里添加用户友好的错误提示，例如使用 toast notification
+    // SlMessage.error('加载读者列表失败，请稍后重试');
+  } finally {
+    loadingReaders.value = false;
+  }
+}
+
 function onMarkdownNavigate(path: string) {
   const clean = path.split('?')[0].split('#')[0];
   // /iwiki/space/:spaceId/page/:pageId 或 /space/...
@@ -141,6 +160,32 @@ function onMarkdownNavigate(path: string) {
   }
   const routePath = normalizeAppRoute(path.startsWith('/') ? path : `/${path}`);
   router.push(routePath);
+}
+
+function formatReadTime(readAt: string): string {
+  const date = new Date(readAt);
+  const now = new Date();
+  const diff = now.getTime() - date.getTime();
+  
+  // 1小时内显示"刚刚"
+  if (diff < 60 * 60 * 1000) {
+    return '刚刚';
+  }
+  
+  // 24小时内显示"X小时前"
+  if (diff < 24 * 60 * 60 * 1000) {
+    const hours = Math.floor(diff / (60 * 60 * 1000));
+    return `${hours}小时前`;
+  }
+  
+  // 30天内显示"X天前"
+  if (diff < 30 * 24 * 60 * 60 * 1000) {
+    const days = Math.floor(diff / (24 * 60 * 60 * 1000));
+    return `${days}天前`;
+  }
+  
+  // 超过30天显示具体日期
+  return date.toLocaleDateString('zh-CN');
 }
 </script>
 
@@ -184,6 +229,14 @@ function onMarkdownNavigate(path: string) {
               <time>{{ page.updatedAt }}</time>
               <span class="doc-article__dot" />
               <span>{{ page.viewCount }} 次阅读</span>
+              <button
+                v-if="page && wiki.canViewReaders(page)"
+                type="button"
+                class="doc-article__readers"
+                @click="openReadersModal"
+              >
+                查看读者
+              </button>
               <SlTag>{{ wiki.visibilityLabel(page.visibility) }}</SlTag>
             </div>
           </div>
@@ -214,6 +267,34 @@ function onMarkdownNavigate(path: string) {
           <span v-if="editor.id === page?.editorId" class="doc-editors-list__tag">创建者</span>
         </li>
       </ul>
+    </SlModal>
+
+    <SlModal v-model="readersModalOpen" title="文档读者" width="520px">
+      <div v-if="loadingReaders" class="doc-readers-loading">加载中...</div>
+      <div v-else-if="pageReaders.length === 0" class="doc-readers-empty">
+        暂无读者记录
+      </div>
+      <div v-else class="doc-readers-list">
+        <div class="doc-readers-list__header">
+          <div class="doc-readers-list__count">
+            {{ pageReaders.length }} 人阅读过
+            <span v-if="pageReaders.length >= 50" class="doc-readers-list__note">（仅显示最近50位）</span>
+          </div>
+          <div class="doc-readers-list__subtitle">按最近阅读时间排序</div>
+        </div>
+        <ul class="doc-readers-list__items">
+          <li v-for="reader in pageReaders" :key="reader.userId" class="doc-readers-list__item">
+            <div class="doc-readers-list__avatar">
+              <img v-if="reader.avatarUrl" :src="reader.avatarUrl" :alt="reader.name" />
+              <div v-else class="doc-readers-list__avatar-placeholder">{{ reader.name.charAt(0) }}</div>
+            </div>
+            <div class="doc-readers-list__info">
+              <div class="doc-readers-list__name">{{ reader.name }}</div>
+              <div class="doc-readers-list__time">{{ formatReadTime(reader.readAt) }}</div>
+            </div>
+          </li>
+        </ul>
+      </div>
     </SlModal>
   </div>
   <div v-else-if="resolving" class="doc-page__empty">
@@ -313,6 +394,18 @@ function onMarkdownNavigate(path: string) {
 .doc-article__editors--link:hover {
   text-decoration: underline;
 }
+.doc-article__readers {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--iwiki-primary);
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+.doc-article__readers:hover {
+  text-decoration: underline;
+}
 .doc-article__dot {
   width: 3px;
   height: 3px;
@@ -368,6 +461,93 @@ function onMarkdownNavigate(path: string) {
   background: var(--iwiki-primary-soft);
   padding: 0.125rem 0.375rem;
   border-radius: 999px;
+}
+.doc-readers-loading {
+  padding: 2rem 0;
+  text-align: center;
+  color: var(--iwiki-muted-fg);
+}
+.doc-readers-empty {
+  padding: 2rem 0;
+  text-align: center;
+  color: var(--iwiki-muted-fg);
+}
+.doc-readers-list {
+  padding: 0.5rem 0;
+}
+.doc-readers-list__header {
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+}
+.doc-readers-list__count {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--iwiki-fg);
+}
+.doc-readers-list__count .doc-readers-list__note {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--iwiki-muted-fg);
+  margin-left: 0.25rem;
+}
+.doc-readers-list__subtitle {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+  margin-top: 0.25rem;
+}
+.doc-readers-list__items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.doc-readers-list__item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border-radius: 0.375rem;
+  transition: background-color 0.2s;
+}
+.doc-readers-list__item:hover {
+  background: var(--iwiki-bg-hover);
+}
+.doc-readers-list__avatar {
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--iwiki-primary-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.doc-readers-list__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.doc-readers-list__avatar-placeholder {
+  color: var(--iwiki-primary);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.doc-readers-list__info {
+  flex: 1;
+  min-width: 0;
+}
+.doc-readers-list__name {
+  font-size: 0.875rem;
+  color: var(--iwiki-fg);
+  margin-bottom: 0.125rem;
+}
+.doc-readers-list__time {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
 }
 @media (max-width: 900px) {
   .doc-page__scroll { padding: 1.5rem 1.125rem 5rem; }
