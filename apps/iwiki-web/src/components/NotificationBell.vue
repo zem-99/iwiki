@@ -1,0 +1,474 @@
+<template>
+  <div class="notification-bell">
+    <!-- 通知图标 -->
+    <div 
+      class="bell-icon" 
+      :class="{ 'has-unread': unreadCount > 0 }"
+      @click="toggleDropdown"
+    >
+      <svg 
+        xmlns="http://www.w3.org/2000/svg" 
+        width="20" 
+        height="20" 
+        viewBox="0 0 24 24" 
+        fill="none" 
+        stroke="currentColor" 
+        stroke-width="2" 
+        stroke-linecap="round" 
+        stroke-linejoin="round"
+      >
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+        <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+      </svg>
+      <!-- 未读数量标记 -->
+      <span v-if="unreadCount > 0" class="unread-badge">{{ unreadCount }}</span>
+    </div>
+
+    <!-- 通知下拉菜单 -->
+    <div 
+      v-if="showDropdown" 
+      class="notification-dropdown"
+      @click.stop
+    >
+      <div class="dropdown-header">
+        <h3>通知</h3>
+        <div class="dropdown-actions">
+          <button 
+            v-if="hasUnreadNotifications"
+            @click="markAllAsRead"
+            class="btn-text"
+          >
+            全部标记已读
+          </button>
+          <button 
+            @click="clearAllNotifications"
+            class="btn-text danger"
+          >
+            清空
+          </button>
+        </div>
+      </div>
+
+      <div class="notification-list">
+        <div v-if="loading" class="loading">
+          加载中...
+        </div>
+        
+        <div v-else-if="notifications.length === 0" class="empty">
+          <div class="empty-icon">
+            <svg 
+              xmlns="http://www.w3.org/2000/svg" 
+              width="48" 
+              height="48" 
+              viewBox="0 0 24 24" 
+              fill="none" 
+              stroke="currentColor" 
+              stroke-width="2" 
+              stroke-linecap="round" 
+              stroke-linejoin="round"
+            >
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+          </div>
+          <p>暂无通知</p>
+        </div>
+
+        <div 
+          v-else 
+          class="notification-item"
+          :class="{ 'unread': !notification.is_read }"
+          v-for="notification in notifications"
+          :key="notification.id"
+          @click="markAsRead(notification.id)"
+        >
+          <div class="notification-content">
+            <div class="notification-title">{{ notification.title }}</div>
+            <div class="notification-text">{{ notification.content }}</div>
+            <div class="notification-time">{{ formatTime(notification.created_at) }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="hasMoreNotifications" class="dropdown-footer">
+        <button 
+          @click="loadMore"
+          class="btn-load-more"
+        >
+          加载更多
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { NotificationAPI } from '@/services/notification-api';
+import { onNotification, onUnreadCountChange, wsConnected } from '@/services/websocket-client';
+import type { Notification } from '@/types/notification';
+
+const props = defineProps<{
+  // 可以添加props
+}>();
+
+const emit = defineEmits<{
+  // 可以添加事件
+}>();
+
+// 响应式数据
+const showDropdown = ref(false);
+const loading = ref(false);
+const notifications = ref<Notification[]>([]);
+const unreadCount = ref(0);
+const pagination = ref({
+  limit: 20,
+  offset: 0,
+  total: 0
+});
+const hasMoreNotifications = ref(false);
+
+// 计算属性
+const hasUnreadNotifications = computed(() => unreadCount.value > 0);
+
+// 方法
+const toggleDropdown = () => {
+  showDropdown.value = !showDropdown.value;
+  if (showDropdown.value && notifications.value.length === 0) {
+    loadNotifications();
+  }
+};
+
+const loadNotifications = async () => {
+  if (loading.value) return;
+  
+  loading.value = true;
+  try {
+    const response = await NotificationAPI.getNotifications({
+      limit: pagination.value.limit,
+      offset: pagination.value.offset
+    });
+    
+    if (response.code === 0) {
+      notifications.value = response.data;
+      pagination.value = {
+        ...pagination.value,
+        total: response.pagination?.total || 0
+      };
+      hasMoreNotifications.value = pagination.value.offset + pagination.value.limit < pagination.value.total;
+    }
+  } catch (error) {
+    console.error('加载通知失败:', error);
+  } finally {
+    loading.value = false;
+  }
+};
+
+const loadMore = async () => {
+  if (loading.value || !hasMoreNotifications.value) return;
+  
+  pagination.value.offset += pagination.value.limit;
+  await loadNotifications();
+};
+
+const markAsRead = async (notificationId: string) => {
+  try {
+    await NotificationAPI.markAsRead(notificationId);
+    // 更新本地状态
+    const notification = notifications.value.find(n => n.id === notificationId);
+    if (notification) {
+      notification.is_read = 1;
+    }
+    // 更新未读数量
+    await updateUnreadCount();
+  } catch (error) {
+    console.error('标记已读失败:', error);
+  }
+};
+
+const markAllAsRead = async () => {
+  try {
+    await NotificationAPI.markAllAsRead();
+    // 更新本地状态
+    notifications.value.forEach(n => n.is_read = 1);
+    // 更新未读数量
+    await updateUnreadCount();
+  } catch (error) {
+    console.error('批量标记已读失败:', error);
+  }
+};
+
+const clearAllNotifications = async () => {
+  try {
+    await NotificationAPI.deleteAllNotifications();
+    // 清空本地数据
+    notifications.value = [];
+    pagination.value.total = 0;
+    hasMoreNotifications.value = false;
+    // 更新未读数量
+    await updateUnreadCount();
+  } catch (error) {
+    console.error('清空通知失败:', error);
+  }
+};
+
+const updateUnreadCount = async () => {
+  try {
+    const response = await NotificationAPI.getUnreadCount();
+    if (response.code === 0) {
+      unreadCount.value = response.data.count;
+    }
+  } catch (error) {
+    console.error('获取未读数量失败:', error);
+  }
+};
+
+const formatTime = (timeString: string) => {
+  const date = new Date(timeString);
+  const now = new Date();
+  const diff = now.getTime() - date.getTime();
+  
+  // 一分钟内
+  if (diff < 60000) {
+    return '刚刚';
+  }
+  
+  // 一小时内
+  if (diff < 3600000) {
+    const minutes = Math.floor(diff / 60000);
+    return `${minutes}分钟前`;
+  }
+  
+  // 一天内
+  if (diff < 86400000) {
+    const hours = Math.floor(diff / 3600000);
+    return `${hours}小时前`;
+  }
+  
+  // 超过一天显示日期
+  return date.toLocaleDateString();
+};
+
+// 监听WebSocket通知
+let notificationUnsubscribe: (() => void) | null = null;
+let unreadCountUnsubscribe: (() => void) | null = null;
+
+onMounted(async () => {
+  // 初始化加载数据
+  await loadNotifications();
+  await updateUnreadCount();
+  
+  // 监听WebSocket通知
+  notificationUnsubscribe = onNotification((notification: Notification) => {
+    // 添加新通知到列表顶部
+    notifications.value.unshift(notification);
+    // 更新未读数量
+    if (!notification.is_read) {
+      unreadCount.value++;
+    }
+    // 显示通知提示
+    showNotificationToast(notification);
+  });
+  
+  // 监听未读数量变化
+  unreadCountUnsubscribe = onUnreadCountChange((count: number) => {
+    unreadCount.value = count;
+  });
+});
+
+onUnmounted(() => {
+  // 清理监听器
+  if (notificationUnsubscribe) {
+    notificationUnsubscribe();
+  }
+  if (unreadCountUnsubscribe) {
+    unreadCountUnsubscribe();
+  }
+  
+  // 点击外部关闭下拉菜单
+  const handleClickOutside = (event: MouseEvent) => {
+    const target = event.target as HTMLElement;
+    const bell = document.querySelector('.notification-bell');
+    if (bell && !bell.contains(target)) {
+      showDropdown.value = false;
+    }
+  };
+  
+  document.addEventListener('click', handleClickOutside);
+  
+  return () => {
+    document.removeEventListener('click', handleClickOutside);
+  };
+});
+
+// 显示通知提示
+const showNotificationToast = (notification: Notification) => {
+  // 这里可以使用更优雅的通知方式，比如toast
+  console.log('收到新通知:', notification);
+};
+</script>
+
+<style scoped>
+.notification-bell {
+  position: relative;
+  display: inline-block;
+  cursor: pointer;
+}
+
+.bell-icon {
+  position: relative;
+  color: #666;
+  transition: color 0.2s;
+}
+
+.bell-icon:hover {
+  color: #333;
+}
+
+.bell-icon.has-unread {
+  color: #1890ff;
+}
+
+.unread-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  background: #ff4d4f;
+  color: white;
+  font-size: 10px;
+  font-weight: bold;
+  padding: 2px 4px;
+  border-radius: 10px;
+  min-width: 16px;
+  text-align: center;
+}
+
+.notification-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  width: 320px;
+  max-height: 400px;
+  background: white;
+  border: 1px solid #e8e8e8;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  z-index: 1000;
+  overflow: hidden;
+}
+
+.dropdown-header {
+  padding: 16px;
+  border-bottom: 1px solid #e8e8e8;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.dropdown-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.dropdown-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-text {
+  background: none;
+  border: none;
+  color: #1890ff;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 4px 0;
+}
+
+.btn-text.danger {
+  color: #ff4d4f;
+}
+
+.notification-list {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.loading {
+  padding: 40px;
+  text-align: center;
+  color: #999;
+}
+
+.empty {
+  padding: 40px;
+  text-align: center;
+  color: #999;
+}
+
+.empty-icon {
+  margin-bottom: 16px;
+  opacity: 0.3;
+}
+
+.notification-item {
+  padding: 12px 16px;
+  border-bottom: 1px solid #f0f0f0;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.notification-item:hover {
+  background-color: #f5f5f5;
+}
+
+.notification-item.unread {
+  background-color: #f0f9ff;
+  border-left: 3px solid #1890ff;
+}
+
+.notification-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notification-title {
+  font-weight: 500;
+  color: #333;
+}
+
+.notification-text {
+  font-size: 14px;
+  color: #666;
+  line-height: 1.4;
+}
+
+.notification-time {
+  font-size: 12px;
+  color: #999;
+}
+
+.dropdown-footer {
+  padding: 12px;
+  border-top: 1px solid #e8e8e8;
+  text-align: center;
+}
+
+.btn-load-more {
+  background: #f0f0f0;
+  color: #666;
+  border: none;
+  padding: 6px 16px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.btn-load-more:hover {
+  background: #e0e0e0;
+  color: #333;
+}
+</style>

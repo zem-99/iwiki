@@ -14,7 +14,9 @@ import {
   setAllowedUsers,
   recordPageEditors,
   withCreatorAllowed,
+  getTeamMemberRole,
 } from '../services/permission.js';
+import { isPlatformAdmin } from '../services/platform-admin.js';
 import type { Visibility } from '../types.js';
 import { deleteOwnPage, publishPageToSpace } from '../services/page-publish.js';
 import { indexPageAsync } from '../services/rag-index.js';
@@ -254,6 +256,56 @@ router.get('/:pageId', authMiddleware, (req, res) => {
   res.json({ page, space });
 });
 
+/** 获取文章读者列表（仅 owner / admin 可见） */
+router.get('/:pageId/readers', authMiddleware, (req, res) => {
+  const row = db.prepare('SELECT * FROM pages WHERE id = ?').get(req.params.pageId) as
+    | Parameters<typeof mapPage>[0]
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: '页面不存在' });
+    return;
+  }
+  const page = mapPage(row);
+  const spaceRow = getSpaceRow(page.spaceId);
+  if (!spaceRow) {
+    res.status(404).json({ error: '空间不存在' });
+    return;
+  }
+  const space = mapSpace(spaceRow);
+  const userId = req.user!.id;
+  const granted = getGrantedPageIds(userId);
+
+  // 权限：owner / admin / 平台管理员
+  const isOwner = page.editorId === userId;
+  const teamRole = getTeamMemberRole(space.teamId, userId);
+  const isTeamAdmin = teamRole === 'owner' || teamRole === 'admin';
+  const isAdmin = isPlatformAdmin(userId);
+  if (!isOwner && !isTeamAdmin && !isAdmin) {
+    res.status(403).json({ error: '仅文档所有者或管理员可查看读者列表' });
+    return;
+  }
+
+  const readers = db
+    .prepare(
+      `SELECT pv.user_id, pv.viewed_at, u.name, u.avatar_url
+       FROM page_views pv
+       LEFT JOIN users u ON u.id = pv.user_id
+       WHERE pv.page_id = ?
+       ORDER BY pv.viewed_at DESC
+       LIMIT 50`
+    )
+    .all(page.id) as { user_id: string; viewed_at: string; name: string | null; avatar_url: string | null }[];
+
+  res.json({
+    readers: readers.map((r) => ({
+      userId: r.user_id,
+      name: r.name ?? '未知用户',
+      avatarUrl: r.avatar_url?.trim() || undefined,
+      readAt: r.viewed_at,
+    })),
+  });
+});
+
 router.post('/:pageId/view', authMiddleware, (req, res) => {
   const row = db.prepare('SELECT * FROM pages WHERE id = ?').get(req.params.pageId) as
     | Parameters<typeof mapPage>[0]
@@ -448,7 +500,8 @@ router.post('/:pageId/publish-to-space', authMiddleware, (req, res) => {
     res.json({ page });
   } catch (e) {
     const message = e instanceof Error ? e.message : '发布失败';
-    res.status(400).json({ error: message });
+    const status = message === '文档不存在' ? 404 : message === '无权发布该文档' ? 403 : 400;
+    res.status(status).json({ error: message });
   }
 });
 

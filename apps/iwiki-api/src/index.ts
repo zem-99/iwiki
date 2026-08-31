@@ -56,6 +56,33 @@ startCodeWikiWorker();
 
 const app = express();
 
+// 创建HTTP服务器
+const server = app.listen(PORT, () => {
+  console.log(`iWiki running at http://localhost:${PORT}`);
+  console.log(`Uploads: ${getUploadDir()}`);
+  if (staticDir && existsSync(staticDir)) {
+    console.log(`Static web: ${staticDir}`);
+  }
+  console.log(`OAuth appId: ${oauthConfig.appId || '(未配置)'}`);
+  console.log(`OAuth redirect: ${oauthConfig.redirectUri}`);
+  console.log(`OAuth 授权页: ${oauthConfig.webBaseUrl}${oauthConfig.authorizePath}`);
+  console.log(`OAuth API:    ${oauthConfig.apiBaseUrl}/api/auth/connect/*`);
+  
+  runCollabMaintenance();
+  setInterval(runCollabMaintenance, 60 * 60 * 1000);
+  if (isRagVectorConfigured()) {
+    const stale = countStaleChunks();
+    if (stale > 0) {
+      console.warn(
+        `[rag] 检测到 ${stale} 个旧版本索引块（分块策略已升级），请在管理后台执行「重建全部索引」`
+      );
+    }
+  }
+});
+
+// 初始化WebSocket服务器
+const wsServer = new WebSocketServerManager(server);
+
 const corsOrigins = process.env.CORS_ORIGIN?.split(',')
   .map((s) => s.trim())
   .filter(Boolean);
@@ -87,6 +114,7 @@ app.use('/api/wiki/page', wikiCollabRoutes);
 app.use('/api/tokens', tokensRoutes);
 app.use('/api/code-wiki', codeWikiRoutes);
 app.use('/api/uploads', uploadsRoutes);
+app.use('/api/notifications', notificationsRoutes);
 app.use('/api/uploads/files', express.static(getUploadDir(), { fallthrough: false, maxAge: '7d' }));
 app.use('/api', bootstrapRoutes);
 
