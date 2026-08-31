@@ -408,21 +408,6 @@ async function handleFiles(files: FileList | File[]) {
     }
   }
 }
-  const imgs = Array.from(files).filter((f) => f.type.startsWith('image/'));
-  if (!imgs.length) return;
-  uploading.value = true;
-  uploadError.value = '';
-  try {
-    for (const file of imgs) {
-      const res = await props.uploadImage(file);
-      insertImageHtml(res.url, res.alt || file.name);
-    }
-  } catch (e) {
-    uploadError.value = e instanceof Error ? e.message : '上传失败';
-  } finally {
-    uploading.value = false;
-  }
-}
 
 function openPicker() {
   fileInputRef.value?.click();

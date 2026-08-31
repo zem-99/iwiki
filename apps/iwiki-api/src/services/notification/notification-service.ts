@@ -15,7 +15,7 @@ import {
   INotificationHook,
   INotificationHookContext,
   INotificationStats
-} from '../interfaces.js';
+} from './interfaces.js';
 import { DatabaseNotificationStorage } from './storage/database-storage.js';
 import { NotificationTemplateEngine } from './templates/template-engine.js';
 
@@ -158,6 +158,13 @@ export class NotificationManager implements INotificationManager {
    */
   async getNotifications(filters: INotificationFilters): Promise<INotification[]> {
     return await this.storage.getMany(filters);
+  }
+
+  /**
+   * 统计通知数量（封装 storage 访问）
+   */
+  async count(filters: INotificationFilters): Promise<number> {
+    return await this.storage.count(filters);
   }
   
   /**

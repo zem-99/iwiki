@@ -26,6 +26,8 @@ function getWebSocketUrl(): string {
 
 // 连接WebSocket
 export function connectWebSocket(): void {
+  // 未登录（无 token）时不发起连接，避免无效连接报错
+  if (!localStorage.getItem('iwiki-token')) return;
   if (ws && ws.readyState === WebSocket.OPEN) {
     return; // 已经连接
   }
@@ -86,10 +88,11 @@ export function connectWebSocket(): void {
       }
     };
 
-    ws.onerror = (error) => {
-      console.error('WebSocket错误:', error);
+    ws.onerror = () => {
+      // 连接异常（如后端重启窗口期）。状态与重连由 onclose 统一处理，
+      // error 事件本身不携带可诊断信息，降级为 warn 避免控制台噪音
+      console.warn('WebSocket连接异常，将自动重连');
       wsConnected.value = false;
-      wsError.value = '连接错误';
     };
 
   } catch (error) {

@@ -7,7 +7,7 @@
 import {
   INotificationData,
   NotificationPriority
-} from '../interfaces.js';
+} from './interfaces.js';
 import { notificationManager } from './notification-service.js';
 
 /**
@@ -21,7 +21,8 @@ export const NOTIFICATION_TYPES = {
   SPACE_INVITE: 'space_invite',
   TEAM_INVITE: 'team_invite',
   ACCESS_REQUEST: 'access_request',
-  ACCESS_GRANTED: 'access_granted'
+  ACCESS_GRANTED: 'access_granted',
+  ACCESS_REJECTED: 'access_rejected'
 } as const;
 
 /**
@@ -271,6 +272,34 @@ export class NotificationIntegration {
         page_id: pageId,
         page_title: pageTitle,
         granted_by: grantedBy
+      }
+    };
+    
+    const notificationId = await notificationManager.createNotification(data);
+    await notificationManager.sendNotification(userId, notificationId);
+    
+    return notificationId;
+  }
+  
+  /**
+   * 发送访问申请拒绝通知
+   */
+  static async sendAccessRejectedNotification(
+    userId: string,
+    pageId: string,
+    pageTitle: string,
+    rejectedBy: string
+  ): Promise<string> {
+    const data: INotificationData = {
+      user_id: userId,
+      type: NOTIFICATION_TYPES.ACCESS_REJECTED,
+      related_id: pageId,
+      related_type: 'page',
+      priority: NotificationPriority.NORMAL,
+      metadata: {
+        page_id: pageId,
+        page_title: pageTitle,
+        rejected_by: rejectedBy
       }
     };
     

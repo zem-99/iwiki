@@ -43,6 +43,11 @@ const router = createRouter({
         { path: 'teams', name: 'teams', component: () => import('@/views/TeamsView.vue') },
         { path: 'me', name: 'profile', component: () => import('@/views/ProfileView.vue') },
         {
+          path: 'notifications',
+          name: 'notifications',
+          component: () => import('@/views/NotificationsView.vue'),
+        },
+        {
           path: 'admin',
           name: 'admin',
           component: () => import('@/views/AdminSettingsView.vue'),

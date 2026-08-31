@@ -4,10 +4,10 @@
  */
 
 import { Server as HttpServer } from 'http';
-import { Server as WebSocketServer, WebSocket } from 'ws';
-import { jwtVerify } from 'jose';
+import { WebSocketServer, WebSocket } from 'ws';
 import { notificationManager } from './services/notification/notification-service.js';
 import { WebSocketNotificationSender } from './services/notification/senders/websocket-sender.js';
+import { resolveUser } from './middleware/auth.js';
 
 /**
  * 连接的客户端接口
@@ -186,21 +186,19 @@ export class WebSocketServerManager {
         // 从查询参数中获取token
         const url = new URL(req.url!, `http://${req.headers.host}`);
         const token = url.searchParams.get('token');
-        
+
         if (!token) {
           ws.close(1008, 'Missing token');
           return;
         }
 
-        // 验证JWT token
-        const secret = new TextEncoder().encode(process.env.JWT_SECRET || 'default-secret');
-        const { payload } = await jwtVerify(token, secret);
-        const userId = payload.sub as string;
-
-        if (!userId) {
+        // 与 REST authMiddleware 一致：token 为用户 ID 或 iwk_ API Token
+        const user = resolveUser(token);
+        if (!user) {
           ws.close(1008, 'Invalid token');
           return;
         }
+        const userId = user.id;
 
         // 创建客户端连接
         const clientId = this.generateClientId();

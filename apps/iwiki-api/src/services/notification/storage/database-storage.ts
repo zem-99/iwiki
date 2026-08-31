@@ -3,7 +3,7 @@
  * 完全解耦的数据库操作层
  */
 
-import { db } from '../../db/init.js';
+import { db } from '../../../db/init.js';
 import { nanoid } from 'nanoid';
 import {
   INotificationStorage,
@@ -36,8 +36,8 @@ export class DatabaseNotificationStorage implements INotificationStorage {
       id,
       data.user_id,
       data.type,
-      this.sanitizeHtml(data.title),
-      this.sanitizeHtml(data.content),
+      this.sanitizeHtml(data.title ?? ''),
+      this.sanitizeHtml(data.content ?? ''),
       data.related_id || null,
       data.related_type || null,
       now,
@@ -72,8 +72,8 @@ export class DatabaseNotificationStorage implements INotificationStorage {
           ids[i],
           data.user_id,
           data.type,
-          this.sanitizeHtml(data.title),
-          this.sanitizeHtml(data.content),
+          this.sanitizeHtml(data.title ?? ''),
+          this.sanitizeHtml(data.content ?? ''),
           data.related_id || null,
           data.related_type || null,
           now,

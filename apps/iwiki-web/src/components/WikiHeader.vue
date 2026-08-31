@@ -6,6 +6,7 @@ import { useWikiUiStore } from '@/stores/wiki-ui';
 import { useAuthStore } from '@/stores/auth';
 import IWikiBrand from '@/components/IWikiBrand.vue';
 import AddDocButton from '@/components/AddDocButton.vue';
+import NotificationBell from '@/components/NotificationBell.vue';
 import { useStartNewDocument } from '@/composables/wiki/useStartNewDocument';
 import { useUserAvatar } from '@/composables/useUserAvatar';
 
@@ -90,6 +91,8 @@ function logout() {
             <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
           </svg>
         </button>
+
+        <NotificationBell />
 
         <button type="button" class="wiki-header__user" @click="goProfile">
           <SlAvatar :name="wiki.currentUser.name" :src="avatarUrl" size="sm" />

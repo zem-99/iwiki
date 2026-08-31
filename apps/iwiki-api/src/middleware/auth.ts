@@ -12,7 +12,7 @@ declare global {
 }
 
 /** Bearer 值可为用户会话 token（users.id）或 API Token（iwk_ 前缀） */
-function resolveUser(bearer: string): User | undefined {
+export function resolveUser(bearer: string): User | undefined {
   if (isApiToken(bearer)) {
     const userId = verifyApiToken(bearer);
     return userId ? getUserById(userId) : undefined;

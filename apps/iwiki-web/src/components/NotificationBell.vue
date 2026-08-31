@@ -1,10 +1,14 @@
 <template>
   <div class="notification-bell">
     <!-- 通知图标 -->
-    <div 
-      class="bell-icon" 
+    <div
+      class="bell-icon"
       :class="{ 'has-unread': unreadCount > 0 }"
+      role="button"
+      tabindex="0"
+      aria-label="通知"
       @click="toggleDropdown"
+      @keydown.enter="toggleDropdown"
     >
       <svg 
         xmlns="http://www.w3.org/2000/svg" 
@@ -253,11 +257,22 @@ const formatTime = (timeString: string) => {
 let notificationUnsubscribe: (() => void) | null = null;
 let unreadCountUnsubscribe: (() => void) | null = null;
 
+// 点击外部关闭下拉菜单
+const handleClickOutside = (event: MouseEvent) => {
+  const target = event.target as HTMLElement;
+  const bell = document.querySelector('.notification-bell');
+  if (bell && !bell.contains(target)) {
+    showDropdown.value = false;
+  }
+};
+
 onMounted(async () => {
   // 初始化加载数据
   await loadNotifications();
   await updateUnreadCount();
-  
+
+  document.addEventListener('click', handleClickOutside);
+
   // 监听WebSocket通知
   notificationUnsubscribe = onNotification((notification: Notification) => {
     // 添加新通知到列表顶部
@@ -269,7 +284,7 @@ onMounted(async () => {
     // 显示通知提示
     showNotificationToast(notification);
   });
-  
+
   // 监听未读数量变化
   unreadCountUnsubscribe = onUnreadCountChange((count: number) => {
     unreadCount.value = count;
@@ -278,27 +293,9 @@ onMounted(async () => {
 
 onUnmounted(() => {
   // 清理监听器
-  if (notificationUnsubscribe) {
-    notificationUnsubscribe();
-  }
-  if (unreadCountUnsubscribe) {
-    unreadCountUnsubscribe();
-  }
-  
-  // 点击外部关闭下拉菜单
-  const handleClickOutside = (event: MouseEvent) => {
-    const target = event.target as HTMLElement;
-    const bell = document.querySelector('.notification-bell');
-    if (bell && !bell.contains(target)) {
-      showDropdown.value = false;
-    }
-  };
-  
-  document.addEventListener('click', handleClickOutside);
-  
-  return () => {
-    document.removeEventListener('click', handleClickOutside);
-  };
+  notificationUnsubscribe?.();
+  unreadCountUnsubscribe?.();
+  document.removeEventListener('click', handleClickOutside);
 });
 
 // 显示通知提示

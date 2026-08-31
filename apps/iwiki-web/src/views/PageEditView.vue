@@ -1,36 +1,35 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { usePageEditor, useWiki } from '@/composables/wiki/usePageEditor';
+import { usePageEditor } from '@/composables/wiki/usePageEditor';
 import { api } from '@/services/api';
-import SlButton from '@/components/SlButton.vue';
-import SlModal from '@/components/SlModal.vue';
+import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor } from '@sse/ui';
 import UserMultiSelect from '@/components/UserMultiSelect.vue';
-import SlMarkdownSplitEditor from '@/components/SlMarkdownSplitEditor.vue';
-import SlMarkdownEditor from '@/components/SlMarkdownEditor.vue';
 
 const router = useRouter();
-const { 
-  page, 
-  space, 
-  isNew, 
-  hasDraft, 
-  draftSavedAt, 
-  published, 
-  canEdit, 
-  creatorId, 
+
+const {
+  page,
+  space,
+  isNew,
+  hasDraft,
+  draftSavedAt,
+  formatDraftTime,
+  published,
+  canEdit,
+  creatorId,
   wiki,
-  editorMode 
-} = usePageEditor();
-const { 
-  visibility, 
-  viewerMembers, 
-  editorMembers, 
-  visibilityOptions, 
-  saveDraftNow, 
-  publish, 
-  goBack, 
-  goToReader 
+  editorMode,
+  title,
+  content,
+  visibility,
+  viewerMembers,
+  editorMembers,
+  visibilityOptions,
+  saveDraftNow,
+  publish,
+  goBack,
+  goToReader
 } = usePageEditor();
 
 const showPermModal = ref(false);

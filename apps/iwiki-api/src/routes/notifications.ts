@@ -42,7 +42,7 @@ router.get('/', authMiddleware, async (req, res) => {
     
     const [notifications, total] = await Promise.all([
       notificationManager.getNotifications(filters),
-      notificationManager.storage.count(filters)
+      notificationManager.count(filters)
     ]);
     
     res.json({

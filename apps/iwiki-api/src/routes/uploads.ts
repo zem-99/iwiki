@@ -20,6 +20,8 @@ router.post(
   authMiddleware,
   (req, res, next) => {
     raw({
+      // 任意文件类型：不按 Content-Type 过滤
+      type: () => true,
       limit: MAX_BYTES,
     })(req, res, (err) => {
       if (err && (err as { type?: string; status?: number }).type === 'entity.too.large') {

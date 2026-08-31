@@ -169,6 +169,20 @@ export class AccessGrantedTemplate extends BaseNotificationTemplate {
 }
 
 /**
+ * 访问申请拒绝通知模板
+ */
+export class AccessRejectedTemplate extends BaseNotificationTemplate {
+  id = 'access_rejected';
+  type = 'access_rejected';
+  titleTemplate = '访问申请未通过';
+  contentTemplate = '您对页面 "{{page_title}}" 的访问申请未被通过';
+  
+  protected getRequiredVariables(): string[] {
+    return ['page_title'];
+  }
+}
+
+/**
  * 模板引擎
  */
 export class NotificationTemplateEngine {
@@ -190,6 +204,7 @@ export class NotificationTemplateEngine {
     this.registerTemplate(new TeamInviteTemplate());
     this.registerTemplate(new AccessRequestTemplate());
     this.registerTemplate(new AccessGrantedTemplate());
+    this.registerTemplate(new AccessRejectedTemplate());
   }
   
   /**

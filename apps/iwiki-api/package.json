@@ -17,9 +17,11 @@
     "diff": "^9.0.0",
     "express": "^4.21.2",
     "isomorphic-git": "^1.40.0",
+    "jose": "^6.2.10",
     "nanoid": "^5.1.5",
     "node-diff3": "^3.2.1",
-    "nodemailer": "^9.0.3"
+    "nodemailer": "^9.0.3",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",
@@ -28,6 +30,7 @@
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.0",
     "@types/nodemailer": "^8.0.1",
+    "@types/ws": "^8.18.1",
     "tsx": "^4.19.2",
     "typescript": "^5.4.5"
   }

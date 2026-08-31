@@ -109,13 +109,44 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { getWebSocketService, type NotificationData } from '@/services/websocket';
+import { NotificationAPI } from '@/services/notification-api';
+import { onNotification, onUnreadCountChange } from '@/services/websocket-client';
+import type { Notification } from '@/types/notification';
 
-const wsService = getWebSocketService();
+/** 视图使用的通知行（由后端 snake_case 映射为 camelCase） */
+interface NotificationRow {
+  id: string;
+  type: string;
+  title: string;
+  content: string;
+  relatedId?: string;
+  relatedType?: string;
+  isRead: number;
+  createdAt: string;
+  readAt?: string;
+  metadata?: Record<string, any>;
+}
+
+function toRow(n: Notification): NotificationRow {
+  return {
+    id: n.id,
+    type: n.type,
+    title: n.title,
+    content: n.content,
+    relatedId: n.related_id,
+    relatedType: n.related_type,
+    isRead: n.is_read,
+    createdAt: n.created_at,
+    readAt: n.read_at,
+    metadata: n.metadata
+  };
+}
+
+const PAGE_SIZE = 20;
 
 const loading = ref(true);
 const loadingMore = ref(false);
-const notifications = ref<NotificationData[]>([]);
+const notifications = ref<NotificationRow[]>([]);
 const unreadCount = ref(0);
 const currentFilter = ref('all');
 const currentPage = ref(0);
@@ -133,77 +164,99 @@ const filteredNotifications = computed(() => {
   return notifications.value;
 });
 
+let offNotification: (() => void) | null = null;
+let offUnreadCount: (() => void) | null = null;
+
 // 初始化
 onMounted(() => {
-  // 监听WebSocket连接状态
-  wsService.isConnected.value = true;
-  
-  // 监听通知数据
-  wsService.on('notifications-data', (data: { notifications: NotificationData[]; count: number }) => {
-    notifications.value = data.notifications;
-    unreadCount.value = data.count;
-    loading.value = false;
-  });
-  
-  // 监听新通知
-  wsService.on('new-notification', (notification: NotificationData) => {
-    notifications.value.unshift(notification);
+  // 实时新通知（websocket-client，经 Vite /ws 代理连到 API）
+  offNotification = onNotification((n) => {
+    notifications.value.unshift(toRow(n));
     unreadCount.value++;
   });
-  
-  // 监听未读计数更新
-  wsService.on('unread-count-updated', (data: { count: number }) => {
-    unreadCount.value = data.count;
+
+  // 实时未读数推送
+  offUnreadCount = onUnreadCountChange((count) => {
+    unreadCount.value = count;
   });
-  
+
   // 请求初始通知数据
   loadNotifications();
 });
 
-// 组件卸载时断开连接
+// 组件卸载时取消订阅
 onUnmounted(() => {
-  wsService.disconnect();
+  offNotification?.();
+  offUnreadCount?.();
 });
 
 // 加载通知数据
-const loadNotifications = () => {
+const loadNotifications = async () => {
   loading.value = true;
   currentPage.value = 0;
   hasMore.value = true;
-  
-  // 这里可以调用API获取通知数据
-  // 简化处理，直接使用WebSocket服务
-  wsService.send('get-notifications', { page: 0, limit: 20 });
+
+  try {
+    const res = await NotificationAPI.getNotifications({ limit: PAGE_SIZE, offset: 0 });
+    notifications.value = (res.data || []).map(toRow);
+    hasMore.value = notifications.value.length < (res.pagination?.total ?? notifications.value.length);
+  } catch (e) {
+    console.error('加载通知失败:', e);
+  } finally {
+    loading.value = false;
+  }
 };
 
 // 加载更多
-const loadMore = () => {
+const loadMore = async () => {
   if (loadingMore.value || !hasMore.value) return;
-  
+
   loadingMore.value = true;
-  currentPage.value++;
-  
-  // 这里可以调用API加载更多通知
-  // 简化处理，模拟加载更多
-  setTimeout(() => {
-    hasMore.value = false;
+  const nextPage = currentPage.value + 1;
+
+  try {
+    const res = await NotificationAPI.getNotifications({
+      limit: PAGE_SIZE,
+      offset: nextPage * PAGE_SIZE
+    });
+    const rows = (res.data || []).map(toRow);
+    notifications.value.push(...rows);
+    currentPage.value = nextPage;
+    hasMore.value = notifications.value.length < (res.pagination?.total ?? notifications.value.length);
+  } catch (e) {
+    console.error('加载更多通知失败:', e);
+  } finally {
     loadingMore.value = false;
-  }, 1000);
+  }
 };
 
 // 标记单个通知为已读
-const markAsRead = (notificationId: string) => {
-  wsService.markNotificationAsRead(notificationId);
+const markAsRead = async (notificationId: string) => {
+  try {
+    await NotificationAPI.markAsRead(notificationId);
+    const n = notifications.value.find((item) => item.id === notificationId);
+    if (n && n.isRead === 0) {
+      n.isRead = 1;
+      n.readAt = new Date().toISOString();
+      unreadCount.value = Math.max(0, unreadCount.value - 1);
+    }
+  } catch (e) {
+    console.error('标记已读失败:', e);
+  }
 };
 
 // 标记所有通知为已读
-const markAllAsRead = () => {
-  wsService.markAllNotificationsAsRead();
-  // 更新本地状态
-  notifications.value.forEach(n => {
-    n.isRead = 1;
-  });
-  unreadCount.value = 0;
+const markAllAsRead = async () => {
+  try {
+    await NotificationAPI.markAllAsRead();
+    notifications.value.forEach((n) => {
+      n.isRead = 1;
+      n.readAt = n.readAt || new Date().toISOString();
+    });
+    unreadCount.value = 0;
+  } catch (e) {
+    console.error('全部标记已读失败:', e);
+  }
 };
 
 // 格式化时间

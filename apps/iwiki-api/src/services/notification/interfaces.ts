@@ -10,13 +10,15 @@ export interface INotificationData {
   id?: string;
   user_id: string;
   type: string;
-  title: string;
-  content: string;
+  /** 可选：由模板引擎按 type 渲染填充；模板缺失时由存储层兜底 */
+  title?: string;
+  content?: string;
   related_id?: string;
   related_type?: string;
   metadata?: Record<string, any>;
   priority?: NotificationPriority;
   expires_at?: string;
+  status?: string;
 }
 
 /**
