@@ -4,10 +4,16 @@ import { db } from '../db/init.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { isPlatformAdmin } from '../services/platform-admin.js';
 import { DEFAULT_TEAM_ID } from '../services/default-team.js';
+import { NotificationIntegration } from '../services/notification/notification-integration.js';
 import type { TeamMemberRole } from '../types.js';
 
 const router = Router();
 const ROLES = new Set<TeamMemberRole>(['owner', 'admin', 'member']);
+const ROLE_LABEL: Record<TeamMemberRole, string> = {
+  owner: '所有者',
+  admin: '管理员',
+  member: '普通成员'
+};
 
 function roleFor(teamId: string, userId: string): TeamMemberRole | undefined {
   return (db.prepare('SELECT role FROM team_members WHERE team_id = ? AND user_id = ?').get(teamId, userId) as { role: TeamMemberRole } | undefined)?.role;
@@ -136,6 +142,18 @@ router.put('/:teamId/members/:userId', authMiddleware, (req, res) => {
   }
   db.prepare('UPDATE team_members SET role = ? WHERE team_id = ? AND user_id = ?').run(role, id, req.params.userId);
   res.json({ ok: true });
+
+  // 角色实际变更：给被变更用户发送实时通知（失败不影响变更结果）
+  if (targetRole && targetRole !== role) {
+    const team = db.prepare('SELECT name FROM teams WHERE id = ?').get(id) as { name: string } | undefined;
+    void NotificationIntegration.sendTeamRoleChangeNotification(
+      req.params.userId,
+      id,
+      team?.name || '用户组',
+      ROLE_LABEL[targetRole],
+      ROLE_LABEL[role]
+    ).catch(() => { /* 通知失败不影响角色变更 */ });
+  }
 });
 
 router.delete('/:teamId/members/:userId', authMiddleware, (req, res) => {

@@ -90,8 +90,8 @@ export class CommentTemplate extends BaseNotificationTemplate {
 export class CodeWikiCompleteTemplate extends BaseNotificationTemplate {
   id = 'code_wiki_complete';
   type = 'code_wiki_complete';
-  titleTemplate = 'CodeWiki 处理完成';
-  contentTemplate = '仓库 "{{repo_name}}" 的 CodeWiki 处理已完成，您可以在空间 "{{space_name}}" 中查看';
+  titleTemplate = '您的文档已生成完毕';
+  contentTemplate = '仓库 "{{repo_name}}" 的文档已生成完毕，您可以在空间 "{{space_name}}" 中查看';
   
   protected getRequiredVariables(): string[] {
     return ['repo_name', 'space_name'];
@@ -183,6 +183,20 @@ export class AccessRejectedTemplate extends BaseNotificationTemplate {
 }
 
 /**
+ * 用户组角色变更通知模板
+ */
+export class TeamRoleChangeTemplate extends BaseNotificationTemplate {
+  id = 'team_role_change';
+  type = 'team_role_change';
+  titleTemplate = '角色变更通知';
+  contentTemplate = '您在用户组 "{{team_name}}" 的角色已由 {{old_role}} 变更为 {{new_role}}';
+
+  protected getRequiredVariables(): string[] {
+    return ['team_name', 'old_role', 'new_role'];
+  }
+}
+
+/**
  * 模板引擎
  */
 export class NotificationTemplateEngine {
@@ -205,6 +219,7 @@ export class NotificationTemplateEngine {
     this.registerTemplate(new AccessRequestTemplate());
     this.registerTemplate(new AccessGrantedTemplate());
     this.registerTemplate(new AccessRejectedTemplate());
+    this.registerTemplate(new TeamRoleChangeTemplate());
   }
   
   /**

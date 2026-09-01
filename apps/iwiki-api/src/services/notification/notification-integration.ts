@@ -22,7 +22,8 @@ export const NOTIFICATION_TYPES = {
   TEAM_INVITE: 'team_invite',
   ACCESS_REQUEST: 'access_request',
   ACCESS_GRANTED: 'access_granted',
-  ACCESS_REJECTED: 'access_rejected'
+  ACCESS_REJECTED: 'access_rejected',
+  TEAM_ROLE_CHANGE: 'team_role_change'
 } as const;
 
 /**
@@ -88,10 +89,40 @@ export class NotificationIntegration {
     
     const notificationId = await notificationManager.createNotification(data);
     await notificationManager.sendNotification(userId, notificationId);
-    
+
     return notificationId;
   }
-  
+
+  /**
+   * 发送用户组角色变更通知
+   */
+  static async sendTeamRoleChangeNotification(
+    userId: string,
+    teamId: string,
+    teamName: string,
+    oldRole: string,
+    newRole: string
+  ): Promise<string> {
+    const data: INotificationData = {
+      user_id: userId,
+      type: NOTIFICATION_TYPES.TEAM_ROLE_CHANGE,
+      related_id: teamId,
+      related_type: 'team',
+      priority: NotificationPriority.HIGH,
+      metadata: {
+        team_id: teamId,
+        team_name: teamName,
+        old_role: oldRole,
+        new_role: newRole
+      }
+    };
+
+    const notificationId = await notificationManager.createNotification(data);
+    await notificationManager.sendNotification(userId, notificationId);
+
+    return notificationId;
+  }
+
   /**
    * 发送CodeWiki完成通知
    */

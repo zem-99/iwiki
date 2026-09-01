@@ -400,6 +400,7 @@ async function handleFiles(files: FileList | File[]) {
         // 插入文件链接
         const html = `<p><a href="${escapeAttr(res.url)}" download="${escapeAttr(res.filename)}">${escapeAttr(res.name)}</a> (${res.type})</p><p><br></p>`;
         insertHtmlAtCaret(html);
+        emitFromDom();
       }
     } catch (e) {
       uploadError.value = e instanceof Error ? e.message : '文件上传失败';

@@ -105,6 +105,11 @@ function createMd(): Md {
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
     const href = attrStr(token.attrGet('href'));
+    // 附件/上传文件下载链接：直接走浏览器下载，不走 SPA 路由
+    if (href.startsWith('/api/uploads/')) {
+      token.attrSet('download', '');
+      return defaultLinkOpen(tokens, idx, options, env, self);
+    }
     if (isInternalHref(href)) {
       token.attrSet('class', 'sl-md-wiki-link');
       token.attrSet('data-wiki-link', '1');

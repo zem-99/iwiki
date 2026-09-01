@@ -308,22 +308,39 @@ const showNotificationToast = (notification: Notification) => {
 <style scoped>
 .notification-bell {
   position: relative;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--iwiki-radius);
+  color: var(--iwiki-fg-secondary);
   cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              color var(--iwiki-duration) var(--iwiki-ease),
+              border-color var(--iwiki-duration) var(--iwiki-ease);
+}
+
+.notification-bell:hover {
+  background: var(--iwiki-muted);
+  color: var(--iwiki-fg);
+  border-color: var(--iwiki-border-subtle);
 }
 
 .bell-icon {
   position: relative;
-  color: #666;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
   transition: color 0.2s;
 }
 
-.bell-icon:hover {
-  color: #333;
-}
-
 .bell-icon.has-unread {
-  color: #1890ff;
+  color: var(--iwiki-primary, #1890ff);
 }
 
 .unread-badge {

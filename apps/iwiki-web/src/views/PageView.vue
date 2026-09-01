@@ -152,6 +152,11 @@ async function openReadersModal() {
 
 function onMarkdownNavigate(path: string) {
   const clean = path.split('?')[0].split('#')[0];
+  // 附件/上传文件下载链接：直接走浏览器下载，不走 SPA 路由
+  if (clean.startsWith('/api/uploads/')) {
+    window.location.href = clean;
+    return;
+  }
   // /iwiki/space/:spaceId/page/:pageId 或 /space/...
   const m = clean.match(/\/space\/([^/]+)\/page\/([^/]+)\/?$/);
   if (m) {
