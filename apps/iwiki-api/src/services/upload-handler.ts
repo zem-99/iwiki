@@ -7,7 +7,7 @@ import {
 } from './upload-store.js';
 import { validateFileUpload, isFileSizeExceeded, formatFileSize } from './upload-validation.js';
 
-const MAX_BYTES = 8 * 1024 * 1024; // 8MB
+const MAX_BYTES = 50 * 1024 * 1024; // 50MB
 
 /**
  * 处理文件上传的核心逻辑

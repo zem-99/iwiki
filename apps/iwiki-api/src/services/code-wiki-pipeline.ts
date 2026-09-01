@@ -17,6 +17,7 @@ import { completeChat, resolveCodeWikiModelId } from './code-wiki-llm.js';
 import { getCodeWikiWorkDir } from './code-wiki-paths.js';
 import { ensureCodeWikiSubSpace } from './code-wiki-space.js';
 import { appPath } from './public-url.js';
+import { NotificationIntegration } from './notification/notification-integration.js';
 import { fetchRepoArchive } from './code-wiki-fetch.js';
 import {
   classifyProject,
@@ -1649,6 +1650,19 @@ export async function runCodeWikiPipeline(
     saveCheckpoint(work, { ...cp!, phase: 'done' });
     clearCheckpoint(work);
     cwLog(`pipeline finished wiki=${id} repo=${row.repo_name || row.repo_url} rootPage=${rootId}`);
+
+    // 文档生成完毕：给发起用户发送通知（失败不阻断 pipeline）
+    try {
+      await NotificationIntegration.sendCodeWikiCompleteNotification(
+        row.user_id,
+        id,
+        row.repo_name || row.repo_url,
+        wikiSpaceId,
+        plan!.rootTitle || row.repo_name || 'CodeWiki'
+      );
+    } catch (e) {
+      cwWarn(`notify code wiki complete failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
 
     // 仅成功结束后清理 clone，失败/中断保留以便续跑
     try {

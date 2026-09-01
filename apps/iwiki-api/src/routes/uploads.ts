@@ -2,7 +2,7 @@ import { Router, raw } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import { handleFileUpload, handleImageUpload } from '../services/upload-handler.js';
 
-const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_BYTES = 50 * 1024 * 1024; // 50MB
 
 const router = Router();
 
@@ -25,7 +25,7 @@ router.post(
       limit: MAX_BYTES,
     })(req, res, (err) => {
       if (err && (err as { type?: string; status?: number }).type === 'entity.too.large') {
-        res.status(413).json({ error: '文件过大（上限 8MB，请先压缩或换更小的文件）' });
+        res.status(413).json({ error: '文件过大（上限 50MB，请先压缩或换更小的文件）' });
         return;
       }
       next(err);
@@ -69,7 +69,7 @@ router.post(
       limit: MAX_BYTES,
     })(req, res, (err) => {
       if (err && (err as { type?: string; status?: number }).type === 'entity.too.large') {
-        res.status(413).json({ error: '图片过大（上限 8MB，请先压缩或换更小的图）' });
+        res.status(413).json({ error: '图片过大（上限 50MB，请先压缩或换更小的图）' });
         return;
       }
       next(err);
