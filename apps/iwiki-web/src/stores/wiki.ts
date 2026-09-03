@@ -43,6 +43,18 @@ export interface WikiSpace {
   teamId?: string;
 }
 
+export interface DocumentTemplate {
+  id: string;
+  teamId: string;
+  name: string;
+  description: string;
+  content: string;
+  editorMode: EditorMode;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type AccessRequestType = 'view' | 'edit';
 
 export interface AccessRequest {

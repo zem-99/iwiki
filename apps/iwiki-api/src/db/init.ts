@@ -27,6 +27,20 @@ export function initSchema() {
       description TEXT NOT NULL DEFAULT ''
     );
 
+    CREATE TABLE IF NOT EXISTS document_templates (
+      id TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL DEFAULT '',
+      editor_mode TEXT NOT NULL DEFAULT 'rich' CHECK (editor_mode IN ('rich', 'markdown')),
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_document_templates_team
+      ON document_templates(team_id, updated_at DESC);
+
     CREATE TABLE IF NOT EXISTS spaces (
       id TEXT PRIMARY KEY,
       team_id TEXT NOT NULL REFERENCES teams(id),

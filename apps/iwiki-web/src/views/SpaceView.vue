@@ -54,6 +54,16 @@ function openPage(pageSpaceId: string, pageId: string) {
   router.push({ name: 'page', params: { spaceId: pageSpaceId, pageId } });
 }
 
+function openTemplateLibrary() {
+  const current = space.value;
+  if (!current?.teamId || current.isPersonal) return;
+  router.push({
+    name: 'team-templates',
+    params: { teamId: current.teamId },
+    query: { spaceId: current.id },
+  });
+}
+
 async function createPage() {
   const id = await wiki.createPage(
     spaceId.value,
@@ -88,6 +98,14 @@ async function createPage() {
         <p class="space-view__eyebrow">空间</p>
         <div class="space-view__title-row">
           <h1 class="space-view__title">{{ space.name }}</h1>
+          <SlButton
+            v-if="!space.isPersonal && space.visibility === 'team' && space.teamId"
+            size="sm"
+            variant="secondary"
+            @click="openTemplateLibrary"
+          >
+            模板库
+          </SlButton>
         </div>
         <p class="space-view__desc">{{ space.description || '点击下方子空间或文档进入。' }}</p>
       </header>

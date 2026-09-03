@@ -75,8 +75,20 @@ watch(
 );
 
 const activePageId = computed(() => route.params.pageId as string | undefined);
-const activeSpaceId = computed(() => route.params.spaceId as string | undefined);
+const activeSpaceId = computed(() => {
+  const fromParams = route.params.spaceId as string | undefined;
+  if (fromParams) return fromParams;
+  return route.name === 'team-templates' && typeof route.query.spaceId === 'string'
+    ? route.query.spaceId
+    : undefined;
+});
 const isSpacesHome = computed(() => route.name === 'spaces');
+const isMyDocuments = computed(() => {
+  if (route.name === 'my-documents') return true;
+  const id = activeSpaceId.value;
+  const space = id ? wiki.getSpace(id) : undefined;
+  return Boolean(space?.isPersonal && space.ownerId === wiki.currentUser.id);
+});
 
 /** 空间目录页：侧栏只显示当前空间 */
 const focusSpaceId = computed(() =>
@@ -317,6 +329,19 @@ function onRootContextMenu(e: MouseEvent) {
         <span>文档首页</span>
       </button>
 
+      <button
+        type="button"
+        class="wiki-tree__home wiki-tree__home--secondary"
+        :class="{ 'wiki-tree__home--active': isMyDocuments }"
+        @click="router.push({ name: 'my-documents' })"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <path d="M14 2v6h6"/>
+        </svg>
+        <span>我的文档</span>
+      </button>
+
       <div class="wiki-tree__section" @contextmenu="onRootContextMenu">
         <span class="wiki-tree__section-label">{{ focusSpaceId ? '空间目录' : '目录' }}</span>
 
@@ -459,7 +484,7 @@ function onRootContextMenu(e: MouseEvent) {
 }
 .wiki-tree__home {
   display: flex; align-items: center; gap: 0.5rem; width: 100%;
-  min-height: 2.125rem; padding: 0.4375rem 0.625rem; margin-bottom: 0.75rem;
+  min-height: 2.125rem; padding: 0.4375rem 0.625rem; margin-bottom: 0.25rem;
   border: none; background: transparent; font-family: inherit; font-size: 0.8125rem;
   font-weight: 500; line-height: 1.45; color: var(--iwiki-fg-secondary);
   border-radius: var(--iwiki-radius); cursor: pointer;
@@ -469,6 +494,7 @@ function onRootContextMenu(e: MouseEvent) {
 .wiki-tree__home:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
 .wiki-tree__home--active { background: var(--iwiki-primary-soft); color: var(--iwiki-primary); }
 .wiki-tree__home--active svg { opacity: 1; color: var(--iwiki-primary); }
+.wiki-tree__home--secondary { margin-bottom: 0.75rem; }
 .wiki-tree__section { padding-top: 0.125rem; border-top: 1px solid var(--iwiki-border-subtle); }
 .wiki-tree__section-label {
   display: block; padding: 0.625rem 0.625rem 0.375rem; font-size: 0.6875rem;
