@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid';
-import { db } from '../db/init.js';
+import { db, isVec0Available } from '../db/init.js';
 import { mapPage } from './permission.js';
 import { buildPageChunks, RAG_CHUNK_VERSION } from './rag-chunk.js';
 import { isRagVectorConfigured } from './rag-settings.js';
@@ -38,7 +38,51 @@ function parseEmbedding(raw: string): number[] {
   }
 }
 
+// ---- sqlite-vec vec0 虚拟表 ----
+
+const VEC_DIM_KEY = 'rag_vec_dim';
+
+function getStoredVecDim(): number | null {
+  const row = db
+    .prepare('SELECT value FROM platform_settings WHERE key = ?')
+    .get(VEC_DIM_KEY) as { value: string } | undefined;
+  const n = row ? Number(row.value) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function setStoredVecDim(dim: number) {
+  db.prepare(
+    `INSERT INTO platform_settings (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(VEC_DIM_KEY, String(dim), new Date().toISOString());
+}
+
+function hasVec0Table(): boolean {
+  return Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rag_chunks_vec0'").get()
+  );
+}
+
+/** 按 embedding 维度创建/重建 vec0 虚拟表（维度变化 = 换模型，需重建索引） */
+function ensureRagVec0(dim: number) {
+  if (!isVec0Available() || dim <= 0) return;
+  if (getStoredVecDim() === dim) return;
+  db.exec('DROP TABLE IF EXISTS rag_chunks_vec0');
+  db.exec(`CREATE VIRTUAL TABLE rag_chunks_vec0 USING vec0(embedding float[${dim}])`);
+  setStoredVecDim(dim);
+}
+
+function toF32(arr: number[]): Float32Array {
+  return new Float32Array(arr);
+}
+
 export function deletePageRagChunks(pageId: string) {
+  if (isVec0Available() && hasVec0Table()) {
+    db.prepare(
+      'DELETE FROM rag_chunks_vec0 WHERE rowid IN (SELECT rowid FROM page_rag_chunks WHERE page_id = ?)'
+    ).run(pageId);
+  }
   db.prepare('DELETE FROM page_rag_chunks WHERE page_id = ?').run(pageId);
 }
 
@@ -53,27 +97,39 @@ export async function indexPage(pageId: string, title: string, content: string):
   const now = new Date().toISOString();
   let indexed = 0;
 
+  const insert = db.prepare(
+    `INSERT INTO page_rag_chunks (id, page_id, chunk_index, title, text, embedding, updated_at, heading, chunk_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+
   for (let start = 0; start < chunks.length; start += EMBED_BATCH) {
     const batch = chunks.slice(start, start + EMBED_BATCH);
     const vectors = await createEmbeddings(batch.map((c) => c.embedText));
-    const insert = db.prepare(
-      `INSERT INTO page_rag_chunks (id, page_id, chunk_index, title, text, embedding, updated_at, heading, chunk_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
+    const firstVec = vectors.find((v) => v.length > 0);
+    if (firstVec && isVec0Available()) ensureRagVec0(firstVec.length);
+    const insertVec =
+      isVec0Available() && hasVec0Table()
+        ? db.prepare('INSERT INTO rag_chunks_vec0(rowid, embedding) VALUES (?, ?)')
+        : null;
 
     for (let i = 0; i < batch.length; i++) {
       const chunkIndex = start + i;
-      insert.run(
+      const vec = vectors[i] ?? [];
+      const info = insert.run(
         nanoid(),
         pageId,
         chunkIndex,
         title,
         batch[i]!.text,
-        JSON.stringify(vectors[i] ?? []),
+        JSON.stringify(vec),
         now,
         batch[i]!.heading,
         RAG_CHUNK_VERSION
       );
+      // 额外写入 vec0 供 KNN 召回（rowid 关联元数据表）
+      if (insertVec && vec.length > 0) {
+        insertVec.run(BigInt(info.lastInsertRowid), toF32(vec));
+      }
       indexed += 1;
     }
   }
@@ -136,6 +192,40 @@ export function loadChunksForPages(pageIds: string[]): StoredRagChunk[] {
       embedding: parseEmbedding(row.embedding),
     }))
     .filter((row) => row.embedding.length > 0);
+}
+
+/** 用 sqlite-vec 做 KNN 召回，返回按距离升序的 chunk id（限定在 pageIds 范围内） */
+export function searchChunksKnn(
+  pageIds: string[],
+  queryVector: number[],
+  k: number
+): string[] {
+  if (!pageIds.length || !queryVector.length) return [];
+  if (!isVec0Available() || !hasVec0Table()) return [];
+
+  const pagePlaceholders = pageIds.map(() => '?').join(',');
+  const vecRows = db
+    .prepare(
+      `SELECT rowid, distance
+       FROM rag_chunks_vec0
+       WHERE embedding MATCH ?
+         AND rowid IN (SELECT rowid FROM page_rag_chunks WHERE page_id IN (${pagePlaceholders}))
+       ORDER BY distance
+       LIMIT ?`
+    )
+    .all(toF32(queryVector), ...pageIds, k) as { rowid: number; distance: number }[];
+
+  if (!vecRows.length) return [];
+
+  const rowidPlaceholders = vecRows.map(() => '?').join(',');
+  const idRows = db
+    .prepare(`SELECT rowid, id FROM page_rag_chunks WHERE rowid IN (${rowidPlaceholders})`)
+    .all(...vecRows.map((r) => r.rowid)) as { rowid: number; id: string }[];
+
+  const idByRowid = new Map(idRows.map((r) => [r.rowid, r.id]));
+  return vecRows
+    .map((r) => idByRowid.get(r.rowid))
+    .filter((id): id is string => Boolean(id));
 }
 
 export function cosineSimilarity(a: number[], b: number[]): number {
