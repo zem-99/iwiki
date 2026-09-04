@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { api, ApiError, type TeamMember, type TeamRole, type WikiTeam } from '@/services/api';
 import { useWikiStore } from '@/stores/wiki';
 
 const wiki = useWikiStore();
+const router = useRouter();
 const teams = ref<WikiTeam[]>([]);
 const selected = ref<WikiTeam | null>(null);
 const members = ref<TeamMember[]>([]);
@@ -123,6 +125,11 @@ function teamName(id: string) {
   return teams.value.find((team) => team.id === id)?.name ?? id;
 }
 
+function openTemplateLibrary() {
+  if (!selected.value) return;
+  router.push({ name: 'team-templates', params: { teamId: selected.value.id } });
+}
+
 onMounted(() => loadTeams());
 </script>
 
@@ -148,7 +155,13 @@ onMounted(() => loadTeams());
       </aside>
 
       <main v-if="selected" class="teams-panel iwiki-surface">
-        <div class="team-title"><div><h2>{{ selected.name }}</h2><p>{{ selected.description || '暂无简介' }}</p></div><SlTag>{{ selected.myRole ?? '平台管理员' }}</SlTag></div>
+        <div class="team-title">
+          <div><h2>{{ selected.name }}</h2><p>{{ selected.description || '暂无简介' }}</p></div>
+          <div class="team-title-actions">
+            <SlButton size="sm" variant="secondary" @click="openTemplateLibrary">文档模板库</SlButton>
+            <SlTag>{{ selected.myRole ?? '平台管理员' }}</SlTag>
+          </div>
+        </div>
 
         <section v-if="canManage" class="teams-section">
           <h3>创建团队空间</h3>
@@ -212,7 +225,7 @@ onMounted(() => loadTeams());
 .teams-page{padding:0 1rem 3rem}.teams-head{margin-bottom:1.25rem}.teams-head h1{margin:0 0 .35rem}.teams-head p,.team-title p{margin:0;color:var(--iwiki-fg-secondary)}
 .teams-layout{display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr);gap:1rem}.teams-panel{padding:1.25rem;border:1px solid var(--iwiki-border-subtle);border-radius:var(--iwiki-radius-lg)}
 .teams-panel h2,.teams-panel h3{margin-top:0}.team-item{display:flex;width:100%;flex-direction:column;gap:.2rem;text-align:left;padding:.75rem;margin:.35rem 0;border:1px solid transparent;border-radius:var(--iwiki-radius);background:transparent;cursor:pointer}.team-item:hover,.team-item.active{background:var(--iwiki-primary-soft);border-color:var(--iwiki-primary-border)}.team-item span,.teams-muted,small{color:var(--iwiki-fg-secondary);font-size:.78rem}
-.teams-form,.teams-section{display:flex;flex-direction:column;gap:.65rem;margin-top:1.5rem;padding-top:1.25rem;border-top:1px solid var(--iwiki-border-subtle)}.teams-row,.team-title,.member-row,.member-actions{display:flex;align-items:center;gap:.75rem}.teams-row>*:first-child{flex:1}.team-title{justify-content:space-between}.member-row{justify-content:space-between;padding:.7rem 0;border-bottom:1px solid var(--iwiki-border-subtle)}.member-row>div:first-child{display:flex;flex-direction:column;gap:.15rem}.member-actions select{padding:.45rem;border:1px solid var(--iwiki-border-subtle);border-radius:var(--iwiki-radius);background:white}.teams-error{color:#b42318}.teams-empty{display:grid;place-items:center;color:var(--iwiki-fg-secondary);min-height:260px}
+.team-title-actions{display:flex;align-items:center;gap:.5rem}.teams-form,.teams-section{display:flex;flex-direction:column;gap:.65rem;margin-top:1.5rem;padding-top:1.25rem;border-top:1px solid var(--iwiki-border-subtle)}.teams-row,.team-title,.member-row,.member-actions{display:flex;align-items:center;gap:.75rem}.teams-row>*:first-child{flex:1}.team-title{justify-content:space-between}.member-row{justify-content:space-between;padding:.7rem 0;border-bottom:1px solid var(--iwiki-border-subtle)}.member-row>div:first-child{display:flex;flex-direction:column;gap:.15rem}.member-actions select{padding:.45rem;border:1px solid var(--iwiki-border-subtle);border-radius:var(--iwiki-radius);background:white}.teams-error{color:#b42318}.teams-empty{display:grid;place-items:center;color:var(--iwiki-fg-secondary);min-height:260px}
 .space-permissions{display:flex;flex-direction:column;gap:.55rem;padding:.8rem;background:var(--iwiki-muted);border-radius:var(--iwiki-radius)}.space-permissions label{font-size:.8rem;font-weight:600}.space-permissions select{padding:.55rem;border:1px solid var(--iwiki-border-subtle);border-radius:var(--iwiki-radius);background:white}.permission-tags{display:flex;gap:.4rem;flex-wrap:wrap}.permission-tags button{border:1px solid var(--iwiki-primary-border);border-radius:999px;background:var(--iwiki-primary-soft);color:var(--iwiki-primary);padding:.3rem .55rem;cursor:pointer}
 @media(max-width:760px){.teams-layout{grid-template-columns:1fr}.teams-row{align-items:stretch;flex-direction:column}.member-row{align-items:flex-start}.member-actions{flex-wrap:wrap}}
 </style>

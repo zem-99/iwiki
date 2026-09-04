@@ -21,7 +21,9 @@ watch(
 );
 
 const showSidebar = computed(() =>
-  ['spaces', 'page', 'page-edit', 'space', 'space-catalog'].includes(String(route.name))
+  ['spaces', 'my-documents', 'team-templates', 'page', 'page-edit', 'space', 'space-catalog'].includes(
+    String(route.name)
+  )
 );
 
 const isDocPage = computed(() =>

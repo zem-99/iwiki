@@ -269,6 +269,41 @@ export const api = {
     return request<{ ok: boolean }>(`/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' });
   },
 
+  getTeamTemplates(teamId: string) {
+    return request<{
+      templates: import('@/stores/wiki').DocumentTemplate[];
+      canManage: boolean;
+    }>(`/teams/${encodeURIComponent(teamId)}/templates`);
+  },
+
+  createTeamTemplate(
+    teamId: string,
+    body: { name: string; description?: string; content?: string; editorMode?: 'rich' | 'markdown' }
+  ) {
+    return request<{ template: import('@/stores/wiki').DocumentTemplate }>(
+      `/teams/${encodeURIComponent(teamId)}/templates`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+  },
+
+  updateTeamTemplate(
+    teamId: string,
+    templateId: string,
+    body: { name?: string; description?: string; content?: string; editorMode?: 'rich' | 'markdown' }
+  ) {
+    return request<{ template: import('@/stores/wiki').DocumentTemplate }>(
+      `/teams/${encodeURIComponent(teamId)}/templates/${encodeURIComponent(templateId)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  },
+
+  deleteTeamTemplate(teamId: string, templateId: string) {
+    return request<{ ok: boolean }>(
+      `/teams/${encodeURIComponent(teamId)}/templates/${encodeURIComponent(templateId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
   createSpace(body: {
     name: string;
     description?: string;

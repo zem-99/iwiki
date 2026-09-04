@@ -23,6 +23,18 @@ export interface Team {
   memberCount?: number;
 }
 
+export interface DocumentTemplate {
+  id: string;
+  teamId: string;
+  name: string;
+  description: string;
+  content: string;
+  editorMode: EditorMode;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Space {
   id: string;
   teamId: string;

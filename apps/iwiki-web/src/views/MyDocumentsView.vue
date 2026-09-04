@@ -1,0 +1,279 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { useWikiStore } from '@/stores/wiki';
+import { useStartNewDocument } from '@/composables/wiki/useStartNewDocument';
+
+const wiki = useWikiStore();
+const router = useRouter();
+const { startNewDocument, starting } = useStartNewDocument();
+const loading = ref(false);
+
+const personalSpace = computed(() => wiki.getPersonalSpace());
+const documents = computed(() => {
+  const space = personalSpace.value;
+  if (!space) return [];
+  return wiki
+    .getPagesBySpaceRecursive(space.id)
+    .filter((page) => wiki.canViewPage(page))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+});
+
+const recentDocuments = computed(() => documents.value.slice(0, 6));
+
+function spaceLabel(spaceId: string) {
+  const space = wiki.getSpace(spaceId);
+  if (!space || space.id === personalSpace.value?.id) return '我的文档';
+  return space.name;
+}
+
+function openPage(spaceId: string, pageId: string) {
+  router.push({ name: 'page', params: { spaceId, pageId } });
+}
+
+async function createDocument(mode: 'rich' | 'markdown') {
+  const space = personalSpace.value;
+  if (!space) return;
+  await startNewDocument(space.id, null, mode);
+}
+
+onMounted(async () => {
+  const space = personalSpace.value;
+  if (!space) return;
+  loading.value = true;
+  try {
+    await wiki.loadSpaceTree(space.id);
+  } finally {
+    loading.value = false;
+  }
+});
+</script>
+
+<template>
+  <div class="my-docs iwiki-animate-in">
+    <div class="my-docs__inner">
+      <header class="my-docs__head">
+        <div>
+          <p class="my-docs__eyebrow">个人空间</p>
+          <h1 class="my-docs__title">我的文档</h1>
+          <p class="my-docs__subtitle">这里只显示你的私人文档，不会混入团队空间内容。</p>
+        </div>
+        <div class="my-docs__actions">
+          <SlButton variant="secondary" size="sm" :disabled="starting" @click="createDocument('markdown')">
+            新建 Markdown
+          </SlButton>
+          <SlButton size="sm" :disabled="starting" @click="createDocument('rich')">
+            + 新建文档
+          </SlButton>
+        </div>
+      </header>
+
+      <p v-if="loading" class="my-docs__loading">正在加载个人文档…</p>
+
+      <template v-else-if="personalSpace">
+        <section v-if="recentDocuments.length" class="my-docs__section">
+          <h2 class="iwiki-section-label">最近编辑</h2>
+          <div class="my-docs__recent-grid">
+            <button
+              v-for="page in recentDocuments"
+              :key="page.id"
+              type="button"
+              class="my-docs__recent-card iwiki-surface"
+              @click="openPage(page.spaceId, page.id)"
+            >
+              <span class="my-docs__doc-icon" aria-hidden="true">▤</span>
+              <span class="my-docs__recent-title">{{ page.title || '无标题文档' }}</span>
+              <span class="my-docs__recent-meta">{{ spaceLabel(page.spaceId) }} · {{ page.updatedAt }}</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="my-docs__section">
+          <div class="my-docs__section-head">
+            <h2 class="iwiki-section-label">全部文档</h2>
+            <span class="my-docs__count">{{ documents.length }} 篇</span>
+          </div>
+
+          <div v-if="documents.length" class="my-docs__list iwiki-surface">
+            <button
+              v-for="page in documents"
+              :key="page.id"
+              type="button"
+              class="my-docs__row"
+              @click="openPage(page.spaceId, page.id)"
+            >
+              <span class="my-docs__doc-icon" aria-hidden="true">▤</span>
+              <span class="my-docs__row-main">
+                <strong>{{ page.title || '无标题文档' }}</strong>
+                <small>{{ spaceLabel(page.spaceId) }}</small>
+              </span>
+              <span class="my-docs__mode">{{ page.editorMode === 'markdown' ? 'Markdown' : '富文本' }}</span>
+              <span class="my-docs__time">{{ page.updatedAt }}</span>
+              <span class="my-docs__arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
+
+          <div v-else class="my-docs__empty iwiki-surface">
+            <p>你的个人空间还没有文档。</p>
+            <SlButton size="sm" @click="createDocument('rich')">创建第一篇文档</SlButton>
+          </div>
+        </section>
+      </template>
+
+      <div v-else class="my-docs__empty iwiki-surface">
+        <p>暂未找到个人空间，请刷新后重试。</p>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.my-docs {
+  flex: 1;
+  min-height: calc(100vh - var(--iwiki-header-h));
+  border-left: 1px solid var(--iwiki-border-subtle);
+  background: var(--iwiki-bg);
+}
+.my-docs__inner {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+.my-docs__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+.my-docs__eyebrow {
+  margin: 0 0 0.25rem;
+  font-size: 0.7rem;
+  color: var(--iwiki-muted-fg);
+  letter-spacing: 0.06em;
+}
+.my-docs__title {
+  margin: 0;
+  font-size: 1.65rem;
+  color: var(--iwiki-fg);
+}
+.my-docs__subtitle {
+  margin: 0.45rem 0 0;
+  font-size: 0.85rem;
+  color: var(--iwiki-muted-fg);
+}
+.my-docs__actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.my-docs__loading {
+  color: var(--iwiki-muted-fg);
+}
+.my-docs__section {
+  margin-bottom: 1.75rem;
+}
+.my-docs__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.625rem;
+}
+.my-docs__section-head .iwiki-section-label {
+  margin: 0;
+}
+.my-docs__count {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+}
+.my-docs__recent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.my-docs__recent-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 0.65rem;
+  padding: 0.9rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  background: var(--iwiki-card);
+}
+.my-docs__recent-card:hover,
+.my-docs__row:hover {
+  border-color: var(--iwiki-primary-border);
+  background: var(--iwiki-primary-soft);
+}
+.my-docs__doc-icon {
+  color: var(--iwiki-primary);
+  font-size: 1rem;
+}
+.my-docs__recent-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: var(--iwiki-fg);
+}
+.my-docs__recent-meta {
+  grid-column: 2;
+  font-size: 0.72rem;
+  color: var(--iwiki-muted-fg);
+}
+.my-docs__list {
+  overflow: hidden;
+}
+.my-docs__row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 5.5rem 7rem auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.8rem 1rem;
+  border: 0;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.my-docs__row:last-child { border-bottom: 0; }
+.my-docs__row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.my-docs__row-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: var(--iwiki-fg);
+}
+.my-docs__row-main small,
+.my-docs__mode,
+.my-docs__time,
+.my-docs__arrow {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+}
+.my-docs__mode { text-align: center; }
+.my-docs__empty {
+  padding: 2rem;
+  text-align: center;
+  color: var(--iwiki-muted-fg);
+  border: 1px solid var(--iwiki-border-subtle);
+}
+@media (max-width: 760px) {
+  .my-docs__head { flex-direction: column; }
+  .my-docs__recent-grid { grid-template-columns: 1fr; }
+  .my-docs__row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .my-docs__mode, .my-docs__time { display: none; }
+}
+</style>

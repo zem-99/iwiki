@@ -121,8 +121,11 @@ function logout() {
         <button type="button" class="wiki-header__mobile-link" @click="router.push({ name: 'teams' }); mobileOpen = false">
           团队
         </button>
+        <button type="button" class="wiki-header__mobile-link" @click="router.push({ name: 'my-documents' }); mobileOpen = false">
+          我的文档
+        </button>
         <button type="button" class="wiki-header__mobile-link" @click="goProfile">
-          个人空间
+          个人设置
         </button>
         <button type="button" class="wiki-header__mobile-link wiki-header__mobile-link--muted" @click="logout(); mobileOpen = false">
           退出登录
