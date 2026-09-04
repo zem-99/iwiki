@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import * as sqliteVec from 'sqlite-vec';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.IWIKI_DATA_DIR ?? join(__dirname, '../../data');
@@ -12,6 +13,23 @@ export const db = new Database(dbPath);
 
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+
+// 加载 sqlite-vec 扩展（可选能力；失败则向量召回回退余弦全量，功能不中断）
+let vec0Available = false;
+try {
+  sqliteVec.load(db);
+  db.prepare('SELECT vec_version()').get();
+  vec0Available = true;
+} catch (e) {
+  console.warn(
+    '[rag] sqlite-vec 不可用，向量召回回退余弦全量:',
+    e instanceof Error ? e.message : e
+  );
+}
+
+export function isVec0Available(): boolean {
+  return vec0Available;
+}
 
 export function initSchema() {
   db.exec(`

@@ -3,6 +3,22 @@ import { computed, ref } from 'vue';
 import type { TreeNode } from '@sse/ui';
 import { api, getToken } from '@/services/api';
 import { MARKDOWN_TEMPLATES } from '@/constants/markdown-templates';
+import {
+  canViewSpace as canViewSpaceImpl,
+  canViewPage as canViewPageImpl,
+  canEditPage as canEditPageImpl,
+  canDeletePage as canDeletePageImpl,
+  canViewReaders as canViewReadersImpl,
+  canCreateSubSpace as canCreateSubSpaceImpl,
+  canCreatePageInSpace as canCreatePageInSpaceImpl,
+  canManageSpace as canManageSpaceImpl,
+  canDeleteSpace as canDeleteSpaceImpl,
+  isPersonalSpace as isPersonalSpaceImpl,
+  type PermissionContext,
+} from '@/composables/wiki/permission';
+import { useAccessRequestStore } from './wiki/useAccessRequestStore';
+import { useRecentReadStore } from './wiki/useRecentReadStore';
+import { useCollabStore } from './wiki/useCollabStore';
 
 export type PageVisibility = 'public' | 'private' | 'restricted' | 'team';
 export type EditorMode = 'rich' | 'markdown';
@@ -120,6 +136,10 @@ function buildTree(pages: WikiPage[], parentId: string | null = null): TreeNode[
 }
 
 export const useWikiStore = defineStore('wiki', () => {
+  const accessRequestStore = useAccessRequestStore();
+  const recentReadStore = useRecentReadStore();
+  const collabStore = useCollabStore();
+
   const loading = ref(false);
   const error = ref<string | null>(null);
   const initialized = ref(false);
@@ -127,13 +147,9 @@ export const useWikiStore = defineStore('wiki', () => {
   const isPlatformAdmin = ref(false);
   const currentUser = ref<WikiUser>({ id: '', name: '' });
   const spaces = ref<WikiSpace[]>([]);
-  const pages = ref<WikiPage[]>([]);
-  const myAccessRequests = ref<AccessRequest[]>([]);
-  const pendingApprovals = ref<AccessRequest[]>([]);
+  const pages = ref(new Map<string, WikiPage>());
   const allUsers = ref<WikiUser[]>([]);
-  const recentReadCache = ref<{ record: ReadRecord; page: WikiPage; space: WikiSpace }[]>([]);
   const grantedPageIds = ref<string[]>([]);
-  const pendingRequestPageIds = ref<Set<string>>(new Set());
   /** 已加载过的目录键：`${spaceId}::${parentPageId ?? ''}` */
   const catalogLoaded = ref<Set<string>>(new Set());
   const catalogHasMore = ref<Record<string, boolean>>({});
@@ -147,7 +163,7 @@ export const useWikiStore = defineStore('wiki', () => {
   /** 空间 → 文档 索引，避免目录树递归时反复 filter（O(n²) → O(n)） */
   const pagesBySpace = computed(() => {
     const m = new Map<string, WikiPage[]>();
-    for (const p of pages.value) {
+    for (const p of pages.value.values()) {
       const list = m.get(p.spaceId);
       if (list) list.push(p);
       else m.set(p.spaceId, [p]);
@@ -167,6 +183,20 @@ export const useWikiStore = defineStore('wiki', () => {
     return m;
   });
 
+  /** 当前用户可见空间 id 集合（权限判断用，随 spaces 变化重算） */
+  const permissionSpaceIds = computed(() => new Set(spaces.value.map((s) => s.id)));
+
+  /** 构造权限判断上下文（供抽出的纯函数使用） */
+  function permissionCtx(): PermissionContext {
+    return {
+      isPlatformAdmin: isPlatformAdmin.value,
+      currentUserId: currentUser.value.id,
+      grantedPageIds: grantedPageIds.value,
+      spaceIds: permissionSpaceIds.value,
+      getSpace: (id) => getSpace(id),
+    };
+  }
+
   function catalogKey(spaceId: string, parentPageId: string | null = null) {
     return `${spaceId}::${parentPageId ?? ''}`;
   }
@@ -178,12 +208,8 @@ export const useWikiStore = defineStore('wiki', () => {
     currentUser.value = { id: '', name: '' };
     isPlatformAdmin.value = false;
     spaces.value = [];
-    pages.value = [];
+    pages.value.clear();
     grantedPageIds.value = [];
-    pendingRequestPageIds.value = new Set();
-    myAccessRequests.value = [];
-    pendingApprovals.value = [];
-    recentReadCache.value = [];
     allUsers.value = [];
     catalogLoaded.value = new Set();
     catalogHasMore.value = {};
@@ -191,6 +217,8 @@ export const useWikiStore = defineStore('wiki', () => {
     spaceTreesLoaded.value = new Set();
     spaceTreeLoading.value = new Set();
     prefetched.clear();
+    accessRequestStore.reset();
+    recentReadStore.reset();
   }
 
   async function bootstrap() {
@@ -206,7 +234,7 @@ export const useWikiStore = defineStore('wiki', () => {
       isPlatformAdmin.value = Boolean(data.user.isPlatformAdmin);
       spaces.value = data.spaces;
       // 进站不拉文档目录正文；侧栏/空间页按需 loadSpaceCatalog
-      pages.value = [];
+      pages.value.clear();
       // bootstrap 会清空 pages，必须同步失效目录缓存，否则命中旧的 spaceTreesLoaded
       // 导致空间目录不再加载（刷新后目录为空/不一致）
       spaceTreesLoaded.value = new Set();
@@ -215,24 +243,15 @@ export const useWikiStore = defineStore('wiki', () => {
       catalogHasMore.value = {};
       catalogLoading.value = new Set();
       grantedPageIds.value = data.grantedPageIds;
-      pendingRequestPageIds.value = new Set(data.pendingRequestPageIds ?? []);
+      accessRequestStore.setPendingRequestPageIds(data.pendingRequestPageIds ?? []);
       initialized.value = true;
-      await refreshRecentRead();
-      await loadMyAccessRequests();
+      await recentReadStore.refreshRecentRead();
+      await accessRequestStore.loadMyAccessRequests();
     } catch (e) {
       error.value = e instanceof Error ? e.message : '加载失败';
       throw e;
     } finally {
       loading.value = false;
-    }
-  }
-
-  async function refreshRecentRead() {
-    try {
-      const { records } = await api.getRecentRead();
-      recentReadCache.value = records;
-    } catch {
-      recentReadCache.value = [];
     }
   }
 
@@ -256,7 +275,7 @@ export const useWikiStore = defineStore('wiki', () => {
   /** 空间及其子空间内的全部文档 */
   function getPagesBySpaceRecursive(spaceId: string) {
     const spaceIds = new Set(collectDescendantSpaceIds(spaceId));
-    return pages.value.filter((p) => spaceIds.has(p.spaceId));
+    return getAllPages().filter((p) => spaceIds.has(p.spaceId));
   }
 
   function countViewablePagesBySpaceRecursive(spaceId: string) {
@@ -264,7 +283,12 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function getPage(pageId: string) {
-    return pages.value.find((p) => p.id === pageId);
+    return pages.value.get(pageId);
+  }
+
+  /** 全部页面数组视图（底层为 Map，外部遍历统一走此 getter） */
+  function getAllPages(): WikiPage[] {
+    return [...pages.value.values()];
   }
 
   function getTree(spaceId: string) {
@@ -272,11 +296,7 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function isPersonalSpace(space: WikiSpace) {
-    return Boolean(
-      space.isPersonal ||
-        space.id.startsWith('space-personal-') ||
-        space.description === '个人私密文稿'
-    );
+    return isPersonalSpaceImpl(space);
   }
 
   function getPersonalSpace() {
@@ -298,82 +318,44 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function canCreateSubSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
-    if (!canViewSpace(space, userId)) return false;
-    if (isPersonalSpace(space)) return space.ownerId === userId;
-    return space.canManage ?? isPlatformAdmin.value;
+    return canCreateSubSpaceImpl(space, permissionCtx(), userId);
   }
 
   function canCreatePageInSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
-    if (!canViewSpace(space, userId)) return false;
-    if (isPersonalSpace(space)) return space.ownerId === userId;
-    return space.canEdit ?? isPlatformAdmin.value;
+    return canCreatePageInSpaceImpl(space, permissionCtx(), userId);
   }
 
   function canManageSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
-    if (isPersonalSpace(space)) return space.ownerId === userId;
-    return space.canManage ?? isPlatformAdmin.value;
+    return canManageSpaceImpl(space, permissionCtx(), userId);
   }
 
   function canDeleteSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
-    if (isPersonalSpace(space) && !space.parentId) return false;
-    return canManageSpace(space, userId);
+    return canDeleteSpaceImpl(space, permissionCtx(), userId);
   }
 
   function wikiCanViewSpace(space: WikiSpace, userId = currentUser.value.id) {
-    return canViewSpace(space, userId);
+    return canViewSpaceImpl(space, permissionCtx(), userId);
   }
 
   function canViewSpace(space: WikiSpace, userId = currentUser.value.id): boolean {
-    if (isPersonalSpace(space)) return space.ownerId === userId;
-    if (isPlatformAdmin.value) return true;
-    if (space.visibility === 'public') return true;
-    if (userId === currentUser.value.id && spaces.value.some((item) => item.id === space.id)) return true;
-    if (space.visibility === 'private') return space.allowedUserIds.includes(userId);
-    if (space.visibility === 'restricted') return space.allowedUserIds.includes(userId);
-    return false;
+    return canViewSpaceImpl(space, permissionCtx(), userId);
   }
 
   function canViewPage(page: WikiPage, userId = currentUser.value.id): boolean {
-    const space = getSpace(page.spaceId);
-    if (space && isPersonalSpace(space) && space.ownerId !== userId) return false;
-    if (!space || !canViewSpace(space, userId)) return false;
-    if (isPlatformAdmin.value && space && !isPersonalSpace(space)) return true;
-    if (page.editorId === userId) return true;
-    if (page.visibility === 'public') return true;
-    if (page.visibility === 'private') return page.allowedUserIds.includes(userId);
-    if (page.visibility === 'restricted') {
-      return page.allowedUserIds.includes(userId) || grantedPageIds.value.includes(page.id);
-    }
-    return false;
+    return canViewPageImpl(page, permissionCtx(), userId);
   }
 
   function canEditPage(page: WikiPage, userId = currentUser.value.id): boolean {
-    const space = getSpace(page.spaceId);
-    if (!space || !canViewSpace(space, userId)) return false;
-    if (page.editorId === userId) return true;
-    if (page.editorUserIds?.includes(userId)) return true;
-    if (isPlatformAdmin.value) return true;
-    if (space.canEdit) return true;
-    return false;
+    return canEditPageImpl(page, permissionCtx(), userId);
   }
 
   function canDeletePage(page: WikiPage, userId = currentUser.value.id): boolean {
-    const space = getSpace(page.spaceId);
-    if (space && isPersonalSpace(space) && space.ownerId !== userId) return false;
-    if (isPlatformAdmin.value) return true;
-    if (!space || !canViewSpace(space, userId)) return false;
-    return page.editorId === userId;
+    return canDeletePageImpl(page, permissionCtx(), userId);
   }
 
   /** 判断当前用户是否可查看该文档的读者列表（owner / 空间 admin / 平台管理员） */
   function canViewReaders(page: WikiPage, userId = currentUser.value.id): boolean {
-    if (!userId) return false;
-    if (isPlatformAdmin.value) return true;
-    if (page.editorId === userId) return true;
-    const space = getSpace(page.spaceId);
-    if (space?.canManage) return true;
-    if (space?.allowedTeams?.some((team) => team.role === 'editor')) return true;
-    return false;
+    return canViewReadersImpl(page, permissionCtx(), userId);
   }
 
   async function getPageReaders(pageId: string) {
@@ -382,7 +364,7 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function getMyDocuments(userId = currentUser.value.id) {
-    return pages.value
+    return getAllPages()
       .filter((p) => p.editorId === userId)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
@@ -398,87 +380,7 @@ export const useWikiStore = defineStore('wiki', () => {
   }
 
   function getAccessiblePages(userId = currentUser.value.id) {
-    return pages.value.filter((p) => canViewPage(p, userId));
-  }
-
-  function hasPendingRequest(pageId: string) {
-    return pendingRequestPageIds.value.has(pageId);
-  }
-
-  async function requestAccess(
-    pageId: string,
-    options: { type?: AccessRequestType; message?: string } = {}
-  ) {
-    const { request } = await api.requestAccess(pageId, options);
-    upsertAccessRequest(request);
-    if (request.type !== 'edit') pendingRequestPageIds.value.add(pageId);
-    return request;
-  }
-
-  async function remindAccessRequest(requestId: string, approverIds?: string[]) {
-    const { sentTo, request } = await api.remindAccessRequest(requestId, approverIds);
-    upsertAccessRequest(request);
-    return sentTo;
-  }
-
-  async function loadPageApprovers(pageId: string) {
-    const { approvers } = await api.getPageApprovers(pageId);
-    return approvers;
-  }
-
-  function upsertAccessRequest(request: AccessRequest) {
-    const idx = myAccessRequests.value.findIndex((r) => r.id === request.id);
-    if (idx >= 0) myAccessRequests.value[idx] = request;
-    else myAccessRequests.value.unshift(request);
-  }
-
-  async function loadMyAccessRequests() {
-    try {
-      const { requests } = await api.getMyAccessRequests();
-      myAccessRequests.value = requests;
-      pendingRequestPageIds.value = new Set(
-        requests
-          .filter((r) => r.status === 'pending' && r.type !== 'edit')
-          .map((r) => r.pageId)
-      );
-    } catch {
-      myAccessRequests.value = [];
-    }
-  }
-
-  async function loadPendingApprovals() {
-    try {
-      const { requests } = await api.getPendingApprovals();
-      pendingApprovals.value = requests;
-    } catch {
-      pendingApprovals.value = [];
-    }
-  }
-
-  async function approveAccessRequest(requestId: string) {
-    const { request } = await api.approveAccessRequest(requestId);
-    upsertAccessRequest(request);
-    pendingApprovals.value = pendingApprovals.value.filter((r) => r.id !== requestId);
-    return request;
-  }
-
-  async function rejectAccessRequest(requestId: string) {
-    const { request } = await api.rejectAccessRequest(requestId);
-    upsertAccessRequest(request);
-    pendingApprovals.value = pendingApprovals.value.filter((r) => r.id !== requestId);
-    return request;
-  }
-
-  function getAccessRequestForPage(pageId: string) {
-    return myAccessRequests.value.find(
-      (r) => r.pageId === pageId && r.status === 'pending' && r.type !== 'edit'
-    );
-  }
-
-  function getEditRequestForPage(pageId: string) {
-    return myAccessRequests.value.find(
-      (r) => r.pageId === pageId && r.type === 'edit' && r.status === 'pending'
-    );
+    return getAllPages().filter((p) => canViewPage(p, userId));
   }
 
   async function recordPageView(pageId: string) {
@@ -487,14 +389,10 @@ export const useWikiStore = defineStore('wiki', () => {
     try {
       const { viewCount } = await api.recordView(pageId);
       page.viewCount = viewCount;
-      await refreshRecentRead();
+      await recentReadStore.refreshRecentRead();
     } catch {
       /* ignore */
     }
-  }
-
-  function getRecentRead(limit = 10) {
-    return recentReadCache.value.slice(0, limit);
   }
 
   const hotPages = computed(() =>
@@ -502,9 +400,7 @@ export const useWikiStore = defineStore('wiki', () => {
   );
 
   function upsertPage(page: WikiPage) {
-    const idx = pages.value.findIndex((p) => p.id === page.id);
-    if (idx >= 0) pages.value[idx] = page;
-    else pages.value.push(page);
+    pages.value.set(page.id, page);
     if (page.content) {
       void import('@/services/page-content-cache').then(({ putCachedPageContent }) =>
         putCachedPageContent({
@@ -734,27 +630,16 @@ export const useWikiStore = defineStore('wiki', () => {
     allowedUserIds: string[],
     baseRevNo: number
   ) {
-    const result = await api.saveWikiPage(pageId, {
-      baseRevNo,
-      draftContent: content,
-      title,
-      visibility,
-      allowedUserIds,
-    });
-    if (result.conflict) {
+    const r = await collabStore.publishPage(pageId, title, content, visibility, allowedUserIds, baseRevNo);
+    if (r.conflict) {
       return {
         conflict: true as const,
-        mergedDraft: result.data!.mergedDraft,
-        conflictList: result.data!.conflictList,
+        mergedDraft: r.mergedDraft,
+        conflictList: r.conflictList,
       };
     }
-    if (result.page) upsertPage(result.page);
-    return { conflict: false as const, newRevNo: result.newRevNo! };
-  }
-
-  async function loadWikiEditInfo(pageId: string) {
-    const { data } = await api.getWikiPageEditInfo(pageId);
-    return data;
+    if (r.page) upsertPage(r.page);
+    return { conflict: false as const, newRevNo: r.newRevNo };
   }
 
   async function saveWikiPageCollab(
@@ -769,29 +654,16 @@ export const useWikiStore = defineStore('wiki', () => {
       editorMode?: EditorMode;
     }
   ) {
-    const result = await api.saveWikiPage(pageId, {
-      baseRevNo,
-      draftContent,
-      title: meta?.title,
-      visibility: meta?.visibility,
-      allowedUserIds: meta?.allowedUserIds,
-      editorUserIds: meta?.editorUserIds,
-      editorMode: meta?.editorMode,
-    });
-    if (result.conflict) {
+    const r = await collabStore.saveWikiPageCollab(pageId, baseRevNo, draftContent, meta);
+    if (r.conflict) {
       return {
         conflict: true as const,
-        mergedDraft: result.data!.mergedDraft,
-        conflictList: result.data!.conflictList,
+        mergedDraft: r.mergedDraft,
+        conflictList: r.conflictList,
       };
     }
-    if (result.page) upsertPage(result.page);
-    return { conflict: false as const, newRevNo: result.newRevNo! };
-  }
-
-  async function getWikiConflictDraft(pageId: string) {
-    const { data } = await api.getWikiConflictDraft(pageId);
-    return data;
+    if (r.page) upsertPage(r.page);
+    return { conflict: false as const, newRevNo: r.newRevNo };
   }
 
   async function resolveWikiConflict(
@@ -799,29 +671,9 @@ export const useWikiStore = defineStore('wiki', () => {
     finalContent: string,
     meta?: { title?: string; visibility?: PageVisibility; allowedUserIds?: string[] }
   ) {
-    const { page, newRevNo } = await api.resolveWikiConflict(pageId, {
-      finalContent,
-      title: meta?.title,
-      visibility: meta?.visibility,
-      allowedUserIds: meta?.allowedUserIds,
-    });
+    const { page, newRevNo } = await collabStore.resolveWikiConflict(pageId, finalContent, meta);
     upsertPage(page);
     return newRevNo;
-  }
-
-  async function saveDraft(
-    pageId: string,
-    title: string,
-    content: string,
-    visibility: PageVisibility,
-    allowedUserIds: string[]
-  ) {
-    return api.saveDraft(pageId, { title, content, visibility, allowedUserIds });
-  }
-
-  async function loadDraft(pageId: string) {
-    const { draft } = await api.getDraft(pageId);
-    return draft;
   }
 
   async function createSpace(name: string, description = '', parentId?: string | null) {
@@ -846,7 +698,9 @@ export const useWikiStore = defineStore('wiki', () => {
     const space = getSpace(spaceId);
     await api.deleteSpace(spaceId);
     spaces.value = spaces.value.filter((s) => s.id !== spaceId);
-    pages.value = pages.value.filter((p) => p.spaceId !== spaceId);
+    for (const p of getAllPages()) {
+      if (p.spaceId === spaceId) pages.value.delete(p.id);
+    }
     if (space?.parentId) {
       const key = catalogKey(space.parentId, null);
       const next = new Set(catalogLoaded.value);
@@ -893,7 +747,7 @@ export const useWikiStore = defineStore('wiki', () => {
       content,
       editorMode,
     });
-    pages.value.push(page);
+    pages.value.set(page.id, page);
     return page.id;
   }
 
@@ -911,19 +765,23 @@ export const useWikiStore = defineStore('wiki', () => {
       await api.deletePage(pageId);
     }
     const removeIds = new Set<string>();
-    function collect(id: string) {
-      removeIds.add(id);
-      pages.value.filter((p) => p.parentId === id).forEach((p) => collect(p.id));
+    const allPages = getAllPages();
+    const stack = [pageId];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      if (removeIds.has(cur)) continue;
+      removeIds.add(cur);
+      for (const p of allPages) {
+        if (p.parentId === cur) stack.push(p.id);
+      }
     }
-    collect(pageId);
-    pages.value = pages.value.filter((p) => !removeIds.has(p.id));
+    for (const id of removeIds) pages.value.delete(id);
   }
 
   /** 本地移除一批页面（如 CodeWiki 删除后同步侧栏） */
   function removePagesLocal(pageIds: string[]) {
     if (!pageIds.length) return;
-    const removeIds = new Set(pageIds);
-    pages.value = pages.value.filter((p) => !removeIds.has(p.id));
+    for (const id of pageIds) pages.value.delete(id);
   }
 
   async function publishPageToSpace(
@@ -960,9 +818,9 @@ export const useWikiStore = defineStore('wiki', () => {
     pages,
     currentUser,
     isPlatformAdmin,
-    accessRequests: myAccessRequests,
-    myAccessRequests,
-    pendingApprovals,
+    accessRequests: accessRequestStore.myAccessRequests,
+    myAccessRequests: accessRequestStore.myAccessRequests,
+    pendingApprovals: accessRequestStore.pendingApprovals,
     allUsers,
     hotPages,
     grantedPageIds,
@@ -980,6 +838,7 @@ export const useWikiStore = defineStore('wiki', () => {
     getPagesBySpaceRecursive,
     countViewablePagesBySpaceRecursive,
     getPage,
+    getAllPages,
     ensurePage,
     loadPageContent,
     prefetchPageContent,
@@ -1010,25 +869,25 @@ export const useWikiStore = defineStore('wiki', () => {
     })),
     getMyDocuments,
     getAccessiblePages,
-    hasPendingRequest,
-    requestAccess,
-    remindAccessRequest,
-    loadPageApprovers,
-    loadMyAccessRequests,
-    loadPendingApprovals,
-    approveAccessRequest,
-    rejectAccessRequest,
-    getAccessRequestForPage,
-    getEditRequestForPage,
+    hasPendingRequest: accessRequestStore.hasPendingRequest,
+    requestAccess: accessRequestStore.requestAccess,
+    remindAccessRequest: accessRequestStore.remindAccessRequest,
+    loadPageApprovers: accessRequestStore.loadPageApprovers,
+    loadMyAccessRequests: accessRequestStore.loadMyAccessRequests,
+    loadPendingApprovals: accessRequestStore.loadPendingApprovals,
+    approveAccessRequest: accessRequestStore.approveAccessRequest,
+    rejectAccessRequest: accessRequestStore.rejectAccessRequest,
+    getAccessRequestForPage: accessRequestStore.getAccessRequestForPage,
+    getEditRequestForPage: accessRequestStore.getEditRequestForPage,
     recordPageView,
-    getRecentRead,
+    getRecentRead: recentReadStore.getRecentRead,
     updatePage,
     publishPage,
-    saveDraft,
-    loadDraft,
-    loadWikiEditInfo,
+    saveDraft: collabStore.saveDraft,
+    loadDraft: collabStore.loadDraft,
+    loadWikiEditInfo: collabStore.loadWikiEditInfo,
     saveWikiPageCollab,
-    getWikiConflictDraft,
+    getWikiConflictDraft: collabStore.getWikiConflictDraft,
     resolveWikiConflict,
     createPage,
     createSpace,
@@ -1041,6 +900,6 @@ export const useWikiStore = defineStore('wiki', () => {
     searchPages,
     visibilityLabel,
     loadUsers,
-    refreshRecentRead,
+    refreshRecentRead: recentReadStore.refreshRecentRead,
   };
 });

@@ -1,4 +1,4 @@
-import { db } from '../db/init.js';
+import { db, isVec0Available } from '../db/init.js';
 import {
   canViewPage,
   getGrantedPageIds,
@@ -11,6 +11,7 @@ import {
   cosineSimilarity,
   getPageMapForIds,
   loadChunksForPages,
+  searchChunksKnn,
 } from './rag-index.js';
 import { isRagVectorConfigured } from './rag-settings.js';
 import { createEmbeddings, rerankDocuments } from './siliconflow.js';
@@ -388,11 +389,20 @@ async function retrieveWithVectors(
 
   const [queryVector] = await createEmbeddings([query]);
 
-  // 1) 向量召回
-  const vectorRanked = chunks
-    .map((chunk, i) => ({ i, score: cosineSimilarity(queryVector!, chunk.embedding) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, VECTOR_TOP_K);
+  // 1) 向量召回：优先 sqlite-vec KNN，回退余弦全量
+  let vectorRanked: { i: number; score: number }[];
+  if (isVec0Available()) {
+    const knnIds = searchChunksKnn(pageIds, queryVector!, VECTOR_TOP_K);
+    const indexById = new Map(chunks.map((c, i) => [c.id, i]));
+    vectorRanked = knnIds
+      .map((id, rank) => ({ i: indexById.get(id) ?? -1, score: 1 / (rank + 1) }))
+      .filter((r) => r.i >= 0);
+  } else {
+    vectorRanked = chunks
+      .map((chunk, i) => ({ i, score: cosineSimilarity(queryVector!, chunk.embedding) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, VECTOR_TOP_K);
+  }
 
   // 2) 关键词召回（BM25）
   const tokens = tokenize(query);

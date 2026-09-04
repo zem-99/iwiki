@@ -225,7 +225,7 @@ const pickerPages = computed(() => {
   const q = pickerQuery.value.trim().toLowerCase();
   let pages = effectiveSpaceId.value
     ? wiki.getPagesBySpaceRecursive(effectiveSpaceId.value).filter((p) => wiki.canViewPage(p))
-    : wiki.pages.filter((p) => wiki.canViewPage(p));
+    : wiki.getAllPages().filter((p) => wiki.canViewPage(p));
   if (q) {
     pages = pages.filter((p) => p.title.toLowerCase().includes(q));
   }
