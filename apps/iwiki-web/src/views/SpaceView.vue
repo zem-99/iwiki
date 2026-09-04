@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 import ResourceNotFound from '@/components/ResourceNotFound.vue';
@@ -29,7 +29,7 @@ const rootPages = computed(() => rootPagesAll.value);
 
 const hasEntries = computed(() => childSpacesAll.value.length > 0 || rootPagesAll.value.length > 0);
 
-onMounted(async () => {
+async function loadSpace() {
   loading.value = true;
   notFound.value = false;
   try {
@@ -40,7 +40,9 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
-});
+}
+
+watch(spaceId, loadSpace, { immediate: true });
 
 function goSpaces() {
   router.push({ name: 'spaces' });
@@ -48,6 +50,10 @@ function goSpaces() {
 
 function openSpace(id: string) {
   router.push({ name: 'space', params: { spaceId: id } });
+}
+
+function openSpaceCatalog(id: string) {
+  router.push({ name: 'space-catalog', params: { spaceId: id } });
 }
 
 function openPage(pageSpaceId: string, pageId: string) {
@@ -115,15 +121,31 @@ async function createPage() {
       <section v-if="childSpaces.length" class="space-view__section">
         <h2 class="space-view__section-title">子空间</h2>
         <ul class="space-view__list">
-          <li v-for="child in childSpaces" :key="child.id">
-            <button type="button" class="space-view__item space-view__item--space" @click="openSpace(child.id)">
+          <li v-for="child in childSpaces" :key="child.id" class="space-view__space-card">
+            <button
+              type="button"
+              class="space-view__space-main"
+              :aria-label="`进入子空间 ${child.name}`"
+              @click="openSpace(child.id)"
+            >
               <span class="space-view__item-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                   <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
                 </svg>
               </span>
-              <span class="space-view__item-label">{{ child.name }}</span>
-              <span class="space-view__item-arrow" aria-hidden="true">→</span>
+              <span class="space-view__space-copy">
+                <span class="space-view__item-label">{{ child.name }}</span>
+                <span class="space-view__space-desc">{{ child.description || '浏览该子空间的文档' }}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="space-view__focus-button"
+              :aria-label="`以 ${child.name} 为根独立浏览`"
+              @click="openSpaceCatalog(child.id)"
+            >
+              独立浏览
+              <span aria-hidden="true">↗</span>
             </button>
           </li>
         </ul>
@@ -248,6 +270,71 @@ async function createPage() {
   border-color: #99f6e4;
   background: #f0fdfa;
 }
+.space-view__space-card {
+  display: flex;
+  align-items: stretch;
+  gap: 0.75rem;
+  padding: 0.8rem 0.85rem;
+  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border-radius: 12px;
+  background: #fff;
+  transition: border-color var(--iwiki-duration) var(--iwiki-ease),
+              box-shadow var(--iwiki-duration) var(--iwiki-ease),
+              transform var(--iwiki-duration) var(--iwiki-ease);
+}
+.space-view__space-card:hover {
+  border-color: var(--iwiki-primary-border, #99f6e4);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  transform: translateY(-1px);
+}
+.space-view__space-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.space-view__space-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.space-view__space-desc {
+  overflow: hidden;
+  color: var(--iwiki-muted-fg, #64748b);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.space-view__focus-button {
+  align-self: center;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--iwiki-primary-border, #99f6e4);
+  border-radius: 8px;
+  background: var(--iwiki-primary-soft, #f0fdfa);
+  color: var(--iwiki-primary, #0f766e);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              color var(--iwiki-duration) var(--iwiki-ease);
+}
+.space-view__focus-button:hover {
+  background: var(--iwiki-primary, #0f766e);
+  color: #fff;
+}
 .space-view__item-icon {
   flex-shrink: 0;
   color: #64748b;
@@ -288,5 +375,16 @@ async function createPage() {
   display: grid;
   place-items: center;
   color: var(--iwiki-muted-fg);
+}
+@media (max-width: 520px) {
+  .space-view__space-card {
+    align-items: center;
+  }
+  .space-view__space-desc {
+    display: none;
+  }
+  .space-view__focus-button {
+    padding-inline: 0.55rem;
+  }
 }
 </style>

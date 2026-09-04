@@ -224,6 +224,8 @@ router.post('/', authMiddleware, (req, res) => {
   let effectiveAllowedTeams = allowedTeams;
   let parent_id: string | null = parentId?.trim() || null;
   let teamId = requestedTeamId?.trim() || getDefaultTeamId();
+  let ownerId: string | null = null;
+  let isPersonal = 0;
 
   if (parent_id) {
     const parentRow = getSpaceRow(parent_id);
@@ -241,6 +243,13 @@ router.post('/', authMiddleware, (req, res) => {
       parent.visibility === 'public' ? [] : withCreatorAllowed(userId, parent.allowedUserIds);
     effectiveAllowedTeams = parent.allowedTeams ?? [];
     teamId = parent.teamId;
+    if (parent.isPersonal) {
+      ownerId = parent.ownerId ?? userId;
+      isPersonal = 1;
+      effectiveVisibility = 'private';
+      effectiveAllowed = withCreatorAllowed(userId, parent.allowedUserIds);
+      effectiveAllowedTeams = [];
+    }
   } else if (!isPlatformAdmin(userId)) {
     const teamRole = requestedTeamId ? getTeamMemberRole(teamId, userId) : undefined;
     if (teamRole !== 'owner' && teamRole !== 'admin') {
@@ -256,9 +265,20 @@ router.post('/', authMiddleware, (req, res) => {
   const id = `space-${nanoid(8)}`;
   const now = new Date().toISOString().slice(0, 10);
   db.prepare(
-    `INSERT INTO spaces (id, team_id, name, description, visibility, updated_at, parent_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, teamId, name.trim(), description?.trim() ?? '', effectiveVisibility, now, parent_id);
+    `INSERT INTO spaces
+       (id, team_id, name, description, visibility, updated_at, parent_id, owner_id, is_personal)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    teamId,
+    name.trim(),
+    description?.trim() ?? '',
+    effectiveVisibility,
+    now,
+    parent_id,
+    ownerId,
+    isPersonal
+  );
 
   const allowed =
     effectiveVisibility === 'public'
