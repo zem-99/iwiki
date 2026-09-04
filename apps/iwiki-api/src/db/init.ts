@@ -536,10 +536,12 @@ export function resetDatabase() {
     'page_allowed_users',
     'pages',
     'space_allowed_users',
+    'space_allowed_teams',
     'spaces',
     'user_posts',
     'platform_admins',
     'platform_settings',
+    'team_members',
     'teams',
     'users',
   ];
