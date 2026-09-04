@@ -360,7 +360,6 @@ function onRootContextMenu(e: MouseEvent) {
 
         <template v-if="sharedTreeNodes.length">
           <p v-if="personalTreeNodes.length" class="wiki-tree__group-label">共享空间</p>
-          <p v-else-if="focusSpaceId" class="wiki-tree__group-label">{{ wiki.getSpace(focusSpaceId)?.name || '空间' }}</p>
           <WikiTreeBranch
             :nodes="sharedTreeNodes"
             :expanded="expanded"
