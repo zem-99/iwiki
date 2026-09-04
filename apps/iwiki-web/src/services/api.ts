@@ -541,7 +541,7 @@ export const api = {
     );
   },
 
-  /** 上传图片到后端 upload 目录，返回可写入 Markdown 的 URL */
+  /** 经后端上传图片，返回可写入 Markdown 的本地或图床 URL */
   async uploadImage(file: File): Promise<{ url: string; filename: string; alt: string }> {
     const { prepareImageUpload } = await import('@/utils/compress-image');
     const payload = await prepareImageUpload(file);
@@ -578,10 +578,10 @@ export const api = {
           (res.status === 413 ? '图片过大，请换一张更小的图或截图后再试' : `上传失败 (${res.status})`)
       );
     }
-    // 开发代理 / 生产 VITE_API_BASE 统一成可访问地址
+    // 图床返回完整 URL；本地存储返回 /api/...，后者再按当前 API 根地址补全。
     const path = data.url.startsWith('/api/') ? data.url.slice(4) : data.url;
     return {
-      url: apiUrl(path),
+      url: /^https?:\/\//i.test(path) ? path : apiUrl(path),
       filename: data.filename ?? '',
       alt: (() => {
           const raw = data.alt ?? (file.name.replace(/\.[^.]+$/, '') || 'image');

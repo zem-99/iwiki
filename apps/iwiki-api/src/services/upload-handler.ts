@@ -5,7 +5,13 @@ import {
   normalizeFileExt, 
   uploadFilePath 
 } from './upload-store.js';
-import { validateFileUpload, isFileSizeExceeded, formatFileSize } from './upload-validation.js';
+import {
+  validateFileUpload,
+  validateImageUpload,
+  isFileSizeExceeded,
+  formatFileSize,
+} from './upload-validation.js';
+import { uploadToImageBed } from './image-bed.js';
 
 const MAX_BYTES = 50 * 1024 * 1024; // 50MB
 
@@ -122,11 +128,11 @@ export async function handleImageUpload(
   }
 
   // 验证文件类型
-  const validation = validateFileUpload(filename, mimeType);
+  const validation = validateImageUpload(filename, mimeType);
   if (!validation.isValid) {
     return {
       success: false,
-      error: '仅支持 png / jpg / gif / webp / svg'
+      error: validation.error
     };
   }
 
@@ -143,11 +149,30 @@ export async function handleImageUpload(
   if (!ext) {
     return {
       success: false,
-      error: '仅支持 png / jpg / gif / webp / svg'
+      error: '仅支持 png / jpg / gif / webp / bmp / svg'
     };
   }
 
-  // 生成文件名并保存
+  // 生产环境可由后端代传图床，避免将图床 Token 暴露给浏览器。
+  if ((process.env.IMAGE_UPLOAD_PROVIDER || 'local').toLowerCase() === 'image-bed') {
+    try {
+      const uploaded = await uploadToImageBed(buffer, decodedName, mimeType);
+      return {
+        success: true,
+        data: {
+          ...uploaded,
+          alt: decodedName.replace(/\.[^.]+$/, '') || 'image'
+        }
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : '图床上传失败'
+      };
+    }
+  }
+
+  // 本地开发默认仍保存到 upload 目录。
   const uploadFilename = makeUploadFilename(ext);
   const filePath = uploadFilePath(uploadFilename);
   

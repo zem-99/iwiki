@@ -46,6 +46,7 @@ server {
     }
 
     location / {
+        add_header Content-Security-Policy "img-src 'self' data: blob: https://image.ssemarket.cn https://i.imgs.ovh" always;
         add_header Cache-Control "no-cache, no-store, must-revalidate";
         add_header Pragma "no-cache";
         add_header Expires "0";
