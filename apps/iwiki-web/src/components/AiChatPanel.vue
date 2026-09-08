@@ -221,16 +221,39 @@ const mountOptions = computed(() => {
   return opts;
 });
 
-const pickerPages = computed(() => {
-  const q = pickerQuery.value.trim().toLowerCase();
-  let pages = effectiveSpaceId.value
-    ? wiki.getPagesBySpaceRecursive(effectiveSpaceId.value).filter((p) => wiki.canViewPage(p))
-    : wiki.getAllPages().filter((p) => wiki.canViewPage(p));
-  if (q) {
-    pages = pages.filter((p) => p.title.toLowerCase().includes(q));
+/** 文档选择器：服务端搜索，只取当前需要的一页，不依赖整树 */
+const pickerResults = ref<
+  { id: string; spaceId: string; title: string; updatedAt: string; spaceName: string }[]
+>([]);
+const pickerLoading = ref(false);
+let pickerTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function searchPickerPages() {
+  pickerLoading.value = true;
+  try {
+    const { pages } = await api.searchPickerPages({
+      q: pickerQuery.value,
+      spaceId: effectiveSpaceId.value,
+      limit: 40,
+    });
+    pickerResults.value = pages;
+  } catch {
+    pickerResults.value = [];
+  } finally {
+    pickerLoading.value = false;
   }
-  return pages.slice(0, 80);
+}
+
+watch(pickerQuery, () => {
+  if (pickerTimer) clearTimeout(pickerTimer);
+  pickerTimer = setTimeout(() => void searchPickerPages(), 220);
 });
+
+watch(pickerOpen, (open) => {
+  if (open) void searchPickerPages();
+});
+
+const pickerPages = computed(() => pickerResults.value);
 
 const mountedPageChips = computed(() => {
   const ids = currentMount.value.pageIds ?? [];
@@ -925,9 +948,11 @@ onUnmounted(() => {
             @click="togglePickerPage(p.id)"
           >
             <span>{{ p.title }}</span>
+            <span class="ai-panel__picker-space">{{ 'spaceName' in p ? p.spaceName : '' }}</span>
             <span class="ai-panel__picker-check">{{ isPageMounted(p.id) ? '✓' : '+' }}</span>
           </button>
-          <p v-if="!pickerPages.length" class="ai-panel__picker-empty">没有可挂载的文档</p>
+          <p v-if="pickerLoading" class="ai-panel__picker-empty">搜索中…</p>
+          <p v-else-if="!pickerPages.length" class="ai-panel__picker-empty">没有可挂载的文档</p>
         </div>
         <div v-if="mountedPageChips.length" class="ai-panel__chips">
           <button
@@ -1560,6 +1585,15 @@ onUnmounted(() => {
   font-size: 0.75rem;
   color: var(--iwiki-fg);
   cursor: pointer;
+}
+.ai-panel__picker-space {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
 }
 .ai-panel__picker-item:hover { background: var(--iwiki-muted); }
 .ai-panel__picker-item--on {

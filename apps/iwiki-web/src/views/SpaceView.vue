@@ -19,13 +19,32 @@ const childSpacesAll = computed(() =>
 
 const rootPagesAll = computed(() =>
   wiki
-    .getPagesBySpace(spaceId.value)
-    .filter((p) => !p.parentId && wiki.canViewPage(p))
+    .getChildPages(spaceId.value, null)
+    .slice()
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
 );
 
+/** 文档分页：空间文档多时不再一次性罗列 */
+const page = ref(1);
+const PAGE_SIZE = 12;
+const rootPages = computed(() =>
+  rootPagesAll.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE)
+);
+
 const childSpaces = computed(() => childSpacesAll.value);
-const rootPages = computed(() => rootPagesAll.value);
+
+const totalPages = computed(() => wiki.catalogTotalOf(spaceId.value, null));
+const hasMore = computed(() => wiki.catalogHasMoreEntries(spaceId.value, null));
+const loadingMore = ref(false);
+
+async function loadMore() {
+  loadingMore.value = true;
+  try {
+    await wiki.loadMoreSpaceCatalog(spaceId.value, null);
+  } finally {
+    loadingMore.value = false;
+  }
+}
 
 const hasEntries = computed(() => childSpacesAll.value.length > 0 || rootPagesAll.value.length > 0);
 
@@ -33,8 +52,8 @@ async function loadSpace() {
   loading.value = true;
   notFound.value = false;
   try {
-    const ok = await wiki.loadSpaceTree(spaceId.value);
-    if (!ok || !wiki.getSpace(spaceId.value)) {
+    await wiki.ensureCatalog(spaceId.value, null);
+    if (!wiki.getSpace(spaceId.value)) {
       notFound.value = true;
     }
   } finally {
@@ -152,7 +171,12 @@ async function createPage() {
       </section>
 
       <section v-if="rootPages.length" class="space-view__section">
-        <h2 class="space-view__section-title">文档</h2>
+        <div class="space-view__section-head">
+          <h2 class="space-view__section-title">文档</h2>
+          <span class="space-view__section-count">
+            {{ rootPagesAll.length }}<template v-if="totalPages > rootPagesAll.length"> / {{ totalPages }}</template> 篇
+          </span>
+        </div>
         <ul class="space-view__list">
           <li v-for="p in rootPages" :key="p.id">
             <button
@@ -172,6 +196,23 @@ async function createPage() {
             </button>
           </li>
         </ul>
+        <div v-if="rootPagesAll.length > PAGE_SIZE" class="space-view__pager">
+          <SlPagination
+            :page="page"
+            :page-size="PAGE_SIZE"
+            :total="rootPagesAll.length"
+            @update:page="(p: number) => (page = p)"
+          />
+        </div>
+        <button
+          v-else-if="hasMore"
+          type="button"
+          class="space-view__more"
+          :disabled="loadingMore"
+          @click="loadMore"
+        >
+          {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
       </section>
 
       <div v-if="!loading && !hasEntries" class="space-view__empty">
@@ -245,6 +286,34 @@ async function createPage() {
   color: var(--iwiki-muted-fg);
   letter-spacing: 0.02em;
 }
+.space-view__section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.space-view__section-head .space-view__section-title { margin-bottom: 0.65rem; }
+.space-view__section-count {
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
+}
+.space-view__pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
+}
+.space-view__more {
+  margin-top: 0.75rem;
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
+}
+.space-view__more:hover:not(:disabled) { background: var(--iwiki-muted); }
+.space-view__more:disabled { opacity: 0.6; cursor: default; }
 .space-view__list {
   list-style: none;
   margin: 0;

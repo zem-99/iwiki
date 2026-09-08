@@ -52,15 +52,55 @@ const editorsSummary = computed(() =>
   formatPageEditorsSummary(pageEditors.value, wiki.allUsers.length || undefined)
 );
 
-/** 当前页的直接子文档（可读） */
+/** 当前页的直接子文档（已加载部分，可能需按需补拉） */
 const childPages = computed(() => {
   const p = page.value;
   if (!p) return [];
-  return wiki
-    .getPagesBySpace(p.spaceId)
-    .filter((c) => c.parentId === p.id && wiki.canViewPage(c))
-    .sort((a, b) => a.title.localeCompare(b.title, 'zh'));
+  return wiki.getChildPages(p.spaceId, p.id);
 });
+
+/** 子文档总数（该层目录的服务端统计值） */
+const childTotal = computed(() => {
+  const p = page.value;
+  if (!p) return childPages.value.length;
+  return wiki.catalogTotalOf(p.spaceId, p.id);
+});
+
+const hasMoreChildren = computed(() => {
+  const p = page.value;
+  if (!p) return false;
+  return wiki.catalogHasMoreEntries(p.spaceId, p.id);
+});
+
+const loadingChildren = ref(false);
+
+async function ensureChildren() {
+  const p = page.value;
+  if (!p || wiki.isCatalogLoaded(p.spaceId, p.id)) return;
+  loadingChildren.value = true;
+  try {
+    await wiki.ensureCatalog(p.spaceId, p.id);
+  } finally {
+    loadingChildren.value = false;
+  }
+}
+
+async function loadMoreChildren() {
+  const p = page.value;
+  if (!p) return;
+  loadingChildren.value = true;
+  try {
+    await wiki.loadMoreSpaceCatalog(p.spaceId, p.id);
+  } finally {
+    loadingChildren.value = false;
+  }
+}
+
+watch(
+  () => page.value?.id,
+  () => void ensureChildren(),
+  { immediate: true }
+);
 
 /** 用户未实质撰写：空正文 / 仅标题 / 占位文案 */
 function isUnwrittenContent(content: string, title: string): boolean {
@@ -148,6 +188,10 @@ async function openReadersModal() {
   } finally {
     loadingReaders.value = false;
   }
+}
+
+function openChild(child: { spaceId: string; id: string }) {
+  router.push({ name: 'page', params: { spaceId: child.spaceId, pageId: child.id } });
 }
 
 function onMarkdownNavigate(path: string) {
@@ -245,6 +289,47 @@ function formatReadTime(readAt: string): string {
           <p v-if="resolving && !page.content" class="doc-article__loading">正在加载文档…</p>
           <SlMarkdownView v-else :content="displayContent" @navigate="onMarkdownNavigate" />
         </div>
+
+        <!-- 子文档：飞书式「本页目录」，按需加载、可续拉，不整屏罗列 -->
+        <section
+          v-if="childPages.length || loadingChildren || hasMoreChildren"
+          class="doc-children"
+        >
+          <header class="doc-children__head">
+            <h2 class="doc-children__title">子文档</h2>
+            <span class="doc-children__count">
+              {{ childPages.length }}<template v-if="childTotal > childPages.length"> / {{ childTotal }}</template> 篇
+            </span>
+          </header>
+          <ul v-if="childPages.length" class="doc-children__list">
+            <li v-for="child in childPages" :key="child.id">
+              <button
+                type="button"
+                class="doc-children__item"
+                :title="child.title"
+                @click="openChild(child)"
+              >
+                <span class="doc-children__icon" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <path d="M14 2v6h6" />
+                  </svg>
+                </span>
+                <span class="doc-children__label">{{ child.title }}</span>
+                <span class="doc-children__time">{{ child.updatedAt }}</span>
+              </button>
+            </li>
+          </ul>
+          <button
+            v-if="hasMoreChildren || loadingChildren"
+            type="button"
+            class="doc-children__more"
+            :disabled="loadingChildren"
+            @click="loadMoreChildren"
+          >
+            {{ loadingChildren ? '加载中…' : '加载更多' }}
+          </button>
+        </section>
       </article>
       <SlButton
         v-if="page && canEdit"
@@ -419,6 +504,93 @@ function formatReadTime(readAt: string): string {
 @keyframes doc-spin {
   to { transform: rotate(360deg); }
 }
+/* 子文档区块（飞书式「本页目录」，默认只渲染已加载的一层） */
+.doc-children {
+  margin-top: 3rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--iwiki-border-subtle);
+}
+.doc-children__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.doc-children__title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--iwiki-fg);
+}
+.doc-children__count {
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+}
+.doc-children__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.doc-children__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border: none;
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: var(--iwiki-fg-secondary);
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              color var(--iwiki-duration) var(--iwiki-ease);
+}
+.doc-children__item:hover {
+  background: var(--iwiki-muted);
+  color: var(--iwiki-fg);
+}
+.doc-children__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--iwiki-muted-fg);
+}
+.doc-children__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+}
+.doc-children__time {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--iwiki-muted-fg);
+}
+.doc-children__more {
+  margin-top: 0.5rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              border-color var(--iwiki-duration) var(--iwiki-ease);
+}
+.doc-children__more:hover:not(:disabled) {
+  background: var(--iwiki-muted);
+  border-color: var(--iwiki-border);
+}
+.doc-children__more:disabled { opacity: 0.6; cursor: default; }
+
 .doc-editors-list {
   list-style: none;
   margin: 0;

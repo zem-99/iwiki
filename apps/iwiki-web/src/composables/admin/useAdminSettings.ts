@@ -96,7 +96,7 @@ export function useAdminSettings() {
   const concurrencySaving = ref(false);
 
   const userPage = ref(1);
-  const userPageSize = ref(30);
+  const userPageSize = ref(5);
   const userTotal = ref(0);
   const userQuery = ref('');
   const usersLoading = ref(false);

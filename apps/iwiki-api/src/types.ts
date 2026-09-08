@@ -47,6 +47,8 @@ export interface Space {
   ownerId?: string;
   isPersonal?: boolean;
   parentId?: string | null;
+  /** 当前用户可见的文档数（仅空间列表接口返回，避免前端拉整棵树统计） */
+  pageCount?: number;
 }
 
 export type EditorMode = 'rich' | 'markdown';

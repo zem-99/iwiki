@@ -18,17 +18,30 @@ const childSpaces = computed(() =>
 
 const rootPages = computed(() =>
   wiki
-    .getPagesBySpace(spaceId.value)
-    .filter((p) => !p.parentId && wiki.canViewPage(p))
+    .getChildPages(spaceId.value, null)
+    .slice()
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
 );
+
+const totalPages = computed(() => wiki.catalogTotalOf(spaceId.value, null));
+const hasMore = computed(() => wiki.catalogHasMoreEntries(spaceId.value, null));
+const loadingMore = ref(false);
+
+async function loadMore() {
+  loadingMore.value = true;
+  try {
+    await wiki.loadMoreSpaceCatalog(spaceId.value, null);
+  } finally {
+    loadingMore.value = false;
+  }
+}
 
 async function loadCatalog() {
   loading.value = true;
   error.value = null;
   try {
-    const ok = await wiki.loadSpaceTree(spaceId.value);
-    if (!ok || !wiki.getSpace(spaceId.value)) error.value = '空间不存在或无权访问';
+    await wiki.ensureCatalog(spaceId.value, null);
+    if (!wiki.getSpace(spaceId.value)) error.value = '空间不存在或无权访问';
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载目录失败';
   } finally {
@@ -92,7 +105,12 @@ function openPage(pageSpaceId: string, pageId: string) {
         </section>
 
         <section v-if="rootPages.length" class="space-catalog__section">
-          <h2 class="space-catalog__section-title">文档</h2>
+          <div class="space-catalog__section-head">
+            <h2 class="space-catalog__section-title">文档</h2>
+            <span class="space-catalog__section-count">
+              {{ rootPages.length }}<template v-if="totalPages > rootPages.length"> / {{ totalPages }}</template> 篇
+            </span>
+          </div>
           <ul class="space-catalog__list">
             <li v-for="p in rootPages" :key="p.id">
               <button
@@ -106,6 +124,15 @@ function openPage(pageSpaceId: string, pageId: string) {
               </button>
             </li>
           </ul>
+          <button
+            v-if="hasMore"
+            type="button"
+            class="space-catalog__more"
+            :disabled="loadingMore"
+            @click="loadMore"
+          >
+            {{ loadingMore ? '加载中…' : '加载更多' }}
+          </button>
         </section>
 
         <p v-if="!childSpaces.length && !rootPages.length" class="space-catalog__empty">
@@ -168,6 +195,15 @@ function openPage(pageSpaceId: string, pageId: string) {
   margin: 0 0 0.65rem;
   font-size: 0.75rem;
   font-weight: 650;
+  color: var(--iwiki-muted-fg);
+}
+.space-catalog__section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.space-catalog__section-count {
+  font-size: 0.6875rem;
   color: var(--iwiki-muted-fg);
 }
 .space-catalog__list {
@@ -240,8 +276,18 @@ function openPage(pageSpaceId: string, pageId: string) {
   color: var(--iwiki-muted-fg);
 }
 .space-catalog__more {
-  margin-top: 1rem;
+  margin-top: 0.75rem;
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
 }
+.space-catalog__more:hover:not(:disabled) { background: var(--iwiki-muted); }
+.space-catalog__more:disabled { opacity: 0.6; cursor: default; }
 .space-catalog--missing {
   display: grid;
   place-items: center;

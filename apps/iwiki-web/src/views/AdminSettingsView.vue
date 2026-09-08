@@ -115,25 +115,13 @@ const {
         </ul>
         <p v-else class="iwiki-empty">暂无已登录用户</p>
         <div v-if="userTotal > userPageSize" class="admin-pager">
-          <SlButton
-            size="sm"
-            variant="secondary"
-            :disabled="usersLoading || userPage <= 1"
-            @click="loadRegisteredUsers({ page: userPage - 1 })"
-          >
-            上一页
-          </SlButton>
-          <span class="admin-pager__meta">
-            第 {{ userPage }} / {{ Math.max(1, Math.ceil(userTotal / userPageSize)) }} 页 · 共 {{ userTotal }} 人
-          </span>
-          <SlButton
-            size="sm"
-            variant="secondary"
-            :disabled="usersLoading || userPage * userPageSize >= userTotal"
-            @click="loadRegisteredUsers({ page: userPage + 1 })"
-          >
-            下一页
-          </SlButton>
+          <SlPagination
+            :page="userPage"
+            :page-size="userPageSize"
+            :total="userTotal"
+            :disabled="usersLoading"
+            @update:page="(p: number) => loadRegisteredUsers({ page: p })"
+          />
         </div>
       </section>
 
@@ -974,7 +962,7 @@ const {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  justify-content: flex-end;
   margin-top: 0.85rem;
 }
 .admin-pager__meta {
@@ -1003,6 +991,7 @@ const {
   padding: 0.625rem 0;
   border-bottom: 1px solid var(--iwiki-border-subtle);
 }
+.admin-users__item:last-child { border-bottom: 0; }
 .admin-users__main { min-width: 0; }
 .admin-users__name {
   display: block;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useWikiUiStore } from '@/stores/wiki-ui';
 import AiChatPanel from '@/components/AiChatPanel.vue';
@@ -30,6 +30,13 @@ const spaces = computed(() =>
     ...s,
     pageCount: wiki.countViewablePagesBySpaceRecursive(s.id),
   }))
+);
+
+/** 工作空间分页：默认只展示一页，避免首页被大量空间撑爆 */
+const spacePage = ref(1);
+const SPACE_PAGE_SIZE = 6;
+const pagedSpaces = computed(() =>
+  spaces.value.slice((spacePage.value - 1) * SPACE_PAGE_SIZE, spacePage.value * SPACE_PAGE_SIZE)
 );
 
 const showPrompts = computed(() => !ui.aiInlineFocused);
@@ -119,7 +126,7 @@ function suggestPrompt(text: string) {
           </div>
           <ul class="spaces-page__doc-rows">
             <li
-              v-for="s in spaces"
+              v-for="s in pagedSpaces"
               :key="s.id"
               class="spaces-page__doc-row spaces-page__doc-row--space"
               @click="openSpace(s.id)"
@@ -135,6 +142,14 @@ function suggestPrompt(text: string) {
               <span class="spaces-page__doc-cell spaces-page__doc-cell--time">{{ s.updatedAt }}</span>
             </li>
           </ul>
+        </div>
+        <div v-if="spaces.length > SPACE_PAGE_SIZE" class="spaces-page__pager">
+          <SlPagination
+            :page="spacePage"
+            :page-size="SPACE_PAGE_SIZE"
+            :total="spaces.length"
+            @update:page="(p: number) => (spacePage = p)"
+          />
         </div>
       </section>
 
@@ -342,6 +357,11 @@ function suggestPrompt(text: string) {
   background: var(--iwiki-muted);
   border-radius: var(--iwiki-radius-lg);
   border: 1px dashed var(--iwiki-border);
+}
+.spaces-page__pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
 }
 .spaces-page__modal-label {
   display: block;

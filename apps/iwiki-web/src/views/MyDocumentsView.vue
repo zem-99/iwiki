@@ -14,10 +14,17 @@ const documents = computed(() => {
   const space = personalSpace.value;
   if (!space) return [];
   return wiki
-    .getPagesBySpaceRecursive(space.id)
-    .filter((page) => wiki.canViewPage(page))
+    .getChildPages(space.id, null)
+    .slice()
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 });
+
+/** 个人文档分页：默认只渲染一页，避免文档很多时整屏铺满 */
+const docPage = ref(1);
+const DOC_PAGE_SIZE = 10;
+const pagedDocuments = computed(() =>
+  documents.value.slice((docPage.value - 1) * DOC_PAGE_SIZE, docPage.value * DOC_PAGE_SIZE)
+);
 
 const recentDocuments = computed(() => documents.value.slice(0, 6));
 
@@ -42,7 +49,7 @@ onMounted(async () => {
   if (!space) return;
   loading.value = true;
   try {
-    await wiki.loadSpaceTree(space.id);
+    await wiki.ensureCatalog(space.id, null);
   } finally {
     loading.value = false;
   }
@@ -96,7 +103,7 @@ onMounted(async () => {
 
           <div v-if="documents.length" class="my-docs__list iwiki-surface">
             <button
-              v-for="page in documents"
+              v-for="page in pagedDocuments"
               :key="page.id"
               type="button"
               class="my-docs__row"
@@ -116,6 +123,15 @@ onMounted(async () => {
           <div v-else class="my-docs__empty iwiki-surface">
             <p>你的个人空间还没有文档。</p>
             <SlButton size="sm" @click="createDocument('rich')">创建第一篇文档</SlButton>
+          </div>
+
+          <div v-if="documents.length > DOC_PAGE_SIZE" class="my-docs__pager">
+            <SlPagination
+              :page="docPage"
+              :page-size="DOC_PAGE_SIZE"
+              :total="documents.length"
+              @update:page="(p: number) => (docPage = p)"
+            />
           </div>
         </section>
       </template>
@@ -264,6 +280,11 @@ onMounted(async () => {
   color: var(--iwiki-muted-fg);
 }
 .my-docs__mode { text-align: center; }
+.my-docs__pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
+}
 .my-docs__empty {
   padding: 2rem;
   text-align: center;

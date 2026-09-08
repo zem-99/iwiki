@@ -31,6 +31,27 @@ const page = computed(() => {
   return id ? wiki.getPage(id) : undefined;
 });
 
+/** 祖先链（含当前页），已加载则直接从缓存回溯，避免整树加载 */
+const crumbPages = computed(() => {
+  const id = route.params.pageId as string | undefined;
+  if (!id) return [];
+  const cached = wiki.getPageAncestorsFromCache(id);
+  if (cached) return cached;
+  const p = wiki.getPage(id);
+  return p ? [p] : [];
+});
+
+/** 层级过深时折叠中间项，保留「前 1 + … + 后 2」，与飞书一致 */
+const visibleCrumbs = computed(() => {
+  const list = crumbPages.value;
+  if (list.length <= 3) return list.map((p) => ({ kind: 'page' as const, page: p }));
+  return [
+    { kind: 'page' as const, page: list[0] },
+    { kind: 'ellipsis' as const },
+    ...list.slice(-2).map((p) => ({ kind: 'page' as const, page: p })),
+  ];
+});
+
 function isActive(name: string) {
   return route.name === name;
 }
@@ -62,7 +83,7 @@ function logout() {
         </svg>
       </button>
 
-      <!-- 面包屑：空间 / 文档 -->
+      <!-- 面包屑：文档 / 空间 / … / 当前文档 -->
       <nav v-if="space" class="wiki-header__crumbs" aria-label="位置">
         <IWikiBrand class="wiki-header__crumbs-brand" />
         <span class="wiki-header__crumb-sep">/</span>
@@ -75,9 +96,21 @@ function logout() {
         >
           {{ space.name }}
         </button>
-        <template v-if="page">
+        <template v-for="(crumb, idx) in visibleCrumbs" :key="`${crumb.kind}-${idx}`">
           <span class="wiki-header__crumb-sep">/</span>
-          <span class="wiki-header__crumb wiki-header__crumb--current">{{ page.title }}</span>
+          <span v-if="crumb.kind === 'ellipsis'" class="wiki-header__crumb-ellipsis">…</span>
+          <button
+            v-else-if="crumb.page.id !== page?.id"
+            type="button"
+            class="wiki-header__crumb"
+            :title="crumb.page.title"
+            @click="router.push({ name: 'page', params: { spaceId: crumb.page.spaceId, pageId: crumb.page.id } })"
+          >
+            {{ crumb.page.title }}
+          </button>
+          <span v-else class="wiki-header__crumb wiki-header__crumb--current" :title="crumb.page.title">
+            {{ crumb.page.title }}
+          </span>
         </template>
       </nav>
       <div v-else class="wiki-header__brand-wrap">
@@ -211,6 +244,13 @@ function logout() {
   color: var(--iwiki-muted-fg);
   font-size: 0.75rem;
   line-height: 1;
+}
+.wiki-header__crumb-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.25rem;
+  color: var(--iwiki-muted-fg);
+  font-size: 0.8125rem;
 }
 .wiki-header__spacer { flex: 1; }
 .wiki-header__brand-wrap {

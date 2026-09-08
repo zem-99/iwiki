@@ -5,9 +5,12 @@ export interface BranchNode {
   kind: 'team' | 'space' | 'folder' | 'file' | 'more';
   spaceId?: string;
   pageId?: string;
+  /** more 节点专用：它要续拉的父层（null=空间根层） */
+  parentPageId?: string | null;
   editorId?: string;
   isPersonal?: boolean;
   locked?: boolean;
+  hasChildren?: boolean;
   children?: BranchNode[];
 }
 
@@ -48,7 +51,9 @@ function hasChildren(node: BranchNode) {
 }
 
 function showChevron(node: BranchNode) {
-  return node.kind === 'space' || (node.kind !== 'more' && hasChildren(node));
+  if (node.kind === 'more') return false;
+  // 懒加载：children 尚未拉取时也可能有子级，靠 hasChildren 标记显示箭头
+  return node.kind === 'space' || hasChildren(node) || Boolean(node.hasChildren);
 }
 
 function onRowClick(node: BranchNode) {
@@ -83,7 +88,7 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
           type="button"
           class="tree-branch__main"
           :class="{ 'tree-branch__main--more': node.kind === 'more' }"
-          :title="node.kind === 'more' ? '打开完整目录' : node.label"
+          :title="node.kind === 'more' ? '加载更多' : node.label"
           @click="onRowClick(node)"
         >
           <span v-if="node.kind === 'space'" class="tree-branch__icon" aria-hidden="true">
@@ -285,18 +290,20 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   white-space: nowrap;
 }
 .tree-branch__label--more {
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--iwiki-primary);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--iwiki-muted-fg);
 }
 .tree-branch__main--more:hover .tree-branch__label--more {
-  text-decoration: underline;
+  color: var(--iwiki-primary);
 }
 .tree-branch__icon--more {
-  font-size: 0.7rem;
-  letter-spacing: 0.05em;
-  opacity: 0.85;
-  color: var(--iwiki-primary);
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.18;
 }
 .tree-branch__lock {
   flex-shrink: 0;
