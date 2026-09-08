@@ -77,6 +77,12 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
     aiExpanded.value = false;
   }
 
+  /** 顶部搜索框：聚焦即打开全屏搜索面板（不打断输入） */
+  function focusSearchInput() {
+    searchOpen.value = true;
+    aiExpanded.value = false;
+  }
+
   function closeSearch() {
     searchOpen.value = false;
     searchQuery.value = '';
@@ -137,6 +143,7 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
     sidebarMobileOpen,
     syncRoute,
     openSearch,
+    focusSearchInput,
     closeSearch,
     toggleSearch,
     toggleAi,

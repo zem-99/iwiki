@@ -42,11 +42,8 @@ export function usePageReader() {
         return;
       }
 
-      const spaceOk = await wiki.loadSpaceTree(sid);
-      if (!spaceOk || !wiki.getSpace(sid)) {
-        markNotFound();
-        return;
-      }
+      // 不整树加载：只补齐空间信息与该文档的祖先路径（用于面包屑/目录定位）
+      await wiki.loadPagePath(id);
 
       const p = wiki.getPage(id);
       if (p && wiki.canViewPage(p)) {

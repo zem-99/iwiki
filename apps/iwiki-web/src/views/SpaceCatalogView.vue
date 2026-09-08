@@ -18,17 +18,30 @@ const childSpaces = computed(() =>
 
 const rootPages = computed(() =>
   wiki
-    .getPagesBySpace(spaceId.value)
-    .filter((p) => !p.parentId && wiki.canViewPage(p))
+    .getChildPages(spaceId.value, null)
+    .slice()
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
 );
+
+const totalPages = computed(() => wiki.catalogTotalOf(spaceId.value, null));
+const hasMore = computed(() => wiki.catalogHasMoreEntries(spaceId.value, null));
+const loadingMore = ref(false);
+
+async function loadMore() {
+  loadingMore.value = true;
+  try {
+    await wiki.loadMoreSpaceCatalog(spaceId.value, null);
+  } finally {
+    loadingMore.value = false;
+  }
+}
 
 async function loadCatalog() {
   loading.value = true;
   error.value = null;
   try {
-    const ok = await wiki.loadSpaceTree(spaceId.value);
-    if (!ok || !wiki.getSpace(spaceId.value)) error.value = '空间不存在或无权访问';
+    await wiki.ensureCatalog(spaceId.value, null);
+    if (!wiki.getSpace(spaceId.value)) error.value = '空间不存在或无权访问';
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载目录失败';
   } finally {
@@ -92,7 +105,12 @@ function openPage(pageSpaceId: string, pageId: string) {
         </section>
 
         <section v-if="rootPages.length" class="space-catalog__section">
-          <h2 class="space-catalog__section-title">文档</h2>
+          <div class="space-catalog__section-head">
+            <h2 class="space-catalog__section-title">文档</h2>
+            <span class="space-catalog__section-count">
+              {{ rootPages.length }}<template v-if="totalPages > rootPages.length"> / {{ totalPages }}</template> 篇
+            </span>
+          </div>
           <ul class="space-catalog__list">
             <li v-for="p in rootPages" :key="p.id">
               <button
@@ -106,6 +124,15 @@ function openPage(pageSpaceId: string, pageId: string) {
               </button>
             </li>
           </ul>
+          <button
+            v-if="hasMore"
+            type="button"
+            class="space-catalog__more"
+            :disabled="loadingMore"
+            @click="loadMore"
+          >
+            {{ loadingMore ? '加载中…' : '加载更多' }}
+          </button>
         </section>
 
         <p v-if="!childSpaces.length && !rootPages.length" class="space-catalog__empty">
@@ -123,7 +150,7 @@ function openPage(pageSpaceId: string, pageId: string) {
 .space-catalog {
   min-height: calc(100vh - var(--iwiki-header-h));
   border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg, #f8fafc);
+  background: var(--iwiki-bg);
 }
 .space-catalog__inner {
   max-width: 46rem;
@@ -133,9 +160,9 @@ function openPage(pageSpaceId: string, pageId: string) {
 .space-catalog__header {
   margin-bottom: 1.75rem;
   padding: 1.4rem 1.5rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 14px;
-  background: linear-gradient(135deg, #ffffff 0%, var(--iwiki-primary-soft, #f0fdfa) 100%);
+  background: linear-gradient(135deg, #ffffff 0%, var(--iwiki-primary-soft) 100%);
 }
 .space-catalog__heading {
   display: flex;
@@ -149,7 +176,7 @@ function openPage(pageSpaceId: string, pageId: string) {
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-catalog__title {
   font-size: 1.5rem;
@@ -168,7 +195,16 @@ function openPage(pageSpaceId: string, pageId: string) {
   margin: 0 0 0.65rem;
   font-size: 0.75rem;
   font-weight: 650;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
+}
+.space-catalog__section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.space-catalog__section-count {
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
 }
 .space-catalog__list {
   list-style: none;
@@ -185,7 +221,7 @@ function openPage(pageSpaceId: string, pageId: string) {
   justify-content: space-between;
   gap: 0.65rem;
   padding: 0.7rem 0.85rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 12px;
   background: #fff;
   text-align: left;
@@ -196,8 +232,8 @@ function openPage(pageSpaceId: string, pageId: string) {
               transform var(--iwiki-duration) var(--iwiki-ease);
 }
 .space-catalog__item:hover {
-  border-color: #99f6e4;
-  background: #f0fdfa;
+  border-color: var(--iwiki-primary-border);
+  background: var(--iwiki-primary-soft);
   transform: translateY(-1px);
 }
 .space-catalog__item--space {
@@ -205,7 +241,7 @@ function openPage(pageSpaceId: string, pageId: string) {
 }
 .space-catalog__item-icon {
   flex-shrink: 0;
-  color: var(--iwiki-primary, #0f766e);
+  color: var(--iwiki-primary);
 }
 .space-catalog__item-copy {
   min-width: 0;
@@ -216,14 +252,14 @@ function openPage(pageSpaceId: string, pageId: string) {
 }
 .space-catalog__item-desc {
   overflow: hidden;
-  color: var(--iwiki-muted-fg, #64748b);
+  color: var(--iwiki-muted-fg);
   font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .space-catalog__item-action {
   flex-shrink: 0;
-  color: var(--iwiki-primary, #0f766e);
+  color: var(--iwiki-primary);
   font-size: 0.75rem;
   font-weight: 650;
 }
@@ -240,8 +276,18 @@ function openPage(pageSpaceId: string, pageId: string) {
   color: var(--iwiki-muted-fg);
 }
 .space-catalog__more {
-  margin-top: 1rem;
+  margin-top: 0.75rem;
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
 }
+.space-catalog__more:hover:not(:disabled) { background: var(--iwiki-muted); }
+.space-catalog__more:disabled { opacity: 0.6; cursor: default; }
 .space-catalog--missing {
   display: grid;
   place-items: center;

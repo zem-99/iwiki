@@ -19,13 +19,32 @@ const childSpacesAll = computed(() =>
 
 const rootPagesAll = computed(() =>
   wiki
-    .getPagesBySpace(spaceId.value)
-    .filter((p) => !p.parentId && wiki.canViewPage(p))
+    .getChildPages(spaceId.value, null)
+    .slice()
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
 );
 
+/** 文档分页：空间文档多时不再一次性罗列 */
+const page = ref(1);
+const PAGE_SIZE = 12;
+const rootPages = computed(() =>
+  rootPagesAll.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE)
+);
+
 const childSpaces = computed(() => childSpacesAll.value);
-const rootPages = computed(() => rootPagesAll.value);
+
+const totalPages = computed(() => wiki.catalogTotalOf(spaceId.value, null));
+const hasMore = computed(() => wiki.catalogHasMoreEntries(spaceId.value, null));
+const loadingMore = ref(false);
+
+async function loadMore() {
+  loadingMore.value = true;
+  try {
+    await wiki.loadMoreSpaceCatalog(spaceId.value, null);
+  } finally {
+    loadingMore.value = false;
+  }
+}
 
 const hasEntries = computed(() => childSpacesAll.value.length > 0 || rootPagesAll.value.length > 0);
 
@@ -33,8 +52,8 @@ async function loadSpace() {
   loading.value = true;
   notFound.value = false;
   try {
-    const ok = await wiki.loadSpaceTree(spaceId.value);
-    if (!ok || !wiki.getSpace(spaceId.value)) {
+    await wiki.ensureCatalog(spaceId.value, null);
+    if (!wiki.getSpace(spaceId.value)) {
       notFound.value = true;
     }
   } finally {
@@ -152,7 +171,12 @@ async function createPage() {
       </section>
 
       <section v-if="rootPages.length" class="space-view__section">
-        <h2 class="space-view__section-title">文档</h2>
+        <div class="space-view__section-head">
+          <h2 class="space-view__section-title">文档</h2>
+          <span class="space-view__section-count">
+            {{ rootPagesAll.length }}<template v-if="totalPages > rootPagesAll.length"> / {{ totalPages }}</template> 篇
+          </span>
+        </div>
         <ul class="space-view__list">
           <li v-for="p in rootPages" :key="p.id">
             <button
@@ -172,6 +196,23 @@ async function createPage() {
             </button>
           </li>
         </ul>
+        <div v-if="rootPagesAll.length > PAGE_SIZE" class="space-view__pager">
+          <SlPagination
+            :page="page"
+            :page-size="PAGE_SIZE"
+            :total="rootPagesAll.length"
+            @update:page="(p: number) => (page = p)"
+          />
+        </div>
+        <button
+          v-else-if="hasMore"
+          type="button"
+          class="space-view__more"
+          :disabled="loadingMore"
+          @click="loadMore"
+        >
+          {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
       </section>
 
       <div v-if="!loading && !hasEntries" class="space-view__empty">
@@ -194,7 +235,7 @@ async function createPage() {
 .space-view {
   min-height: calc(100vh - var(--iwiki-header-h));
   border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg, #f8fafc);
+  background: var(--iwiki-bg);
 }
 .space-view__inner {
   max-width: 40rem;
@@ -210,7 +251,7 @@ async function createPage() {
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__title-row {
   display: flex;
@@ -223,10 +264,10 @@ async function createPage() {
   font-weight: 700;
   margin: 0;
   letter-spacing: -0.02em;
-  color: var(--iwiki-fg, #0f172a);
+  color: var(--iwiki-fg);
 }
 .space-view__desc {
-  color: var(--iwiki-muted-fg, #64748b);
+  color: var(--iwiki-muted-fg);
   font-size: 0.875rem;
   margin: 0 0 0.85rem;
   line-height: 1.6;
@@ -242,9 +283,37 @@ async function createPage() {
   margin: 0 0 0.65rem;
   font-size: 0.75rem;
   font-weight: 650;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
   letter-spacing: 0.02em;
 }
+.space-view__section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.space-view__section-head .space-view__section-title { margin-bottom: 0.65rem; }
+.space-view__section-count {
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
+}
+.space-view__pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
+}
+.space-view__more {
+  margin-top: 0.75rem;
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
+}
+.space-view__more:hover:not(:disabled) { background: var(--iwiki-muted); }
+.space-view__more:disabled { opacity: 0.6; cursor: default; }
 .space-view__list {
   list-style: none;
   margin: 0;
@@ -259,7 +328,7 @@ async function createPage() {
   align-items: center;
   gap: 0.65rem;
   padding: 0.7rem 0.85rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 10px;
   background: #fff;
   text-align: left;
@@ -267,15 +336,15 @@ async function createPage() {
   color: inherit;
 }
 .space-view__item:hover {
-  border-color: #99f6e4;
-  background: #f0fdfa;
+  border-color: var(--iwiki-primary-border);
+  background: var(--iwiki-primary-soft);
 }
 .space-view__space-card {
   display: flex;
   align-items: stretch;
   gap: 0.75rem;
   padding: 0.8rem 0.85rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 12px;
   background: #fff;
   transition: border-color var(--iwiki-duration) var(--iwiki-ease),
@@ -283,7 +352,7 @@ async function createPage() {
               transform var(--iwiki-duration) var(--iwiki-ease);
 }
 .space-view__space-card:hover {
-  border-color: var(--iwiki-primary-border, #99f6e4);
+  border-color: var(--iwiki-primary-border);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
   transform: translateY(-1px);
 }
@@ -308,7 +377,7 @@ async function createPage() {
 }
 .space-view__space-desc {
   overflow: hidden;
-  color: var(--iwiki-muted-fg, #64748b);
+  color: var(--iwiki-muted-fg);
   font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -320,10 +389,10 @@ async function createPage() {
   align-items: center;
   gap: 0.35rem;
   padding: 0.45rem 0.7rem;
-  border: 1px solid var(--iwiki-primary-border, #99f6e4);
+  border: 1px solid var(--iwiki-primary-border);
   border-radius: 8px;
-  background: var(--iwiki-primary-soft, #f0fdfa);
-  color: var(--iwiki-primary, #0f766e);
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
   font: inherit;
   font-size: 0.75rem;
   font-weight: 650;
@@ -332,12 +401,12 @@ async function createPage() {
               color var(--iwiki-duration) var(--iwiki-ease);
 }
 .space-view__focus-button:hover {
-  background: var(--iwiki-primary, #0f766e);
+  background: var(--iwiki-primary);
   color: #fff;
 }
 .space-view__item-icon {
   flex-shrink: 0;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__item-label {
   flex: 1;
@@ -349,18 +418,18 @@ async function createPage() {
   white-space: nowrap;
 }
 .space-view__item-arrow {
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__more,
 .space-view__more-wrap {
   margin: 0.5rem 0 1rem;
   font-size: 0.75rem;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__more-btn {
   border: 0;
   background: transparent;
-  color: #0f766e;
+  color: var(--iwiki-primary);
   font-size: 0.8125rem;
   font-weight: 650;
   cursor: pointer;

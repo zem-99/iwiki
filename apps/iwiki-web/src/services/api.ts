@@ -187,6 +187,26 @@ export const api = {
     );
   },
 
+  /** 文档选择器搜索（服务端过滤，避免前端拉全站目录） */
+  searchPickerPages(params?: { q?: string; spaceId?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.spaceId) qs.set('spaceId', params.spaceId);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    const s = qs.toString();
+    return request<{
+      pages: { id: string; spaceId: string; title: string; updatedAt: string; spaceName: string }[];
+    }>(`/pages/picker${s ? `?${s}` : ''}`);
+  },
+
+  /** 文档面包屑路径（根 → 当前），避免整树加载 */
+  getPagePath(pageId: string) {
+    return request<{
+      space: import('@/stores/wiki').WikiSpace | null;
+      ancestors: { id: string; title: string; spaceId: string }[];
+    }>(`/pages/${encodeURIComponent(pageId)}/path`);
+  },
+
   getPageMeta(pageId: string) {
     return request<{
       page: {

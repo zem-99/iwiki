@@ -318,7 +318,7 @@ const getNotificationIcon = (type: string) => {
   margin: 0;
   font-size: 28px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--iwiki-fg);
 }
 
 .header-actions {
@@ -327,7 +327,7 @@ const getNotificationIcon = (type: string) => {
 }
 
 .mark-all-read-btn {
-  background: #3b82f6;
+  background: var(--iwiki-primary);
   color: white;
   border: none;
   padding: 8px 16px;
@@ -339,14 +339,14 @@ const getNotificationIcon = (type: string) => {
 }
 
 .mark-all-read-btn:hover {
-  background-color: #2563eb;
+  background-color: var(--iwiki-primary-hover);
 }
 
 .filters {
   display: flex;
   gap: 8px;
   margin-bottom: 24px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
   padding-bottom: 12px;
 }
 
@@ -356,7 +356,7 @@ const getNotificationIcon = (type: string) => {
   padding: 8px 16px;
   border-radius: 6px;
   font-size: 14px;
-  color: #6b7280;
+  color: var(--iwiki-fg-secondary);
   cursor: pointer;
   transition: all 0.2s;
   display: flex;
@@ -365,18 +365,18 @@ const getNotificationIcon = (type: string) => {
 }
 
 .filter-btn:hover {
-  color: #374151;
-  background-color: #f3f4f6;
+  color: var(--iwiki-fg);
+  background-color: var(--iwiki-muted);
 }
 
 .filter-btn.active {
-  color: #3b82f6;
-  background-color: #eff6ff;
+  color: var(--iwiki-primary);
+  background-color: var(--iwiki-primary-soft);
 }
 
 .filter-count {
-  background-color: #e5e7eb;
-  color: #374151;
+  background-color: var(--iwiki-border-subtle);
+  color: var(--iwiki-fg);
   font-size: 12px;
   padding: 2px 6px;
   border-radius: 12px;
@@ -385,7 +385,7 @@ const getNotificationIcon = (type: string) => {
 }
 
 .filter-btn.active .filter-count {
-  background-color: #3b82f6;
+  background-color: var(--iwiki-primary);
   color: white;
 }
 
@@ -395,14 +395,14 @@ const getNotificationIcon = (type: string) => {
   align-items: center;
   justify-content: center;
   padding: 48px;
-  color: #9ca3af;
+  color: var(--iwiki-muted-fg);
 }
 
 .loading-spinner {
   width: 40px;
   height: 40px;
-  border: 3px solid #e5e7eb;
-  border-top-color: #3b82f6;
+  border: 3px solid var(--iwiki-border-subtle);
+  border-top-color: var(--iwiki-primary);
   border-radius: 50%;
   animation: spin 1s linear infinite;
   margin-bottom: 16px;
@@ -419,21 +419,21 @@ const getNotificationIcon = (type: string) => {
   justify-content: center;
   padding: 48px;
   text-align: center;
-  color: #9ca3af;
+  color: var(--iwiki-muted-fg);
 }
 
 .empty-icon {
   width: 64px;
   height: 64px;
   margin-bottom: 16px;
-  color: #d1d5db;
+  color: var(--iwiki-border-strong);
 }
 
 .empty-state h3 {
   margin: 0 0 8px 0;
   font-size: 18px;
   font-weight: 500;
-  color: #374151;
+  color: var(--iwiki-fg);
 }
 
 .empty-state p {
@@ -452,28 +452,28 @@ const getNotificationIcon = (type: string) => {
   gap: 16px;
   padding: 16px;
   background: white;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 8px;
   transition: all 0.2s;
   cursor: pointer;
 }
 
 .notification-item:hover {
-  border-color: #d1d5db;
+  border-color: var(--iwiki-border-strong);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 .notification-item.unread {
-  background-color: #eff6ff;
-  border-color: #3b82f6;
+  background-color: var(--iwiki-primary-soft);
+  border-color: var(--iwiki-primary);
 }
 
 .notification-icon {
   flex-shrink: 0;
   width: 40px;
   height: 40px;
-  color: #3b82f6;
-  background-color: #eff6ff;
+  color: var(--iwiki-primary);
+  background-color: var(--iwiki-primary-soft);
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -496,19 +496,19 @@ const getNotificationIcon = (type: string) => {
   margin: 0;
   font-size: 16px;
   font-weight: 500;
-  color: #1f2937;
+  color: var(--iwiki-fg);
 }
 
 .notification-time {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--iwiki-muted-fg);
   white-space: nowrap;
 }
 
 .notification-text {
   margin: 0 0 12px 0;
   font-size: 14px;
-  color: #6b7280;
+  color: var(--iwiki-fg-secondary);
   line-height: 1.5;
 }
 
@@ -520,8 +520,8 @@ const getNotificationIcon = (type: string) => {
 }
 
 .meta-tag {
-  background-color: #f3f4f6;
-  color: #374151;
+  background-color: var(--iwiki-muted);
+  color: var(--iwiki-fg);
   font-size: 12px;
   padding: 2px 8px;
   border-radius: 4px;
@@ -533,7 +533,7 @@ const getNotificationIcon = (type: string) => {
 }
 
 .mark-read-btn {
-  background: #10b981;
+  background: var(--iwiki-success);
   color: white;
   border: none;
   padding: 6px 12px;
@@ -556,8 +556,8 @@ const getNotificationIcon = (type: string) => {
 
 .load-more-btn {
   background: white;
-  color: #3b82f6;
-  border: 1px solid #3b82f6;
+  color: var(--iwiki-primary);
+  border: 1px solid var(--iwiki-primary);
   padding: 8px 16px;
   border-radius: 6px;
   font-size: 14px;
@@ -567,7 +567,7 @@ const getNotificationIcon = (type: string) => {
 }
 
 .load-more-btn:hover:not(:disabled) {
-  background-color: #eff6ff;
+  background-color: var(--iwiki-primary-soft);
 }
 
 .load-more-btn:disabled {
