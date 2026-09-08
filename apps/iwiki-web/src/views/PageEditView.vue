@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import { usePageEditor } from '@/composables/wiki/usePageEditor';
+import type { DocumentTemplate } from '@/stores/wiki';
 import { api } from '@/services/api';
-import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor } from '@sse/ui';
+import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor, SlSpinner } from '@sse/ui';
 import UserMultiSelect from '@/components/UserMultiSelect.vue';
 
 const router = useRouter();
@@ -14,6 +15,7 @@ const {
   spaceId,
   pageId,
   isNew,
+  ready,
   hasDraft,
   draftSavedAt,
   formatDraftTime,
@@ -100,6 +102,61 @@ onBeforeRouteLeave(async (_to, _from, next) => {
   next();
 });
 
+const teamTemplates = ref<DocumentTemplate[]>([]);
+const teamTemplatesLoading = ref(false);
+const teamTemplatesEnabled = ref(false);
+
+const compatibleTeamTemplates = computed(() =>
+  teamTemplates.value.filter((template) => template.editorMode === editorMode.value)
+);
+
+async function loadTeamTemplates() {
+  const currentSpace = space.value;
+  if (
+    !isNew.value ||
+    !currentSpace ||
+    currentSpace.isPersonal ||
+    !currentSpace.teamId
+  ) {
+    teamTemplates.value = [];
+    teamTemplatesEnabled.value = false;
+    return;
+  }
+
+  teamTemplatesLoading.value = true;
+  try {
+    teamTemplates.value = (await api.getTeamTemplates(currentSpace.teamId)).templates;
+    teamTemplatesEnabled.value = true;
+  } catch {
+    // 默认占位团队或跨团队授权用户不能读取模板库时，直接隐藏团队模板区域。
+    teamTemplates.value = [];
+    teamTemplatesEnabled.value = false;
+  } finally {
+    teamTemplatesLoading.value = false;
+  }
+}
+
+function applyTeamTemplate(template: DocumentTemplate) {
+  if (content.value.trim() && !window.confirm('将替换当前正文，是否继续？')) return;
+  content.value = template.content;
+}
+
+function openTeamTemplateLibrary() {
+  const currentSpace = space.value;
+  if (!currentSpace?.teamId) return;
+  router.push({
+    name: 'team-templates',
+    params: { teamId: currentSpace.teamId },
+    query: { spaceId: currentSpace.id },
+  });
+}
+
+watch(
+  () => [isNew.value, space.value?.id, space.value?.teamId] as const,
+  () => void loadTeamTemplates(),
+  { immediate: true }
+);
+
 async function uploadImage(file: File) {
   return api.uploadImage(file);
 }
@@ -146,7 +203,7 @@ async function uploadFile(file: File) {
         />
 
         <section v-if="isNew" class="doc-edit__templates">
-          <p class="doc-edit__templates-label">从模板开始（可选）</p>
+          <p class="doc-edit__templates-label">平台模板</p>
           <div class="doc-edit__templates-list">
             <button
               v-for="t in wiki.templates"
@@ -162,24 +219,59 @@ async function uploadFile(file: File) {
               </div>
             </button>
           </div>
+
+          <template v-if="teamTemplatesEnabled && space && !space.isPersonal && space.teamId">
+            <div class="doc-edit__templates-team-head">
+              <p class="doc-edit__templates-label doc-edit__templates-label--team">团队模板</p>
+              <button type="button" class="doc-edit__templates-manage" @click="openTeamTemplateLibrary">
+                打开模板库 →
+              </button>
+            </div>
+            <p v-if="teamTemplatesLoading" class="doc-edit__templates-hint">正在加载团队模板…</p>
+            <div v-else-if="compatibleTeamTemplates.length" class="doc-edit__templates-list">
+              <button
+                v-for="t in compatibleTeamTemplates"
+                :key="t.id"
+                type="button"
+                class="doc-edit__templates-item doc-edit__templates-item--team"
+                @click="applyTeamTemplate(t)"
+              >
+                <div class="doc-edit__templates-icon">▧</div>
+                <div class="doc-edit__templates-info">
+                  <div class="doc-edit__templates-name">{{ t.name }}</div>
+                  <div class="doc-edit__templates-desc">{{ t.description || '团队自定义模板' }}</div>
+                </div>
+              </button>
+            </div>
+            <p v-else-if="teamTemplates.length" class="doc-edit__templates-hint">
+              当前{{ editorMode === 'markdown' ? ' Markdown ' : '富文本' }}文档没有匹配的团队模板。
+            </p>
+            <p v-else class="doc-edit__templates-hint">团队暂未配置自定义模板。</p>
+          </template>
         </section>
       </div>
 
       <div class="doc-edit__editor" :class="{ 'doc-edit__editor--split': editorMode === 'markdown' }">
-        <SlMarkdownSplitEditor
-          v-if="editorMode === 'markdown'"
-          v-model="content"
-          :upload-image="uploadImage"
-          :upload-file="uploadFile"
-          placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
-        />
-        <SlMarkdownEditor
-          v-else
-          v-model="content"
-          :upload-image="uploadImage"
-          :upload-file="uploadFile"
-          placeholder="开始输入，或粘贴 Markdown…"
-        />
+        <template v-if="ready">
+          <SlMarkdownSplitEditor
+            v-if="editorMode === 'markdown'"
+            v-model="content"
+            :upload-image="uploadImage"
+            :upload-file="uploadFile"
+            placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
+          />
+          <SlMarkdownEditor
+            v-else
+            v-model="content"
+            :upload-image="uploadImage"
+            :upload-file="uploadFile"
+            placeholder="开始输入，或粘贴 Markdown…"
+          />
+        </template>
+        <div v-else class="doc-edit__editor-loading" aria-live="polite">
+          <SlSpinner size="sm" />
+          <span>正在载入正文…</span>
+        </div>
       </div>
     </div>
 
@@ -352,6 +444,33 @@ async function uploadFile(file: File) {
   margin-bottom: 8px;
 }
 
+.doc-edit__templates-team-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.doc-edit__templates-label--team {
+  margin: 0 0 8px;
+}
+
+.doc-edit__templates-manage {
+  border: 0;
+  background: transparent;
+  color: var(--sl-color-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.doc-edit__templates-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--sl-color-text-secondary);
+}
+
 .doc-edit__templates-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -372,6 +491,10 @@ async function uploadFile(file: File) {
 .doc-edit__templates-item:hover {
   border-color: var(--sl-color-primary);
   box-shadow: 0 2px 8px var(--sl-color-primary-10);
+}
+
+.doc-edit__templates-item--team {
+  border-style: dashed;
 }
 
 .doc-edit__templates-icon {
@@ -409,6 +532,16 @@ async function uploadFile(file: File) {
 .doc-edit__editor--split {
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+
+.doc-edit__editor-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--sl-color-text-secondary);
 }
 
 .doc-edit__denied,

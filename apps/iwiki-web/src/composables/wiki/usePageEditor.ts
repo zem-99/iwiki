@@ -34,6 +34,8 @@ export function usePageEditor() {
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
   let editorReady = false;
+  /** 正文/元数据加载完成后才为 true —— 编辑区据此延迟挂载，避免先以默认模式渲染再切换造成正文丢失 */
+  const ready = ref(false);
 
   function nameForUser(id: string): string {
     const fromEditors = page.value?.editors?.find((u) => u.id === id)?.name;
@@ -63,6 +65,7 @@ export function usePageEditor() {
 
   async function loadEditor() {
     editorReady = false;
+    ready.value = false;
     if (!pageId.value) return;
     if (!wiki.getPage(pageId.value)) {
       await wiki.ensurePage(pageId.value);
@@ -86,21 +89,17 @@ export function usePageEditor() {
     viewerMembers.value = toMembers(p.allowedUserIds.filter((id) => id !== p.editorId));
     editorMembers.value = toMembers([p.editorId, ...(p.editorUserIds ?? [])]);
 
-    try {
-      const draft = await wiki.loadDraft(pageId.value);
-      if (draft) {
-        title.value = draft.title;
-        content.value = draft.content;
-        visibility.value = draft.visibility;
-        viewerMembers.value = toMembers(draft.allowedUserIds.filter((id) => id !== p.editorId));
-        hasDraft.value = true;
-        draftSavedAt.value = draft.updatedAt;
-      } else {
-        hasDraft.value = false;
-        draftSavedAt.value = null;
-      }
-    } catch {
-      // 草稿加载失败不阻塞编辑器，仅清除状态
+    const draft = await wiki.loadDraft(pageId.value);
+    // 草稿可能来自历史脏数据（例如组件误挂载时写入的空草稿）：正文为空时直接忽略，
+    // 否则会把已经加载好的正式正文清空，表现为「重新进编辑页内容消失」。
+    if (draft && (draft.content ?? '').trim()) {
+      title.value = draft.title;
+      content.value = draft.content;
+      visibility.value = draft.visibility;
+      viewerMembers.value = toMembers(draft.allowedUserIds.filter((id) => id !== p.editorId));
+      hasDraft.value = true;
+      draftSavedAt.value = draft.updatedAt;
+    } else {
       hasDraft.value = false;
       draftSavedAt.value = null;
     }
@@ -130,6 +129,7 @@ export function usePageEditor() {
     published.value = false;
     activeTemplateId.value = null;
     editorReady = true;
+    ready.value = true;
   }
 
   function applyTemplate(templateId: string) {
@@ -141,6 +141,8 @@ export function usePageEditor() {
   }
 
   async function collabSave(): Promise<'ok' | 'conflict'> {
+    // 双重保险：正文为空且页面本来有正文时拒绝提交，避免误清空
+    if (!content.value.trim() && (page.value?.content ?? '').trim()) return 'ok';
     const result = await wiki.saveWikiPageCollab(
       pageId.value,
       baseRevNo.value,
@@ -178,6 +180,8 @@ export function usePageEditor() {
   }
 
   async function persistDraft() {
+    // 正文为空时不落草稿：空草稿没有任何恢复价值，却会在下次打开时覆盖正式正文。
+    if (!content.value.trim()) return { updatedAt: draftSavedAt.value ?? new Date().toISOString() };
     const { updatedAt } = await wiki.saveDraft(
       pageId.value,
       title.value,
@@ -187,6 +191,7 @@ export function usePageEditor() {
     );
     draftSavedAt.value = updatedAt;
     hasDraft.value = true;
+    return { updatedAt };
   }
 
   /** 暂存：仅保存本地草稿，不提交正文/不改版本号（发布才提交正文） */
@@ -212,6 +217,9 @@ export function usePageEditor() {
 
   /** 发布：保存正式版并跳转到阅读页（发布并查看） */
   async function publish() {
+    // 正文尚未加载完成时不允许发布，否则会把空正文写入正式版
+    if (!ready.value) return;
+    if (!content.value.trim() && (page.value?.content ?? '').trim()) return;
     const status = await collabSave();
     if (status === 'conflict') return;
 
@@ -246,6 +254,7 @@ export function usePageEditor() {
     pageId,
     canEdit,
     isNew,
+    ready,
     title,
     content,
     editorMode,

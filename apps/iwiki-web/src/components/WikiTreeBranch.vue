@@ -5,9 +5,12 @@ export interface BranchNode {
   kind: 'team' | 'space' | 'folder' | 'file' | 'more';
   spaceId?: string;
   pageId?: string;
+  /** more 节点专用：它要续拉的父层（null=空间根层） */
+  parentPageId?: string | null;
   editorId?: string;
   isPersonal?: boolean;
   locked?: boolean;
+  hasChildren?: boolean;
   children?: BranchNode[];
 }
 
@@ -48,7 +51,9 @@ function hasChildren(node: BranchNode) {
 }
 
 function showChevron(node: BranchNode) {
-  return node.kind === 'space' || (node.kind !== 'more' && hasChildren(node));
+  if (node.kind === 'more') return false;
+  // 懒加载：children 尚未拉取时也可能有子级，靠 hasChildren 标记显示箭头
+  return node.kind === 'space' || hasChildren(node) || Boolean(node.hasChildren);
 }
 
 function onRowClick(node: BranchNode) {
@@ -83,7 +88,7 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
           type="button"
           class="tree-branch__main"
           :class="{ 'tree-branch__main--more': node.kind === 'more' }"
-          :title="node.kind === 'more' ? '打开完整目录' : node.label"
+          :title="node.kind === 'more' ? '加载更多' : node.label"
           @click="onRowClick(node)"
         >
           <span v-if="node.kind === 'space'" class="tree-branch__icon" aria-hidden="true">
@@ -164,7 +169,7 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   padding: 0;
 }
 .tree-branch:not(.tree-branch--root) {
-  padding-left: 0.75rem;
+  padding-left: 0.5rem;
   margin-left: 0.625rem;
   border-left: 1px solid var(--iwiki-border-subtle);
 }
@@ -177,11 +182,11 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
 .tree-branch__row {
   display: flex;
   align-items: center;
-  gap: 0.125rem;
+  gap: 0;
   width: 100%;
   min-height: 2rem;
   margin-bottom: 1px;
-  border-radius: calc(var(--iwiki-radius) - 1px);
+  border-radius: var(--iwiki-radius);
   color: var(--iwiki-fg-secondary);
   transition: background var(--iwiki-duration) var(--iwiki-ease),
               color var(--iwiki-duration) var(--iwiki-ease);
@@ -197,7 +202,6 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
 .tree-branch__row--active {
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
-  box-shadow: inset 2px 0 0 var(--iwiki-primary);
 }
 .tree-branch__main {
   display: flex;
@@ -206,18 +210,18 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   flex: 1;
   min-width: 0;
   min-height: 2rem;
-  padding: 0.3125rem 0.35rem 0.3125rem 0.5rem;
+  padding: 0.3125rem 0.25rem 0.3125rem 0.375rem;
   border: none;
   background: transparent;
   font-family: var(--iwiki-font-sidebar);
   font-size: 0.8125rem;
   font-weight: 400;
   line-height: 1.45;
-  letter-spacing: 0.01em;
+  letter-spacing: 0;
   color: inherit;
   cursor: pointer;
   text-align: left;
-  border-radius: calc(var(--iwiki-radius) - 1px);
+  border-radius: var(--iwiki-radius);
 }
 .tree-branch__row--folder .tree-branch__main,
 .tree-branch__row--space .tree-branch__main {
@@ -230,30 +234,33 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.25rem;
+  height: 1.25rem;
   margin-right: 0.2rem;
   flex-shrink: 0;
   border: none;
   background: transparent;
   padding: 0;
   color: var(--iwiki-muted-fg);
-  border-radius: 4px;
+  border-radius: var(--iwiki-radius-sm);
   cursor: pointer;
+  opacity: 0.7;
   transition: transform var(--iwiki-duration) var(--iwiki-ease),
               color var(--iwiki-duration) var(--iwiki-ease),
-              background var(--iwiki-duration) var(--iwiki-ease);
+              background var(--iwiki-duration) var(--iwiki-ease),
+              opacity var(--iwiki-duration) var(--iwiki-ease);
 }
+.tree-branch__row:hover .tree-branch__chevron { opacity: 1; }
 .tree-branch__chevron:hover {
   color: var(--iwiki-fg-secondary);
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(31, 35, 41, 0.06);
 }
 .tree-branch__chevron--open {
   transform: rotate(90deg);
 }
 .tree-branch__chevron-spacer {
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.25rem;
+  height: 1.25rem;
   margin-right: 0.2rem;
   flex-shrink: 0;
 }
@@ -264,15 +271,16 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   width: 1.125rem;
   height: 1.125rem;
   flex-shrink: 0;
-  opacity: 0.85;
-  color: var(--iwiki-primary);
+  opacity: 0.9;
+  color: var(--iwiki-fg-secondary);
 }
 .tree-branch__icon--file {
-  opacity: 0.65;
+  opacity: 0.55;
   color: var(--iwiki-muted-fg);
 }
 .tree-branch__row--active .tree-branch__icon {
   opacity: 1;
+  color: var(--iwiki-primary);
 }
 .tree-branch__label {
   flex: 1;
@@ -282,26 +290,28 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   white-space: nowrap;
 }
 .tree-branch__label--more {
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  color: var(--iwiki-primary);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--iwiki-muted-fg);
 }
 .tree-branch__main--more:hover .tree-branch__label--more {
-  text-decoration: underline;
+  color: var(--iwiki-primary);
 }
 .tree-branch__icon--more {
-  font-size: 0.7rem;
-  letter-spacing: 0.05em;
-  opacity: 0.85;
-  color: var(--iwiki-primary);
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.18;
 }
 .tree-branch__lock {
   flex-shrink: 0;
-  opacity: 0.55;
+  opacity: 0.5;
   color: var(--iwiki-muted-fg);
 }
 .tree-branch__row--active .tree-branch__lock {
   color: var(--iwiki-primary);
-  opacity: 0.85;
+  opacity: 0.8;
 }
 </style>

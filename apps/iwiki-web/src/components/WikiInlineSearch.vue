@@ -88,37 +88,35 @@ function openPage(spaceId: string, pageId: string) {
   align-items: flex-start;
   justify-content: center;
   min-height: calc(100vh - var(--iwiki-header-h));
-  padding: min(14vh, 6rem) 1.5rem 2rem;
-  background: inherit;
-  animation: wiki-search-in 0.32s var(--iwiki-ease);
+  padding: min(12vh, 5rem) 1.5rem 2rem;
+  background: var(--iwiki-card);
+  animation: wiki-search-in 0.18s var(--iwiki-ease);
 }
 @keyframes wiki-search-in {
-  from {
-    opacity: 0;
-    transform: translateY(-1rem);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .wiki-inline-search__panel {
   width: 100%;
-  max-width: 36rem;
+  max-width: 40rem;
 }
 .wiki-inline-search__bar {
-  padding: 0.75rem 0.75rem 0.75rem 1.125rem;
-  box-shadow: var(--iwiki-shadow-md);
+  height: 2.75rem;
+  padding: 0 0.875rem;
+  background: var(--iwiki-card);
+  border: 1px solid var(--iwiki-border);
+  border-radius: var(--iwiki-radius-lg);
+  box-shadow: var(--iwiki-shadow-sm);
 }
 .wiki-inline-search__input {
-  font-size: 1.0625rem;
+  font-size: 0.9375rem;
 }
 .wiki-inline-search__close {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  width: 1.75rem;
+  height: 1.75rem;
   border: none;
   background: transparent;
   border-radius: var(--iwiki-radius);
@@ -133,10 +131,13 @@ function openPage(spaceId: string, pageId: string) {
   color: var(--iwiki-fg);
 }
 .wiki-inline-search__results {
-  margin-top: 0.875rem;
+  margin-top: 0.75rem;
   overflow: hidden;
   max-height: min(50vh, 24rem);
   overflow-y: auto;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius-lg);
+  box-shadow: var(--iwiki-shadow-sm);
 }
 .wiki-inline-search__hit {
   display: flex;
@@ -144,7 +145,7 @@ function openPage(spaceId: string, pageId: string) {
   align-items: center;
   gap: 1rem;
   width: 100%;
-  padding: 0.875rem 1rem;
+  padding: 0.75rem 1rem;
   border: none;
   border-bottom: 1px solid var(--iwiki-border-subtle);
   background: transparent;
@@ -154,9 +155,9 @@ function openPage(spaceId: string, pageId: string) {
   transition: background var(--iwiki-duration) var(--iwiki-ease);
 }
 .wiki-inline-search__hit:last-child { border-bottom: none; }
-.wiki-inline-search__hit:hover { background: var(--iwiki-muted); }
+.wiki-inline-search__hit:hover { background: var(--iwiki-muted-hover); }
 .wiki-inline-search__hit-title {
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--iwiki-fg);
 }
@@ -166,7 +167,7 @@ function openPage(spaceId: string, pageId: string) {
   flex-shrink: 0;
 }
 .wiki-inline-search__hint {
-  margin: 0.875rem 0 0;
+  margin: 1rem 0 0;
   text-align: center;
   font-size: 0.8125rem;
   color: var(--iwiki-muted-fg);

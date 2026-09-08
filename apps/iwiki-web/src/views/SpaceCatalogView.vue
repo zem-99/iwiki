@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 
@@ -18,25 +18,45 @@ const childSpaces = computed(() =>
 
 const rootPages = computed(() =>
   wiki
-    .getPagesBySpace(spaceId.value)
-    .filter((p) => !p.parentId && wiki.canViewPage(p))
+    .getChildPages(spaceId.value, null)
+    .slice()
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'))
 );
 
-onMounted(async () => {
+const totalPages = computed(() => wiki.catalogTotalOf(spaceId.value, null));
+const hasMore = computed(() => wiki.catalogHasMoreEntries(spaceId.value, null));
+const loadingMore = ref(false);
+
+async function loadMore() {
+  loadingMore.value = true;
+  try {
+    await wiki.loadMoreSpaceCatalog(spaceId.value, null);
+  } finally {
+    loadingMore.value = false;
+  }
+}
+
+async function loadCatalog() {
   loading.value = true;
   error.value = null;
   try {
-    await wiki.loadSpaceTree(spaceId.value);
+    await wiki.ensureCatalog(spaceId.value, null);
+    if (!wiki.getSpace(spaceId.value)) error.value = '空间不存在或无权访问';
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载目录失败';
   } finally {
     loading.value = false;
   }
-});
+}
+
+watch(spaceId, loadCatalog, { immediate: true });
 
 function openSpace(id: string) {
-  router.push({ name: 'space', params: { spaceId: id } });
+  router.push({ name: 'space-catalog', params: { spaceId: id } });
+}
+
+function leaveFocusMode() {
+  router.push({ name: 'space', params: { spaceId: spaceId.value } });
 }
 
 function openPage(pageSpaceId: string, pageId: string) {
@@ -48,11 +68,16 @@ function openPage(pageSpaceId: string, pageId: string) {
   <div v-if="space" class="space-catalog">
     <div class="space-catalog__inner">
       <header class="space-catalog__header">
-        <p class="space-catalog__eyebrow">空间目录</p>
-        <h1 class="space-catalog__title">{{ space.name }}</h1>
-        <p class="space-catalog__desc">
-          左侧目录已聚焦到本空间。可在此浏览全部子空间与文档。
-        </p>
+        <div class="space-catalog__heading">
+          <div>
+            <p class="space-catalog__eyebrow">独立空间</p>
+            <h1 class="space-catalog__title">{{ space.name }}</h1>
+            <p class="space-catalog__desc">
+              当前仅展示本空间及其下级内容，左侧目录也已同步聚焦。
+            </p>
+          </div>
+          <SlButton size="sm" variant="secondary" @click="leaveFocusMode">返回完整目录</SlButton>
+        </div>
       </header>
 
       <p v-if="error" class="space-catalog__error">{{ error }}</p>
@@ -63,16 +88,29 @@ function openPage(pageSpaceId: string, pageId: string) {
           <h2 class="space-catalog__section-title">子空间</h2>
           <ul class="space-catalog__list">
             <li v-for="child in childSpaces" :key="child.id">
-              <button type="button" class="space-catalog__item" @click="openSpace(child.id)">
-                <span class="space-catalog__item-label">{{ child.name }}</span>
-                <span aria-hidden="true">→</span>
+              <button type="button" class="space-catalog__item space-catalog__item--space" @click="openSpace(child.id)">
+                <span class="space-catalog__item-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                  </svg>
+                </span>
+                <span class="space-catalog__item-copy">
+                  <span class="space-catalog__item-label">{{ child.name }}</span>
+                  <span class="space-catalog__item-desc">{{ child.description || '以此子空间继续浏览' }}</span>
+                </span>
+                <span class="space-catalog__item-action">进入 <span aria-hidden="true">→</span></span>
               </button>
             </li>
           </ul>
         </section>
 
         <section v-if="rootPages.length" class="space-catalog__section">
-          <h2 class="space-catalog__section-title">文档</h2>
+          <div class="space-catalog__section-head">
+            <h2 class="space-catalog__section-title">文档</h2>
+            <span class="space-catalog__section-count">
+              {{ rootPages.length }}<template v-if="totalPages > rootPages.length"> / {{ totalPages }}</template> 篇
+            </span>
+          </div>
           <ul class="space-catalog__list">
             <li v-for="p in rootPages" :key="p.id">
               <button
@@ -86,6 +124,15 @@ function openPage(pageSpaceId: string, pageId: string) {
               </button>
             </li>
           </ul>
+          <button
+            v-if="hasMore"
+            type="button"
+            class="space-catalog__more"
+            :disabled="loadingMore"
+            @click="loadMore"
+          >
+            {{ loadingMore ? '加载中…' : '加载更多' }}
+          </button>
         </section>
 
         <p v-if="!childSpaces.length && !rootPages.length" class="space-catalog__empty">
@@ -103,12 +150,25 @@ function openPage(pageSpaceId: string, pageId: string) {
 .space-catalog {
   min-height: calc(100vh - var(--iwiki-header-h));
   border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg, #f8fafc);
+  background: var(--iwiki-bg);
 }
 .space-catalog__inner {
-  max-width: 40rem;
+  max-width: 46rem;
   margin: 0 auto;
   padding: 2.5rem 1.5rem 3rem;
+}
+.space-catalog__header {
+  margin-bottom: 1.75rem;
+  padding: 1.4rem 1.5rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ffffff 0%, var(--iwiki-primary-soft) 100%);
+}
+.space-catalog__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.25rem;
 }
 .space-catalog__eyebrow {
   margin: 0 0 0.4rem;
@@ -116,7 +176,7 @@ function openPage(pageSpaceId: string, pageId: string) {
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-catalog__title {
   font-size: 1.5rem;
@@ -124,7 +184,7 @@ function openPage(pageSpaceId: string, pageId: string) {
   margin: 0 0 0.5rem;
 }
 .space-catalog__desc {
-  margin: 0 0 1rem;
+  margin: 0;
   color: var(--iwiki-muted-fg);
   font-size: 0.875rem;
 }
@@ -135,7 +195,16 @@ function openPage(pageSpaceId: string, pageId: string) {
   margin: 0 0 0.65rem;
   font-size: 0.75rem;
   font-weight: 650;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
+}
+.space-catalog__section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.space-catalog__section-count {
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
 }
 .space-catalog__list {
   list-style: none;
@@ -152,16 +221,47 @@ function openPage(pageSpaceId: string, pageId: string) {
   justify-content: space-between;
   gap: 0.65rem;
   padding: 0.7rem 0.85rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
-  border-radius: 10px;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: 12px;
   background: #fff;
   text-align: left;
   cursor: pointer;
   color: inherit;
+  transition: border-color var(--iwiki-duration) var(--iwiki-ease),
+              background var(--iwiki-duration) var(--iwiki-ease),
+              transform var(--iwiki-duration) var(--iwiki-ease);
 }
 .space-catalog__item:hover {
-  border-color: #99f6e4;
-  background: #f0fdfa;
+  border-color: var(--iwiki-primary-border);
+  background: var(--iwiki-primary-soft);
+  transform: translateY(-1px);
+}
+.space-catalog__item--space {
+  padding: 0.85rem 1rem;
+}
+.space-catalog__item-icon {
+  flex-shrink: 0;
+  color: var(--iwiki-primary);
+}
+.space-catalog__item-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.space-catalog__item-desc {
+  overflow: hidden;
+  color: var(--iwiki-muted-fg);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.space-catalog__item-action {
+  flex-shrink: 0;
+  color: var(--iwiki-primary);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 .space-catalog__item-label {
   min-width: 0;
@@ -176,11 +276,29 @@ function openPage(pageSpaceId: string, pageId: string) {
   color: var(--iwiki-muted-fg);
 }
 .space-catalog__more {
-  margin-top: 1rem;
+  margin-top: 0.75rem;
+  padding: 0.4375rem 0.75rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
 }
+.space-catalog__more:hover:not(:disabled) { background: var(--iwiki-muted); }
+.space-catalog__more:disabled { opacity: 0.6; cursor: default; }
 .space-catalog--missing {
   display: grid;
   place-items: center;
   color: var(--iwiki-muted-fg);
+}
+@media (max-width: 560px) {
+  .space-catalog__heading {
+    flex-direction: column;
+  }
+  .space-catalog__item-desc {
+    display: none;
+  }
 }
 </style>

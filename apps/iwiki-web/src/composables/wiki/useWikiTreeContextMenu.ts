@@ -119,21 +119,25 @@ export function useWikiTreeContextMenu() {
     parentId: string | null = null,
     editorMode: 'rich' | 'markdown' = 'rich'
   ) {
-    const pageId = await wiki.createPage(
-      spaceId,
-      '未命名文档',
-      parentId,
-      undefined,
-      [],
-      '',
-      [],
-      editorMode
-    );
-    await router.push({
-      name: 'page-edit',
-      params: { spaceId, pageId },
-      query: { new: '1', mode: editorMode },
-    });
+    try {
+      const pageId = await wiki.createPage(
+        spaceId,
+        '未命名文档',
+        parentId,
+        undefined,
+        [],
+        '',
+        [],
+        editorMode
+      );
+      await router.push({
+        name: 'page-edit',
+        params: { spaceId, pageId },
+        query: { new: '1', mode: editorMode },
+      });
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '创建文档失败');
+    }
   }
 
   async function handleMenuSelect(id: string) {

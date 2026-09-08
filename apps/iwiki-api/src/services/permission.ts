@@ -161,6 +161,18 @@ export function mapPageTreeMeta(
   };
 }
 
+/** 批量读取「存在子文档」的父文档 id，供目录按层懒加载时标注可展开 */
+export function getParentIdsWithChildren(pageIds: string[]): Set<string> {
+  if (!pageIds.length) return new Set();
+  const placeholders = pageIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT parent_id AS id FROM pages WHERE parent_id IN (${placeholders})`
+    )
+    .all(...pageIds) as { id: string }[];
+  return new Set(rows.map((r) => r.id));
+}
+
 /** 一次性读取全部页面可见成员，避免目录树逐页 N+1 查询 */
 export function getAllowedUserIdsByPage(): Map<string, string[]> {
   const map = new Map<string, string[]>();

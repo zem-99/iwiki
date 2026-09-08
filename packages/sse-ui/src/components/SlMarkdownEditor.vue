@@ -44,6 +44,8 @@ let syncingDom = false;
 let emitTimer: ReturnType<typeof setTimeout> | null = null;
 /** 粘贴/写入期间抑制外部空值回写 */
 let suppressEmptyOverwriteUntil = 0;
+/** 是否曾把非空正文渲染进 DOM —— 用于区分「正文尚未到达的空 DOM」与「用户主动清空的 DOM」 */
+let renderedNonEmptyOnce = false;
 
 type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -104,6 +106,7 @@ function setDomFromMarkdown(md: string) {
   try {
     el.innerHTML = markdownToEditableHtml(md ?? '');
     refreshCodeGutters(el);
+    if ((md ?? '').trim()) renderedNonEmptyOnce = true;
   } finally {
     syncingDom = false;
   }
@@ -792,7 +795,14 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (emitTimer) clearTimeout(emitTimer);
-  if (editorEl.value && !applyingLocal) emitFromDom(true);
+  const el = editorEl.value;
+  if (!el || applyingLocal) return;
+  // 关键保护：组件可能在正文到达前就已挂载（例如 editorMode 解析完成前先渲染了富文本编辑器）。
+  // 此时 DOM 仍是空的，卸载时若把空串回写，会把父级刚加载好的正文抹成空。
+  // 只有「从未渲染过非空正文」时才判定为未就绪；用户主动清空正文的情况不受影响。
+  const md = editableHtmlToMarkdown(el);
+  if (!md.trim() && !renderedNonEmptyOnce) return;
+  emitFromDom(true);
 });
 
 onMounted(() => window.addEventListener('keydown', onWindowKeydown));
