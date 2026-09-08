@@ -104,22 +104,26 @@ export function usePageEditor() {
       draftSavedAt.value = null;
     }
 
-    const pending = await wiki.getWikiConflictDraft(pageId.value);
-    if (pending) {
-      saveConflictSession({
-        pageId: pageId.value,
-        spaceId: spaceId.value,
-        baseRevNo: pending.baseRevNo,
-        mergedDraft: pending.mergedDraft,
-        title: title.value,
-        visibility: visibility.value,
-        allowedUserIds: parseAllowedIds(),
-      });
-      await router.push({
-        name: 'page-conflict',
-        params: { spaceId: spaceId.value, pageId: pageId.value },
-      });
-      return;
+    try {
+      const pending = await wiki.getWikiConflictDraft(pageId.value);
+      if (pending) {
+        saveConflictSession({
+          pageId: pageId.value,
+          spaceId: spaceId.value,
+          baseRevNo: pending.baseRevNo,
+          mergedDraft: pending.mergedDraft,
+          title: title.value,
+          visibility: visibility.value,
+          allowedUserIds: parseAllowedIds(),
+        });
+        await router.push({
+          name: 'page-conflict',
+          params: { spaceId: spaceId.value, pageId: pageId.value },
+        });
+        return;
+      }
+    } catch {
+      // 冲突草稿加载失败不阻塞编辑器
     }
 
     published.value = false;

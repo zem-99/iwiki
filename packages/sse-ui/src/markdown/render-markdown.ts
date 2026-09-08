@@ -29,7 +29,7 @@ function isInternalHref(href: string) {
       return false;
     }
   }
-  return href.startsWith('/');
+  return href.startsWith('/') || href.startsWith('./') || href.startsWith('../');
 }
 
 function headingId(title: string) {
