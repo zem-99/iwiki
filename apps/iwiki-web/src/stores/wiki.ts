@@ -889,10 +889,16 @@ export const useWikiStore = defineStore('wiki', () => {
     return page;
   }
 
-  async function searchPages(query: string) {
+  async function searchPages(
+    query: string,
+    filters?: { spaceId?: string; authorId?: string; from?: string; to?: string }
+  ) {
     const q = query.trim();
-    if (!q) return [];
-    const { pages: results } = await api.searchPages(q);
+    const hasFilters = Boolean(
+      filters?.spaceId || filters?.authorId || filters?.from || filters?.to
+    );
+    if (!q && !hasFilters) return [];
+    const { pages: results } = await api.searchPages(q, filters);
     return results;
   }
 

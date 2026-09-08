@@ -229,10 +229,22 @@ export const api = {
     );
   },
 
-  searchPages(q: string) {
-    return request<{ pages: import('@/stores/wiki').WikiPage[] }>(
-      `/pages/search?q=${encodeURIComponent(q)}`
-    );
+  searchPages(
+    q: string,
+    filters?: { spaceId?: string; authorId?: string; from?: string; to?: string }
+  ) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (filters?.spaceId) params.set('spaceId', filters.spaceId);
+    if (filters?.authorId) params.set('authorId', filters.authorId);
+    if (filters?.from) params.set('from', filters.from);
+    if (filters?.to) params.set('to', filters.to);
+    const qs = params.toString();
+    return request<{
+      pages: import('@/stores/wiki').WikiPage[];
+      authors: { id: string; name: string }[];
+    }>(`/pages/search${qs ? `?${qs}` : ''}`);
+  },
   },
 
   getHotPages() {
@@ -737,6 +749,19 @@ export const api = {
       default: string | null;
       configured: boolean;
     }>('/ai/models');
+  },
+
+  textTask(input: {
+    task: 'summarize' | 'continue' | 'translate';
+    text: string;
+    title?: string;
+    targetLang?: string;
+    model?: string;
+  }) {
+    return request<{ answer: string; model?: string; task: string }>('/ai/text-task', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 
   listAdminUsers(params?: { q?: string; limit?: number; offset?: number }) {
