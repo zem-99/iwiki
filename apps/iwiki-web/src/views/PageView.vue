@@ -10,6 +10,7 @@ import { formatPageEditorsSummary } from '@/utils/page-editors';
 import { normalizeAppRoute } from '@/config/app-base';
 import { appPath } from '@/utils/app-path';
 import ResourceNotFound from '@/components/ResourceNotFound.vue';
+import AiTextAssist from '@/components/AiTextAssist.vue';
 import { findPageByTitleToken, titleTokenFromHref } from '@/utils/wiki-link';
 
 const {
@@ -354,16 +355,19 @@ function formatReadTime(readAt: string): string {
           </button>
         </section>
       </article>
-      <SlButton
-        v-if="page && canEdit"
-        variant="secondary"
-        size="sm"
-        class="doc-article__edit"
-        @click="goEdit"
-      >
-        编辑
-      </SlButton>
-      <EditRequestButton v-else-if="page" :page="page" class="doc-article__edit" />
+      <div v-if="page" class="doc-article__float-actions">
+        <AiTextAssist v-if="canView" :title="page.title" :content="displayContent" />
+        <SlButton
+          v-if="page && canEdit"
+          variant="secondary"
+          size="sm"
+          class="doc-article__edit"
+          @click="goEdit"
+        >
+          编辑
+        </SlButton>
+        <EditRequestButton v-else-if="page" :page="page" class="doc-article__edit" />
+      </div>
     </div>
     <DocNavPanel v-if="canView" />
 
@@ -502,6 +506,20 @@ function formatReadTime(readAt: string): string {
   top: calc(var(--iwiki-header-h) + 1.5rem);
   z-index: 20;
   flex-shrink: 0;
+}
+.doc-article__float-actions {
+  position: fixed;
+  right: 1.5rem;
+  top: calc(var(--iwiki-header-h) + 1.5rem);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.doc-article__float-actions .doc-article__edit {
+  position: static;
+  margin: 0;
 }
 .doc-article__body {
   padding: 0;
@@ -732,6 +750,12 @@ function formatReadTime(readAt: string): string {
     position: static;
     margin-bottom: 0.75rem;
   }
+  .doc-article__float-actions {
+    position: static;
+    align-items: flex-start;
+    margin-bottom: 0.75rem;
+  }
+  .doc-article__float-actions .doc-article__edit { margin-bottom: 0; }
   .doc-article { min-width: 0; }
   .doc-article__body { overflow-x: auto; }
 }
