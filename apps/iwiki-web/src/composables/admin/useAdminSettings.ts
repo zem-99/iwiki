@@ -666,6 +666,9 @@ export function useAdminSettings() {
   }
 
   onMounted(async () => {
+    // 深链直接打开 /admin 时，App 启动的 bootstrap 可能还没跑完，
+    // 先等它就绪再判断权限，否则会误判为「非管理员」被弹回首页
+    await wiki.ensureInitialized().catch(() => undefined);
     if (!wiki.isPlatformAdmin) {
       router.replace({ name: 'spaces' });
       return;

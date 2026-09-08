@@ -150,6 +150,7 @@ export const useWikiStore = defineStore('wiki', () => {
   const loading = ref(false);
   const error = ref<string | null>(null);
   const initialized = ref(false);
+  let bootstrapPromise: Promise<void> | null = null;
 
   const isPlatformAdmin = ref(false);
   const currentUser = ref<WikiUser>({ id: '', name: '' });
@@ -231,6 +232,7 @@ export const useWikiStore = defineStore('wiki', () => {
     prefetched.clear();
     accessRequestStore.reset();
     recentReadStore.reset();
+    bootstrapPromise = null;
   }
 
   async function bootstrap() {
@@ -238,6 +240,21 @@ export const useWikiStore = defineStore('wiki', () => {
       initialized.value = false;
       return;
     }
+    // 并发调用（App 启动 + 页面 onMounted）复用同一个请求，避免重复拉取
+    if (bootstrapPromise) return bootstrapPromise;
+    bootstrapPromise = doBootstrap().finally(() => {
+      bootstrapPromise = null;
+    });
+    return bootstrapPromise;
+  }
+
+  /** 确保 bootstrap 已完成（页面深链时 App 启动可能还没跑完） */
+  async function ensureInitialized() {
+    if (initialized.value) return;
+    await bootstrap();
+  }
+
+  async function doBootstrap() {
     loading.value = true;
     error.value = null;
     try {
@@ -899,6 +916,7 @@ export const useWikiStore = defineStore('wiki', () => {
     grantedPageIds,
     reset,
     bootstrap,
+    ensureInitialized,
     getSpace,
     getPersonalSpace,
     getSharedSpaces,
