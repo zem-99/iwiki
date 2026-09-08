@@ -10,6 +10,7 @@ import { formatPageEditorsSummary } from '@/utils/page-editors';
 import { normalizeAppRoute } from '@/config/app-base';
 import { appPath } from '@/utils/app-path';
 import ResourceNotFound from '@/components/ResourceNotFound.vue';
+import { findPageByTitleToken, titleTokenFromHref } from '@/utils/wiki-link';
 
 const {
   wiki,
@@ -157,11 +158,31 @@ function onMarkdownNavigate(path: string) {
     window.location.href = clean;
     return;
   }
-  // /iwiki/space/:spaceId/page/:pageId 或 /space/...
+  // /space/:spaceId/page/:pageId（相对路径已在渲染层解析为绝对路径）
   const m = clean.match(/\/space\/([^/]+)\/page\/([^/]+)\/?$/);
   if (m) {
-    router.push({ name: 'page', params: { spaceId: m[1], pageId: m[2] } });
-    return;
+    let pageId = m[2];
+    try { pageId = decodeURIComponent(m[2]); } catch { /* 保留原文 */ }
+    // 页面 ID 真实存在 → 直接跳转（既有行为）
+    if (wiki.getPage(pageId)) {
+      router.push({ name: 'page', params: { spaceId: m[1], pageId } });
+      return;
+    }
+    // ID 不存在 → 当作「标题/文件名」型站内链接（如 ./流式输出、./API参考.md），
+    // 在可访问页面里按标题匹配真实页面
+    const hit = findPageByTitleToken(wiki.getAccessiblePages(), pageId, m[1]);
+    if (hit) {
+      router.push({ name: 'page', params: { spaceId: hit.spaceId, pageId: hit.id } });
+      return;
+    }
+  } else if (/\.(md|markdown|txt)$/i.test(clean)) {
+    // 目录型/文件型相对链接（如 ../design-system/00-设计系统规范.md）→ 按 basename 匹配标题
+    const token = titleTokenFromHref(clean);
+    const hit = token ? findPageByTitleToken(wiki.getAccessiblePages(), token, space.value?.id) : undefined;
+    if (hit) {
+      router.push({ name: 'page', params: { spaceId: hit.spaceId, pageId: hit.id } });
+      return;
+    }
   }
   const routePath = normalizeAppRoute(path.startsWith('/') ? path : `/${path}`);
   router.push(routePath);

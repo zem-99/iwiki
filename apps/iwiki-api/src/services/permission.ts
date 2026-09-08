@@ -203,7 +203,10 @@ export function canCreateInSpace(space: Space, userId: string, _userRole?: strin
   if (isPlatformAdmin(userId)) return true;
   const role = getTeamMemberRole(space.teamId, userId);
   if (role === 'owner' || role === 'admin') return true;
-  return getExtraTeamAccess(space, userId) === 'editor';
+  if (getExtraTeamAccess(space, userId) === 'editor') return true;
+  // 公开空间（如「代码仓库 Wiki」）允许任意登录用户创建文档
+  if (space.visibility === 'public') return true;
+  return false;
 }
 
 /** 在当前空间下新建子空间 */

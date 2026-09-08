@@ -26,6 +26,18 @@ const editorEl = ref<HTMLElement | null>(null);
 const uploading = ref(false);
 const uploadError = ref('');
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const fullscreen = ref(false);
+
+function toggleFullscreen() {
+  fullscreen.value = !fullscreen.value;
+}
+
+function onWindowKeydown(e: KeyboardEvent) {
+  if (fullscreen.value && e.key === 'Escape') {
+    e.preventDefault();
+    fullscreen.value = false;
+  }
+}
 
 let applyingLocal = false;
 let syncingDom = false;
@@ -782,10 +794,13 @@ onBeforeUnmount(() => {
   if (emitTimer) clearTimeout(emitTimer);
   if (editorEl.value && !applyingLocal) emitFromDom(true);
 });
+
+onMounted(() => window.addEventListener('keydown', onWindowKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
 </script>
 
 <template>
-  <div class="sl-live">
+  <div class="sl-live" :class="{ 'sl-live--fullscreen': fullscreen }">
     <div class="sl-live__chrome" @mousedown="keepFocus">
       <div class="sl-live__bar" role="toolbar" aria-label="格式工具">
         <button type="button" class="sl-live__tool" title="H1 · Ctrl+Alt+1" @click="formatHeading(1)">
@@ -853,6 +868,19 @@ onBeforeUnmount(() => {
           @click="openPicker"
         >
           {{ uploading ? '上传中…' : '附件' }}
+        </button>
+        <button
+          type="button"
+          class="sl-live__tool sl-live__tool--fullscreen"
+          :title="fullscreen ? '退出全屏 · Esc' : '全屏编辑'"
+          @click="toggleFullscreen"
+        >
+          <svg v-if="!fullscreen" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+          </svg>
+          <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>
+          </svg>
         </button>
       </div>
       <p v-if="uploadError" class="sl-live__error">{{ uploadError }}</p>
@@ -1208,6 +1236,26 @@ onBeforeUnmount(() => {
   font-weight: 650;
 }
 
+.sl-live__tool--fullscreen {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem 0.5rem;
+  color: #475569;
+}
+.sl-live--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+.sl-live--fullscreen .sl-live__canvas {
+  flex: 1;
+  min-height: 0;
+}
 @media (max-width: 640px) {
   .sl-live__bar {
     padding: 0.4rem 0.85rem;

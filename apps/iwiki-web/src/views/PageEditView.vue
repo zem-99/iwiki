@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import { usePageEditor } from '@/composables/wiki/usePageEditor';
 import { api } from '@/services/api';
 import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor } from '@sse/ui';
@@ -11,6 +11,8 @@ const router = useRouter();
 const {
   page,
   space,
+  spaceId,
+  pageId,
   isNew,
   hasDraft,
   draftSavedAt,
@@ -33,6 +35,70 @@ const {
 } = usePageEditor();
 
 const showPermModal = ref(false);
+const deleting = ref(false);
+const savingDraft = ref(false);
+
+async function saveDraft() {
+  savingDraft.value = true;
+  try {
+    const { updatedAt } = await wiki.saveDraft(
+      page.value?.id || pageId.value,
+      title.value,
+      content.value,
+      visibility.value,
+      viewerMembers.value.map((u) => u.id)
+    );
+    draftSavedAt.value = updatedAt;
+    hasDraft.value = true;
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '暂存失败');
+  } finally {
+    savingDraft.value = false;
+  }
+}
+
+async function deletePage() {
+  if (!page.value) return;
+  const name = page.value.title || '未命名文档';
+  if (!window.confirm(`确认删除「${name}」？删除后不可恢复。`)) return;
+  deleting.value = true;
+  try {
+    const spId = spaceId.value || page.value.spaceId;
+    await wiki.deletePage(page.value.id);
+    router.push({ name: 'space', params: { spaceId: spId } });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '删除失败');
+  } finally {
+    deleting.value = false;
+  }
+}
+
+/** 新建文档但未输入实质内容就离开时，自动删除空文档 */
+async function discardEmptyPage() {
+  if (!isNew.value || !page.value) return false;
+  const hasContent = (content.value || '').trim() !== '';
+  const titleChanged = (title.value || '').trim() !== '' &&
+    title.value.trim() !== '未命名文档' &&
+    title.value.trim() !== '未命名页面';
+  if (!hasContent && !titleChanged && !hasDraft.value && !published.value) {
+    try {
+      await wiki.deletePage(page.value.id);
+      return true;
+    } catch { /* ignore */ }
+  }
+  return false;
+}
+
+async function goBackOrDeleteEmpty() {
+  await discardEmptyPage();
+  goBack();
+}
+
+// 浏览器回退/路由离开时也自动清理空文档
+onBeforeRouteLeave(async (_to, _from, next) => {
+  await discardEmptyPage();
+  next();
+});
 
 async function uploadImage(file: File) {
   return api.uploadImage(file);
@@ -47,7 +113,7 @@ async function uploadFile(file: File) {
   <div v-if="page && canEdit" class="doc-edit iwiki-animate-in">
     <header class="doc-edit__top">
       <div class="doc-edit__top-left">
-        <button type="button" class="doc-edit__back" @click="goBack">← 返回</button>
+        <button type="button" class="doc-edit__back" @click="goBackOrDeleteEmpty">← 返回</button>
         <span v-if="space" class="doc-edit__space">{{ space.name }}</span>
         <span v-if="published" class="doc-edit__tag doc-edit__tag--ok">已发布</span>
         <span v-else-if="hasDraft" class="doc-edit__tag">暂存 {{ formatDraftTime(draftSavedAt) }}</span>
@@ -64,8 +130,9 @@ async function uploadFile(file: File) {
         <SlButton variant="secondary" size="sm" @click="showPermModal = true">
           权限 · {{ wiki.visibilityLabel(visibility) }}
         </SlButton>
-        <SlButton variant="secondary" size="sm" @click="saveDraftNow">暂存</SlButton>
+        <SlButton variant="secondary" size="sm" :loading="savingDraft" @click="saveDraft">暂存</SlButton>
         <SlButton size="sm" @click="publish">发布</SlButton>
+        <SlButton v-if="!isNew" variant="danger" size="sm" :loading="deleting" @click="deletePage">删除</SlButton>
       </div>
     </header>
 
@@ -420,5 +487,22 @@ async function uploadFile(file: File) {
 .doc-edit__perm-hint {
   font-size: 12px;
   color: var(--sl-color-text-secondary);
+}
+
+@media (max-width: 640px) {
+  .doc-edit__top {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 10px 12px;
+  }
+  .doc-edit__space {
+    display: none;
+  }
+  .doc-edit__paper-head {
+    padding: 12px;
+  }
+  .doc-edit__title {
+    font-size: 16px;
+  }
 }
 </style>

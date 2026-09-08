@@ -55,21 +55,25 @@ function openPage(pageSpaceId: string, pageId: string) {
 }
 
 async function createPage() {
-  const id = await wiki.createPage(
-    spaceId.value,
-    '未命名页面',
-    null,
-    undefined,
-    [],
-    '',
-    [],
-    'rich'
-  );
-  router.push({
-    name: 'page-edit',
-    params: { spaceId: spaceId.value, pageId: id },
-    query: { new: '1', mode: 'rich' },
-  });
+  try {
+    const id = await wiki.createPage(
+      spaceId.value,
+      '未命名页面',
+      null,
+      undefined,
+      [],
+      '',
+      [],
+      'rich'
+    );
+    router.push({
+      name: 'page-edit',
+      params: { spaceId: spaceId.value, pageId: id },
+      query: { new: '1', mode: 'rich' },
+    });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '创建文档失败');
+  }
 }
 </script>
 
@@ -88,6 +92,7 @@ async function createPage() {
         <p class="space-view__eyebrow">空间</p>
         <div class="space-view__title-row">
           <h1 class="space-view__title">{{ space.name }}</h1>
+          <SlButton v-if="hasEntries" size="sm" variant="secondary" @click="createPage">+ 新建</SlButton>
         </div>
         <p class="space-view__desc">{{ space.description || '点击下方子空间或文档进入。' }}</p>
       </header>

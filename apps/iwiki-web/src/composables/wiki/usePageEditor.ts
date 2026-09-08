@@ -86,35 +86,45 @@ export function usePageEditor() {
     viewerMembers.value = toMembers(p.allowedUserIds.filter((id) => id !== p.editorId));
     editorMembers.value = toMembers([p.editorId, ...(p.editorUserIds ?? [])]);
 
-    const draft = await wiki.loadDraft(pageId.value);
-    if (draft) {
-      title.value = draft.title;
-      content.value = draft.content;
-      visibility.value = draft.visibility;
-      viewerMembers.value = toMembers(draft.allowedUserIds.filter((id) => id !== p.editorId));
-      hasDraft.value = true;
-      draftSavedAt.value = draft.updatedAt;
-    } else {
+    try {
+      const draft = await wiki.loadDraft(pageId.value);
+      if (draft) {
+        title.value = draft.title;
+        content.value = draft.content;
+        visibility.value = draft.visibility;
+        viewerMembers.value = toMembers(draft.allowedUserIds.filter((id) => id !== p.editorId));
+        hasDraft.value = true;
+        draftSavedAt.value = draft.updatedAt;
+      } else {
+        hasDraft.value = false;
+        draftSavedAt.value = null;
+      }
+    } catch {
+      // 草稿加载失败不阻塞编辑器，仅清除状态
       hasDraft.value = false;
       draftSavedAt.value = null;
     }
 
-    const pending = await wiki.getWikiConflictDraft(pageId.value);
-    if (pending) {
-      saveConflictSession({
-        pageId: pageId.value,
-        spaceId: spaceId.value,
-        baseRevNo: pending.baseRevNo,
-        mergedDraft: pending.mergedDraft,
-        title: title.value,
-        visibility: visibility.value,
-        allowedUserIds: parseAllowedIds(),
-      });
-      await router.push({
-        name: 'page-conflict',
-        params: { spaceId: spaceId.value, pageId: pageId.value },
-      });
-      return;
+    try {
+      const pending = await wiki.getWikiConflictDraft(pageId.value);
+      if (pending) {
+        saveConflictSession({
+          pageId: pageId.value,
+          spaceId: spaceId.value,
+          baseRevNo: pending.baseRevNo,
+          mergedDraft: pending.mergedDraft,
+          title: title.value,
+          visibility: visibility.value,
+          allowedUserIds: parseAllowedIds(),
+        });
+        await router.push({
+          name: 'page-conflict',
+          params: { spaceId: spaceId.value, pageId: pageId.value },
+        });
+        return;
+      }
+    } catch {
+      // 冲突草稿加载失败不阻塞编辑器
     }
 
     published.value = false;
