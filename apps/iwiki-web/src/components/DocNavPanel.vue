@@ -174,7 +174,7 @@ function onToggleOnly(item: NavItem) {
   gap: 0.45rem;
   width: 100%;
   border: 0;
-  background: #f8fafc;
+  background: var(--iwiki-muted);
   padding: 0.65rem 0.75rem;
   cursor: pointer;
   font: inherit;
@@ -198,7 +198,7 @@ function onToggleOnly(item: NavItem) {
   font-size: 0.65rem;
   font-weight: 600;
   color: var(--iwiki-muted-fg);
-  background: #eef2f7;
+  background: var(--iwiki-muted);
   padding: 0.1rem 0.4rem;
   border-radius: 999px;
 }
@@ -217,10 +217,10 @@ function onToggleOnly(item: NavItem) {
   transition: background 0.15s ease;
 }
 .doc-nav-panel__row:hover {
-  background: #f1f5f9;
+  background: var(--iwiki-muted);
 }
 .doc-nav-panel__row--active {
-  background: var(--iwiki-primary-soft, #eff6ff);
+  background: var(--iwiki-primary-soft);
 }
 .doc-nav-panel__main {
   display: flex;
@@ -239,7 +239,7 @@ function onToggleOnly(item: NavItem) {
   text-align: left;
 }
 .doc-nav-panel__row--active .doc-nav-panel__main {
-  color: #1d4ed8;
+  color: var(--iwiki-primary-hover);
   font-weight: 600;
 }
 .doc-nav-panel__row:hover .doc-nav-panel__main {
@@ -249,14 +249,14 @@ function onToggleOnly(item: NavItem) {
   width: 0.35rem;
   height: 0.35rem;
   border-radius: 50%;
-  background: #cbd5e1;
+  background: var(--iwiki-border-strong);
   flex-shrink: 0;
 }
 .doc-nav-panel__dot[data-depth='0'] {
-  background: #3b82f6;
+  background: var(--iwiki-primary);
 }
 .doc-nav-panel__dot[data-depth='1'] {
-  background: #60a5fa;
+  background: var(--iwiki-primary);
 }
 .doc-nav-panel__label {
   min-width: 0;
@@ -275,7 +275,7 @@ function onToggleOnly(item: NavItem) {
   border: 0;
   background: transparent;
   border-radius: 4px;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
   cursor: pointer;
   padding: 0;
   transition:
@@ -284,8 +284,8 @@ function onToggleOnly(item: NavItem) {
     color 0.15s ease;
 }
 .doc-nav-panel__chevron:hover {
-  background: rgba(15, 23, 42, 0.06);
-  color: #475569;
+  background: var(--iwiki-muted);
+  color: var(--iwiki-fg-secondary);
 }
 .doc-nav-panel__chevron--open {
   transform: rotate(90deg);

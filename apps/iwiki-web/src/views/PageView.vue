@@ -212,12 +212,6 @@ function formatReadTime(readAt: string): string {
     <div class="doc-page__scroll">
       <PermissionGate v-if="!canView" :page="page" />
       <article v-else-if="space" class="doc-article iwiki-animate-in">
-        <nav class="doc-article__breadcrumb" aria-label="面包屑">
-          <button type="button" class="doc-article__crumb" @click="goSpaces">文档</button>
-          <span class="doc-article__sep">/</span>
-          <span class="doc-article__crumb-text">{{ space.name }}</span>
-        </nav>
-
         <header class="doc-article__header">
           <div class="doc-article__header-main">
             <h1 class="doc-article__title">{{ page.title }}</h1>
@@ -245,16 +239,6 @@ function formatReadTime(readAt: string): string {
               <SlTag>{{ wiki.visibilityLabel(page.visibility) }}</SlTag>
             </div>
           </div>
-          <SlButton
-            v-if="canEdit"
-            variant="secondary"
-            size="sm"
-            class="doc-article__edit"
-            @click="goEdit"
-          >
-            编辑
-          </SlButton>
-          <EditRequestButton v-else :page="page" class="doc-article__edit" />
         </header>
 
         <div class="doc-article__body iwiki-prose">
@@ -262,6 +246,16 @@ function formatReadTime(readAt: string): string {
           <SlMarkdownView v-else :content="displayContent" @navigate="onMarkdownNavigate" />
         </div>
       </article>
+      <SlButton
+        v-if="page && canEdit"
+        variant="secondary"
+        size="sm"
+        class="doc-article__edit"
+        @click="goEdit"
+      >
+        编辑
+      </SlButton>
+      <EditRequestButton v-else-if="page" :page="page" class="doc-article__edit" />
     </div>
     <DocNavPanel v-if="canView" />
 
@@ -316,11 +310,11 @@ function formatReadTime(readAt: string): string {
 .doc-page {
   position: relative;
   min-height: calc(100vh - var(--iwiki-header-h));
-  background: var(--iwiki-bg);
+  background: var(--iwiki-card);
 }
 .doc-page__scroll {
   min-height: calc(100vh - var(--iwiki-header-h));
-  padding: 2rem 1.5rem 6rem;
+  padding: 2.5rem 2rem 7rem;
   display: flex;
   justify-content: center;
 }
@@ -339,42 +333,18 @@ function formatReadTime(readAt: string): string {
   max-width: var(--iwiki-prose-width);
 }
 .doc-article__breadcrumb {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  font-size: 0.75rem;
-  color: var(--iwiki-muted-fg);
-  margin-bottom: 1.25rem;
+  display: none;
 }
-.doc-article__crumb {
-  border: none;
-  background: none;
-  padding: 0;
-  font-family: inherit;
-  font-size: inherit;
-  color: var(--iwiki-primary);
-  cursor: pointer;
-}
-.doc-article__crumb:hover { text-decoration: underline; }
-.doc-article__crumb-text { color: var(--iwiki-muted-fg); }
-.doc-article__sep { opacity: 0.4; }
 .doc-article__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  padding-bottom: 1.5rem;
-  margin-bottom: 2rem;
-  border-bottom: 1px solid var(--iwiki-border-subtle);
+  margin-bottom: 1.75rem;
 }
-.doc-article__header-main { min-width: 0; flex: 1; }
+.doc-article__header-main { min-width: 0; }
 .doc-article__title {
-  font-size: 2rem;
-  font-weight: 700;
-  letter-spacing: -0.035em;
-  line-height: 1.2;
-  margin: 0 0 0.875rem;
+  font-size: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  margin: 0 0 0.75rem;
   color: var(--iwiki-fg);
 }
 .doc-article__meta {
@@ -382,7 +352,7 @@ function formatReadTime(readAt: string): string {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   color: var(--iwiki-muted-fg);
 }
 .doc-article__editors {
@@ -406,7 +376,7 @@ function formatReadTime(readAt: string): string {
   font: inherit;
   color: var(--iwiki-primary);
   cursor: pointer;
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
 }
 .doc-article__readers:hover {
   text-decoration: underline;
@@ -416,11 +386,17 @@ function formatReadTime(readAt: string): string {
   height: 3px;
   border-radius: 50%;
   background: currentColor;
-  opacity: 0.45;
+  opacity: 0.4;
 }
-.doc-article__edit { flex-shrink: 0; margin-top: 0.25rem; }
+.doc-article__edit {
+  position: fixed;
+  right: 1.5rem;
+  top: calc(var(--iwiki-header-h) + 1.5rem);
+  z-index: 20;
+  flex-shrink: 0;
+}
 .doc-article__body {
-  padding: 0 0.125rem;
+  padding: 0;
 }
 .doc-article__loading {
   display: flex;
@@ -514,11 +490,11 @@ function formatReadTime(readAt: string): string {
   align-items: center;
   gap: 0.75rem;
   padding: 0.5rem;
-  border-radius: 0.375rem;
-  transition: background-color 0.2s;
+  border-radius: var(--iwiki-radius);
+  transition: background-color var(--iwiki-duration) var(--iwiki-ease);
 }
 .doc-readers-list__item:hover {
-  background: var(--iwiki-bg-hover);
+  background: var(--iwiki-muted);
 }
 .doc-readers-list__avatar {
   flex-shrink: 0;
@@ -555,20 +531,17 @@ function formatReadTime(readAt: string): string {
   color: var(--iwiki-muted-fg);
 }
 @media (max-width: 900px) {
-  .doc-page__scroll { padding: 1.5rem 1.125rem 5rem; }
-  .doc-article__title { font-size: 1.625rem; }
-  .doc-article__header {
-    flex-direction: column;
-    align-items: stretch;
+  .doc-page__scroll { padding: 1.75rem 1.25rem 5rem; }
+  .doc-article__title { font-size: 1.5rem; }
+  .doc-article__edit {
+    position: static;
+    margin-bottom: 0.75rem;
   }
-  .doc-article__edit { align-self: flex-start; }
-  /* 宽表格/代码块等在窄屏内横向滚动，不撑破页面 */
   .doc-article { min-width: 0; }
   .doc-article__body { overflow-x: auto; }
 }
 @media (max-width: 640px) {
   .doc-page__scroll { padding: 1.25rem 1rem 4rem; }
   .doc-article__title { font-size: 1.375rem; }
-  .doc-article__breadcrumb { margin-bottom: 1rem; }
 }
 </style>

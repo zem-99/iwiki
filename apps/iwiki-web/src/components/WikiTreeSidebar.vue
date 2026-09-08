@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 import { useWikiUiStore } from '@/stores/wiki-ui';
 import { useSidebarResize } from '@/composables/useSidebarResize';
-import IWikiBrand from '@/components/IWikiBrand.vue';
 import WikiTreeBranch, { type BranchNode } from '@/components/WikiTreeBranch.vue';
 import WikiTreeContextMenu from '@/components/WikiTreeContextMenu.vue';
 import { useWikiTreeContextMenu } from '@/composables/wiki/useWikiTreeContextMenu';
@@ -312,10 +311,6 @@ function onRootContextMenu(e: MouseEvent) {
     class="wiki-tree"
     :class="{ 'wiki-tree--resizing': resizing, 'wiki-tree--mobile-open': ui.sidebarMobileOpen }"
   >
-    <div class="wiki-tree__brand-bar">
-      <IWikiBrand />
-    </div>
-
     <nav class="wiki-tree__nav" aria-label="文档目录">
       <button
         type="button"
@@ -323,7 +318,7 @@ function onRootContextMenu(e: MouseEvent) {
         :class="{ 'wiki-tree__home--active': isSpacesHome && !focusSpaceId }"
         @click="router.push({ name: 'spaces' })"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/>
         </svg>
         <span>文档首页</span>
@@ -335,7 +330,7 @@ function onRootContextMenu(e: MouseEvent) {
         :class="{ 'wiki-tree__home--active': isMyDocuments }"
         @click="router.push({ name: 'my-documents' })"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
           <path d="M14 2v6h6"/>
         </svg>
@@ -471,40 +466,39 @@ function onRootContextMenu(e: MouseEvent) {
   position: absolute; top: 0; right: -3px; width: 6px; height: 100%;
   cursor: col-resize; z-index: 2; touch-action: none;
 }
-.wiki-tree__resize:hover { background: rgba(59, 130, 246, 0.15); }
+.wiki-tree__resize:hover { background: var(--iwiki-ring); }
 .wiki-tree__brand-bar {
-  flex-shrink: 0; padding: 1rem 1rem 0.875rem;
-  border-bottom: 1px solid var(--iwiki-border-subtle);
+  display: none;
 }
 .wiki-tree__nav {
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
-  overscroll-behavior: contain; padding: 0.75rem 0.625rem 1.5rem;
+  overscroll-behavior: contain; padding: 0.75rem 0.5rem 1.5rem;
   -webkit-overflow-scrolling: touch;
 }
 .wiki-tree__home {
   display: flex; align-items: center; gap: 0.5rem; width: 100%;
-  min-height: 2.125rem; padding: 0.4375rem 0.625rem; margin-bottom: 0.25rem;
+  min-height: 2rem; padding: 0.375rem 0.5rem; margin-bottom: 1px;
   border: none; background: transparent; font-family: inherit; font-size: 0.8125rem;
-  font-weight: 500; line-height: 1.45; color: var(--iwiki-fg-secondary);
+  font-weight: 400; line-height: 1.45; color: var(--iwiki-fg-secondary);
   border-radius: var(--iwiki-radius); cursor: pointer;
   transition: background var(--iwiki-duration) var(--iwiki-ease), color var(--iwiki-duration) var(--iwiki-ease);
 }
-.wiki-tree__home svg { flex-shrink: 0; opacity: 0.7; }
+.wiki-tree__home svg { flex-shrink: 0; opacity: 0.75; }
 .wiki-tree__home:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
-.wiki-tree__home--active { background: var(--iwiki-primary-soft); color: var(--iwiki-primary); }
+.wiki-tree__home--active { background: var(--iwiki-primary-soft); color: var(--iwiki-primary); font-weight: 500; }
 .wiki-tree__home--active svg { opacity: 1; color: var(--iwiki-primary); }
-.wiki-tree__home--secondary { margin-bottom: 0.75rem; }
-.wiki-tree__section { padding-top: 0.125rem; border-top: 1px solid var(--iwiki-border-subtle); }
+.wiki-tree__home--secondary { margin-bottom: 0.625rem; }
+.wiki-tree__section { padding-top: 0.5rem; margin-top: 0.25rem; border-top: 1px solid var(--iwiki-border-subtle); }
 .wiki-tree__section-label {
-  display: block; padding: 0.625rem 0.625rem 0.375rem; font-size: 0.6875rem;
-  font-weight: 500; letter-spacing: 0.04em; color: var(--iwiki-muted-fg);
+  display: block; padding: 0.375rem 0.5rem 0.25rem; font-size: 0.75rem;
+  font-weight: 600; letter-spacing: 0; color: var(--iwiki-fg);
 }
 .wiki-tree__group-label {
-  margin: 0.5rem 0.375rem 0.25rem; padding: 0 0.25rem;
-  font-size: 0.6875rem; font-weight: 600; color: var(--iwiki-muted-fg);
+  margin: 0.5rem 0.25rem 0.25rem; padding: 0 0.25rem;
+  font-size: 0.6875rem; font-weight: 500; color: var(--iwiki-muted-fg);
 }
 .wiki-tree__empty {
-  margin: 0; padding: 0.375rem 0.625rem 0.75rem; font-size: 0.75rem;
+  margin: 0; padding: 0.375rem 0.5rem 0.75rem; font-size: 0.75rem;
   color: var(--iwiki-muted-fg); line-height: 1.5;
 }
 .wiki-tree__publish-hint, .wiki-tree__subspace-hint {
@@ -514,7 +508,7 @@ function onRootContextMenu(e: MouseEvent) {
   display: block; margin: 0.625rem 0 0.375rem; font-size: 0.8125rem; font-weight: 500;
 }
 .wiki-tree__publish-select {
-  width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--iwiki-border-subtle);
+  width: 100%; padding: 0.5rem 0.75rem; border: 1px solid var(--iwiki-border);
   border-radius: var(--iwiki-radius); font-family: inherit; font-size: 0.875rem; background: #fff;
 }
 @media (max-width: 900px) {

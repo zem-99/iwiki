@@ -1122,7 +1122,7 @@ onUnmounted(() => {
 }
 .ai-panel--hero.ai-panel--inline-expanded {
   border: none;
-  background: linear-gradient(180deg, #fff 0%, #fafbff 100%);
+  background: var(--iwiki-card);
   box-shadow: var(--iwiki-shadow-sm);
 }
 .ai-panel--hero.ai-panel--hero-chatting {
@@ -1225,7 +1225,7 @@ onUnmounted(() => {
   padding: 0.6875rem 1.125rem 0.6875rem 0.9375rem;
   border: 1px solid rgba(59, 130, 246, 0.18);
   border-radius: 999px;
-  background: linear-gradient(135deg, #fff 0%, #f5f6ff 100%);
+  background: var(--iwiki-card);
   backdrop-filter: blur(12px);
   box-shadow: 0 8px 28px rgba(59, 130, 246, 0.16);
   color: var(--iwiki-primary);
@@ -1624,7 +1624,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 1.125rem;
-  background: linear-gradient(180deg, rgba(248, 249, 251, 0.6) 0%, rgba(255, 255, 255, 0) 100%);
+  background: linear-gradient(180deg, var(--iwiki-muted) 0%, transparent 100%);
 }
 .ai-msg__markdown :deep(.sl-markdown) {
   font-size: 0.875rem;
@@ -1667,7 +1667,7 @@ onUnmounted(() => {
 }
 .ai-msg__avatar--ai {
   color: #fff;
-  background: linear-gradient(135deg, #60a5fa 0%, var(--iwiki-primary) 100%);
+  background: var(--iwiki-primary);
   box-shadow: 0 2px 8px rgba(59, 130, 246, 0.28);
 }
 .ai-msg__body {
@@ -1707,7 +1707,7 @@ onUnmounted(() => {
   box-shadow: var(--iwiki-shadow-xs);
 }
 .ai-msg--user .ai-msg__bubble {
-  background: linear-gradient(135deg, #60a5fa 0%, var(--iwiki-primary) 100%);
+  background: var(--iwiki-primary);
   color: #fff;
   border-bottom-right-radius: 0.3125rem;
   box-shadow: 0 4px 14px rgba(59, 130, 246, 0.22);
@@ -1719,7 +1719,7 @@ onUnmounted(() => {
   margin-bottom: 0.5rem;
   border: 1px dashed rgba(59, 130, 246, 0.22);
   border-radius: 0.75rem;
-  background: linear-gradient(180deg, rgba(239, 246, 255, 0.95) 0%, rgba(248, 250, 252, 0.95) 100%);
+  background: var(--iwiki-muted);
   overflow: hidden;
 }
 .ai-msg__thinking--live {
@@ -1737,7 +1737,7 @@ onUnmounted(() => {
   font-family: inherit;
   font-size: 0.75rem;
   font-weight: 600;
-  color: #2563eb;
+  color: var(--iwiki-primary-hover);
   cursor: pointer;
   text-align: left;
 }
@@ -1761,7 +1761,7 @@ onUnmounted(() => {
   display: block;
   font-size: 0.75rem;
   line-height: 1.6;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
   white-space: pre-wrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -1896,7 +1896,7 @@ onUnmounted(() => {
   height: 2.25rem;
   border: none;
   border-radius: 0.625rem;
-  background: linear-gradient(135deg, #60a5fa 0%, var(--iwiki-primary) 100%);
+  background: var(--iwiki-primary);
   color: #fff;
   cursor: pointer;
   transition: opacity var(--iwiki-duration) var(--iwiki-ease),

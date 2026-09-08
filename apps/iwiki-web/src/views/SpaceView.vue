@@ -194,7 +194,7 @@ async function createPage() {
 .space-view {
   min-height: calc(100vh - var(--iwiki-header-h));
   border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg, #f8fafc);
+  background: var(--iwiki-bg);
 }
 .space-view__inner {
   max-width: 40rem;
@@ -210,7 +210,7 @@ async function createPage() {
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__title-row {
   display: flex;
@@ -223,10 +223,10 @@ async function createPage() {
   font-weight: 700;
   margin: 0;
   letter-spacing: -0.02em;
-  color: var(--iwiki-fg, #0f172a);
+  color: var(--iwiki-fg);
 }
 .space-view__desc {
-  color: var(--iwiki-muted-fg, #64748b);
+  color: var(--iwiki-muted-fg);
   font-size: 0.875rem;
   margin: 0 0 0.85rem;
   line-height: 1.6;
@@ -242,7 +242,7 @@ async function createPage() {
   margin: 0 0 0.65rem;
   font-size: 0.75rem;
   font-weight: 650;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
   letter-spacing: 0.02em;
 }
 .space-view__list {
@@ -259,7 +259,7 @@ async function createPage() {
   align-items: center;
   gap: 0.65rem;
   padding: 0.7rem 0.85rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 10px;
   background: #fff;
   text-align: left;
@@ -267,15 +267,15 @@ async function createPage() {
   color: inherit;
 }
 .space-view__item:hover {
-  border-color: #99f6e4;
-  background: #f0fdfa;
+  border-color: var(--iwiki-primary-border);
+  background: var(--iwiki-primary-soft);
 }
 .space-view__space-card {
   display: flex;
   align-items: stretch;
   gap: 0.75rem;
   padding: 0.8rem 0.85rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 12px;
   background: #fff;
   transition: border-color var(--iwiki-duration) var(--iwiki-ease),
@@ -283,7 +283,7 @@ async function createPage() {
               transform var(--iwiki-duration) var(--iwiki-ease);
 }
 .space-view__space-card:hover {
-  border-color: var(--iwiki-primary-border, #99f6e4);
+  border-color: var(--iwiki-primary-border);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
   transform: translateY(-1px);
 }
@@ -308,7 +308,7 @@ async function createPage() {
 }
 .space-view__space-desc {
   overflow: hidden;
-  color: var(--iwiki-muted-fg, #64748b);
+  color: var(--iwiki-muted-fg);
   font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -320,10 +320,10 @@ async function createPage() {
   align-items: center;
   gap: 0.35rem;
   padding: 0.45rem 0.7rem;
-  border: 1px solid var(--iwiki-primary-border, #99f6e4);
+  border: 1px solid var(--iwiki-primary-border);
   border-radius: 8px;
-  background: var(--iwiki-primary-soft, #f0fdfa);
-  color: var(--iwiki-primary, #0f766e);
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
   font: inherit;
   font-size: 0.75rem;
   font-weight: 650;
@@ -332,12 +332,12 @@ async function createPage() {
               color var(--iwiki-duration) var(--iwiki-ease);
 }
 .space-view__focus-button:hover {
-  background: var(--iwiki-primary, #0f766e);
+  background: var(--iwiki-primary);
   color: #fff;
 }
 .space-view__item-icon {
   flex-shrink: 0;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__item-label {
   flex: 1;
@@ -349,18 +349,18 @@ async function createPage() {
   white-space: nowrap;
 }
 .space-view__item-arrow {
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__more,
 .space-view__more-wrap {
   margin: 0.5rem 0 1rem;
   font-size: 0.75rem;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-view__more-btn {
   border: 0;
   background: transparent;
-  color: #0f766e;
+  color: var(--iwiki-primary);
   font-size: 0.8125rem;
   font-weight: 650;
   cursor: pointer;

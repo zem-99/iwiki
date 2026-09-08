@@ -123,7 +123,7 @@ function openPage(pageSpaceId: string, pageId: string) {
 .space-catalog {
   min-height: calc(100vh - var(--iwiki-header-h));
   border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg, #f8fafc);
+  background: var(--iwiki-bg);
 }
 .space-catalog__inner {
   max-width: 46rem;
@@ -133,9 +133,9 @@ function openPage(pageSpaceId: string, pageId: string) {
 .space-catalog__header {
   margin-bottom: 1.75rem;
   padding: 1.4rem 1.5rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 14px;
-  background: linear-gradient(135deg, #ffffff 0%, var(--iwiki-primary-soft, #f0fdfa) 100%);
+  background: linear-gradient(135deg, #ffffff 0%, var(--iwiki-primary-soft) 100%);
 }
 .space-catalog__heading {
   display: flex;
@@ -149,7 +149,7 @@ function openPage(pageSpaceId: string, pageId: string) {
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--iwiki-muted-fg);
 }
 .space-catalog__title {
   font-size: 1.5rem;
@@ -168,7 +168,7 @@ function openPage(pageSpaceId: string, pageId: string) {
   margin: 0 0 0.65rem;
   font-size: 0.75rem;
   font-weight: 650;
-  color: #64748b;
+  color: var(--iwiki-muted-fg);
 }
 .space-catalog__list {
   list-style: none;
@@ -185,7 +185,7 @@ function openPage(pageSpaceId: string, pageId: string) {
   justify-content: space-between;
   gap: 0.65rem;
   padding: 0.7rem 0.85rem;
-  border: 1px solid var(--iwiki-border-subtle, #e2e8f0);
+  border: 1px solid var(--iwiki-border-subtle);
   border-radius: 12px;
   background: #fff;
   text-align: left;
@@ -196,8 +196,8 @@ function openPage(pageSpaceId: string, pageId: string) {
               transform var(--iwiki-duration) var(--iwiki-ease);
 }
 .space-catalog__item:hover {
-  border-color: #99f6e4;
-  background: #f0fdfa;
+  border-color: var(--iwiki-primary-border);
+  background: var(--iwiki-primary-soft);
   transform: translateY(-1px);
 }
 .space-catalog__item--space {
@@ -205,7 +205,7 @@ function openPage(pageSpaceId: string, pageId: string) {
 }
 .space-catalog__item-icon {
   flex-shrink: 0;
-  color: var(--iwiki-primary, #0f766e);
+  color: var(--iwiki-primary);
 }
 .space-catalog__item-copy {
   min-width: 0;
@@ -216,14 +216,14 @@ function openPage(pageSpaceId: string, pageId: string) {
 }
 .space-catalog__item-desc {
   overflow: hidden;
-  color: var(--iwiki-muted-fg, #64748b);
+  color: var(--iwiki-muted-fg);
   font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .space-catalog__item-action {
   flex-shrink: 0;
-  color: var(--iwiki-primary, #0f766e);
+  color: var(--iwiki-primary);
   font-size: 0.75rem;
   font-weight: 650;
 }

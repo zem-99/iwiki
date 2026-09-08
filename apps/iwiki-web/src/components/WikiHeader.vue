@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 import { useWikiUiStore } from '@/stores/wiki-ui';
 import { useAuthStore } from '@/stores/auth';
-import IWikiBrand from '@/components/IWikiBrand.vue';
 import AddDocButton from '@/components/AddDocButton.vue';
 import NotificationBell from '@/components/NotificationBell.vue';
+import IWikiBrand from '@/components/IWikiBrand.vue';
 import { useStartNewDocument } from '@/composables/wiki/useStartNewDocument';
 import { useUserAvatar } from '@/composables/useUserAvatar';
 
@@ -17,20 +17,31 @@ const router = useRouter();
 const wiki = useWikiStore();
 const ui = useWikiUiStore();
 const auth = useAuthStore();
-const mobileOpen = ref(false);
 const { startNewDocument } = useStartNewDocument();
 const avatarUrl = useUserAvatar();
+
+const userMenuOpen = ref(false);
+
+const space = computed(() => {
+  const id = route.params.spaceId as string | undefined;
+  return id ? wiki.getSpace(id) : undefined;
+});
+const page = computed(() => {
+  const id = route.params.pageId as string | undefined;
+  return id ? wiki.getPage(id) : undefined;
+});
 
 function isActive(name: string) {
   return route.name === name;
 }
 
 function goProfile() {
-  mobileOpen.value = false;
+  userMenuOpen.value = false;
   router.push({ name: 'profile' });
 }
 
 function logout() {
+  userMenuOpen.value = false;
   auth.logout();
   router.replace({ name: 'login' });
 }
@@ -42,96 +53,101 @@ function logout() {
       <button
         v-if="showSidebarToggle"
         type="button"
-        class="wiki-header__sidebar-btn"
+        class="wiki-header__icon-btn wiki-header__sidebar-btn"
         aria-label="打开文档目录"
         @click="ui.toggleSidebarMobile()"
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M4 6h16M4 12h10M4 18h16"/>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M4 6h16M4 12h16M4 18h16" />
         </svg>
       </button>
 
-      <IWikiBrand v-if="showBrand" class="wiki-header__brand" />
-
-      <nav v-if="showBrand" class="wiki-header__nav" aria-label="主导航">
+      <!-- 面包屑：空间 / 文档 -->
+      <nav v-if="space" class="wiki-header__crumbs" aria-label="位置">
+        <IWikiBrand class="wiki-header__crumbs-brand" />
+        <span class="wiki-header__crumb-sep">/</span>
+        <button type="button" class="wiki-header__crumb" @click="router.push({ name: 'spaces' })">文档</button>
+        <span class="wiki-header__crumb-sep">/</span>
         <button
           type="button"
-          class="wiki-header__link"
-          :class="{ 'wiki-header__link--active': isActive('spaces') }"
-          @click="router.push({ name: 'spaces' }); mobileOpen = false"
+          class="wiki-header__crumb"
+          @click="router.push({ name: 'space', params: { spaceId: space.id } })"
         >
-          文档
+          {{ space.name }}
         </button>
-        <button
-          type="button"
-          class="wiki-header__link"
-          :class="{ 'wiki-header__link--active': isActive('teams') }"
-          @click="router.push({ name: 'teams' }); mobileOpen = false"
-        >
-          团队
-        </button>
+        <template v-if="page">
+          <span class="wiki-header__crumb-sep">/</span>
+          <span class="wiki-header__crumb wiki-header__crumb--current">{{ page.title }}</span>
+        </template>
       </nav>
-
-      <div v-else class="wiki-header__spacer" />
+      <div v-else class="wiki-header__brand-wrap">
+        <IWikiBrand />
+        <span class="wiki-header__spacer" />
+      </div>
 
       <div class="wiki-header__actions">
-        <AddDocButton
-          v-if="!showBrand"
-          class="wiki-header__add"
-          @click="startNewDocument()"
-        />
+        <!-- 顶部搜索入口（飞书式，点击打开全屏搜索面板） -->
         <button
           type="button"
           class="wiki-header__search"
-          :class="{ 'wiki-header__search--active': ui.searchOpen }"
-          :aria-label="ui.searchOpen ? '关闭搜索' : '搜索文档'"
-          @click="ui.toggleSearch()"
+          :class="{ 'wiki-header__search--open': ui.searchOpen }"
+          aria-label="搜索文档"
+          @click="ui.openSearch()"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
           </svg>
+          <span class="wiki-header__search-text">{{ ui.searchQuery || '搜索文档' }}</span>
+          <kbd class="wiki-header__kbd">/</kbd>
         </button>
 
+        <AddDocButton v-if="!showBrand" class="wiki-header__add" @click="startNewDocument()" />
         <NotificationBell />
 
-        <button type="button" class="wiki-header__user" @click="goProfile">
-          <SlAvatar :name="wiki.currentUser.name" :src="avatarUrl" size="sm" />
-          <span class="wiki-header__username">{{ wiki.currentUser.name }}</span>
-        </button>
+        <div class="wiki-header__user-wrap">
+          <button
+            type="button"
+            class="wiki-header__user"
+            :class="{ 'wiki-header__user--open': userMenuOpen }"
+            aria-label="账号"
+            :aria-expanded="userMenuOpen"
+            @click="userMenuOpen = !userMenuOpen"
+          >
+            <SlAvatar :name="wiki.currentUser.name" :src="avatarUrl" size="sm" />
+          </button>
+          <Transition name="user-menu">
+            <div v-if="userMenuOpen" class="wiki-header__user-menu">
+              <div class="wiki-header__user-card">
+                <SlAvatar :name="wiki.currentUser.name" :src="avatarUrl" size="md" />
+                <div class="wiki-header__user-info">
+                  <span class="wiki-header__user-name">{{ wiki.currentUser.name }}</span>
+                  <span class="wiki-header__user-role">文档成员</span>
+                </div>
+              </div>
+              <button type="button" class="wiki-header__menu-item" @click="goProfile">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" />
+                </svg>
+                个人设置
+              </button>
+              <button type="button" class="wiki-header__menu-item" @click="router.push({ name: 'my-documents' }); userMenuOpen = false">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
+                </svg>
+                我的文档
+              </button>
+              <div class="wiki-header__menu-divider" />
+              <button type="button" class="wiki-header__menu-item wiki-header__menu-item--danger" @click="logout">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" />
+                </svg>
+                退出登录
+              </button>
+            </div>
+          </Transition>
+        </div>
       </div>
-
-      <button
-        type="button"
-        class="wiki-header__menu-btn"
-        aria-label="菜单"
-        @click="mobileOpen = !mobileOpen"
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path v-if="!mobileOpen" d="M4 6h16M4 12h16M4 18h16" />
-          <path v-else d="M6 6l12 12M18 6L6 18" />
-        </svg>
-      </button>
     </div>
-
-    <Transition name="mobile-nav">
-      <div v-if="mobileOpen" class="wiki-header__mobile">
-        <button type="button" class="wiki-header__mobile-link" @click="router.push({ name: 'spaces' }); mobileOpen = false">
-          文档
-        </button>
-        <button type="button" class="wiki-header__mobile-link" @click="router.push({ name: 'teams' }); mobileOpen = false">
-          团队
-        </button>
-        <button type="button" class="wiki-header__mobile-link" @click="router.push({ name: 'my-documents' }); mobileOpen = false">
-          我的文档
-        </button>
-        <button type="button" class="wiki-header__mobile-link" @click="goProfile">
-          个人设置
-        </button>
-        <button type="button" class="wiki-header__mobile-link wiki-header__mobile-link--muted" @click="logout(); mobileOpen = false">
-          退出登录
-        </button>
-      </div>
-    </Transition>
   </header>
 </template>
 
@@ -140,166 +156,236 @@ function logout() {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(16px) saturate(1.2);
+  background: var(--iwiki-card);
   border-bottom: 1px solid var(--iwiki-border-subtle);
 }
 .wiki-header__inner {
   display: flex;
   align-items: center;
   height: var(--iwiki-header-h);
-  gap: 1rem;
-  padding: 0 1.25rem;
+  gap: 0.75rem;
+  padding: 0 1rem;
 }
-.wiki-header__brand { margin-right: 0.25rem; }
-.wiki-header__sidebar-btn {
-  display: none;
+
+/* 面包屑 */
+.wiki-header__crumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg-secondary);
+}
+.wiki-header__crumb {
+  /* 飞书面包屑规范：单层级宽度 162px（约 10 个中文字符），超出省略 */
+  max-width: 10.125rem;
+  padding: 0.25rem 0.375rem;
+  border: none;
+  background: transparent;
+  border-radius: var(--iwiki-radius-sm);
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              color var(--iwiki-duration) var(--iwiki-ease);
+}
+.wiki-header__crumb:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
+.wiki-header__crumb--current {
+  color: var(--iwiki-fg);
+  font-weight: 500;
+  cursor: default;
+}
+.wiki-header__crumb--current:hover { background: transparent; }
+.wiki-header__crumb-sep {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border: 1px solid transparent;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  color: var(--iwiki-muted-fg);
+  font-size: 0.75rem;
+  line-height: 1;
+}
+.wiki-header__spacer { flex: 1; }
+.wiki-header__brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1;
+  min-width: 0;
+}
+.wiki-header__crumbs-brand { margin-right: 0.125rem; }
+
+.wiki-header__icon-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border: none;
   background: transparent;
   border-radius: var(--iwiki-radius);
   color: var(--iwiki-fg-secondary);
   cursor: pointer;
   flex-shrink: 0;
 }
-.wiki-header__sidebar-btn:hover {
-  background: var(--iwiki-muted);
-  border-color: var(--iwiki-border-subtle);
-}
-.wiki-header__spacer { flex: 1; }
-.wiki-header__nav {
-  display: flex;
-  gap: 0.125rem;
-  flex: 1;
-}
-.wiki-header__link {
-  padding: 0.375rem 0.75rem;
-  border: none;
-  background: transparent;
-  font-family: inherit;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--iwiki-fg-secondary);
-  border-radius: var(--iwiki-radius);
-  cursor: pointer;
-  transition: color var(--iwiki-duration) var(--iwiki-ease),
-              background var(--iwiki-duration) var(--iwiki-ease);
-}
-.wiki-header__link:hover {
-  color: var(--iwiki-fg);
-  background: var(--iwiki-muted);
-}
-.wiki-header__link--active {
-  color: var(--iwiki-primary);
-  background: var(--iwiki-primary-soft);
-}
+.wiki-header__icon-btn:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
+.wiki-header__sidebar-btn { display: none; }
+
 .wiki-header__actions {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.25rem;
   margin-left: auto;
 }
-.wiki-header__add :deep(.add-doc-btn) {
-  width: 2.25rem;
-  height: 2.25rem;
-}
+
+/* 顶部搜索 */
 .wiki-header__search {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  gap: 0.4rem;
+  width: 12rem;
+  height: 1.875rem;
+  padding: 0 0.5rem;
+  margin-right: 0.25rem;
+  background: var(--iwiki-muted);
   border: 1px solid transparent;
-  background: transparent;
   border-radius: var(--iwiki-radius);
-  color: var(--iwiki-fg-secondary);
+  color: var(--iwiki-muted-fg);
+  font-family: inherit;
+  font-size: 0.8125rem;
   cursor: pointer;
-  transition: background var(--iwiki-duration) var(--iwiki-ease),
-              color var(--iwiki-duration) var(--iwiki-ease),
+  transition: width var(--iwiki-duration) var(--iwiki-ease),
+              background var(--iwiki-duration) var(--iwiki-ease),
               border-color var(--iwiki-duration) var(--iwiki-ease);
 }
-.wiki-header__search:hover {
-  background: var(--iwiki-muted);
-  color: var(--iwiki-fg);
-  border-color: var(--iwiki-border-subtle);
-}
-.wiki-header__search--active {
-  background: var(--iwiki-primary-soft);
+.wiki-header__search:hover { background: var(--iwiki-border-subtle); }
+.wiki-header__search--open {
+  background: var(--iwiki-card);
+  border-color: var(--iwiki-primary);
+  box-shadow: 0 0 0 3px var(--iwiki-ring);
   color: var(--iwiki-primary);
-  border-color: var(--iwiki-primary-border);
 }
+.wiki-header__search svg { flex-shrink: 0; }
+.wiki-header__search-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--iwiki-muted-fg);
+}
+.wiki-header__kbd {
+  flex-shrink: 0;
+  padding: 0 0.25rem;
+  border: 1px solid var(--iwiki-border);
+  border-radius: var(--iwiki-radius-sm);
+  background: var(--iwiki-card);
+  font-family: var(--iwiki-mono);
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  color: var(--iwiki-muted-fg);
+}
+
+.wiki-header__add :deep(.add-doc-btn) {
+  width: 1.875rem;
+  height: 1.875rem;
+}
+
+/* 用户菜单 */
+.wiki-header__user-wrap { position: relative; }
 .wiki-header__user {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  border: 1px solid transparent;
-  background: transparent;
-  cursor: pointer;
-  padding: 0.25rem 0.5rem 0.25rem 0.375rem;
-  border-radius: 999px;
-  font-family: inherit;
-  transition: background var(--iwiki-duration) var(--iwiki-ease),
-              border-color var(--iwiki-duration) var(--iwiki-ease);
-}
-.wiki-header__user:hover {
-  background: var(--iwiki-muted);
-  border-color: var(--iwiki-border-subtle);
-}
-.wiki-header__username {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--iwiki-fg-secondary);
-}
-.wiki-header__menu-btn {
-  display: none;
-  padding: 0.5rem;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  padding: 0;
   border: none;
   background: transparent;
+  border-radius: 50%;
   cursor: pointer;
-  color: var(--iwiki-fg);
-  border-radius: var(--iwiki-radius);
+  transition: box-shadow var(--iwiki-duration) var(--iwiki-ease);
 }
-.wiki-header__mobile {
-  border-top: 1px solid var(--iwiki-border-subtle);
-  padding: 0.5rem 1rem 0.75rem;
+.wiki-header__user:hover,
+.wiki-header__user--open { box-shadow: 0 0 0 2px var(--iwiki-primary-soft); }
+
+.wiki-header__user-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.5rem);
+  width: 13.5rem;
+  padding: 0.375rem;
+  background: var(--iwiki-card);
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius-lg);
+  box-shadow: var(--iwiki-shadow-md);
+  z-index: 50;
+}
+.wiki-header__user-card {
   display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  background: #fff;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.5rem 0.625rem;
 }
-.wiki-header__mobile-link {
-  padding: 0.625rem 0.75rem;
+.wiki-header__user-info { min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
+.wiki-header__user-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--iwiki-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wiki-header__user-role { font-size: 0.75rem; color: var(--iwiki-muted-fg); }
+
+.wiki-header__menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.4375rem 0.5rem;
   border: none;
   background: transparent;
-  text-align: left;
-  font-family: inherit;
-  font-size: 0.875rem;
   border-radius: var(--iwiki-radius);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg);
+  text-align: left;
   cursor: pointer;
+  transition: background var(--iwiki-duration) var(--iwiki-ease);
 }
-.wiki-header__mobile-link:hover { background: var(--iwiki-muted); }
-.wiki-header__mobile-link--muted { color: var(--iwiki-muted-fg); }
-.mobile-nav-enter-active, .mobile-nav-leave-active { transition: all 0.2s var(--iwiki-ease); }
-.mobile-nav-enter-from, .mobile-nav-leave-to { opacity: 0; transform: translateY(-6px); }
+.wiki-header__menu-item:hover { background: var(--iwiki-muted); }
+.wiki-header__menu-item svg { color: var(--iwiki-fg-secondary); flex-shrink: 0; }
+.wiki-header__menu-item--danger { color: var(--iwiki-danger); }
+.wiki-header__menu-item--danger svg { color: var(--iwiki-danger); }
+.wiki-header__menu-divider {
+  height: 1px;
+  margin: 0.25rem 0;
+  background: var(--iwiki-border-subtle);
+}
+
+.user-menu-enter-active,
+.user-menu-leave-active { transition: opacity 0.14s var(--iwiki-ease), transform 0.14s var(--iwiki-ease); }
+.user-menu-enter-from,
+.user-menu-leave-to { opacity: 0; transform: translateY(-4px); }
 
 @media (max-width: 900px) {
   .wiki-header__sidebar-btn { display: flex; }
+  .wiki-header__crumbs { display: none; }
 }
 @media (max-width: 768px) {
-  .wiki-header__nav { display: none; }
-  .wiki-header__username { display: none; }
-  .wiki-header__menu-btn { display: flex; }
+  .wiki-header__search { display: none; }
+  .wiki-header__kbd { display: none; }
 }
 @media (max-width: 640px) {
-  .wiki-header__inner {
-    gap: 0.5rem;
-    padding: 0 0.75rem;
-  }
-  .wiki-header__mobile-link {
-    padding: 0.75rem;
-  }
+  .wiki-header__inner { gap: 0.5rem; padding: 0 0.625rem; }
 }
 </style>

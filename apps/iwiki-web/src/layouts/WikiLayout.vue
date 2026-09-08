@@ -2,8 +2,8 @@
 import { computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useWikiUiStore } from '@/stores/wiki-ui';
+import AppRail from '@/components/AppRail.vue';
 import WikiHeader from '@/components/WikiHeader.vue';
-import WikiFooter from '@/components/WikiFooter.vue';
 import WikiTreeSidebar from '@/components/WikiTreeSidebar.vue';
 import WikiInlineSearch from '@/components/WikiInlineSearch.vue';
 import AiChatPanel from '@/components/AiChatPanel.vue';
@@ -34,6 +34,7 @@ const isDocPage = computed(() =>
 <template>
   <div class="iwiki-app">
     <div class="iwiki-shell">
+      <AppRail />
       <WikiTreeSidebar v-if="showSidebar" />
       <div
         v-if="showSidebar && ui.sidebarMobileOpen"
@@ -56,7 +57,6 @@ const isDocPage = computed(() =>
             <RouterView />
           </div>
         </main>
-        <WikiFooter v-if="!isDocPage && !ui.searchOpen && route.name !== 'spaces'" />
       </div>
     </div>
 
@@ -84,7 +84,7 @@ const isDocPage = computed(() =>
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 1.75rem 0 2.5rem;
+  padding: 1.5rem 0 2.5rem;
 }
 .iwiki-main--with-sidebar {
   padding: 0;
@@ -95,6 +95,7 @@ const isDocPage = computed(() =>
 }
 .iwiki-main--search {
   padding: 0;
+  background: var(--iwiki-card);
 }
 .iwiki-main__view {
   flex: 1;
@@ -111,7 +112,7 @@ const isDocPage = computed(() =>
     position: fixed;
     inset: 0;
     z-index: 45;
-    background: rgba(15, 23, 42, 0.35);
+    background: rgba(31, 35, 41, 0.4);
   }
 }
 </style>

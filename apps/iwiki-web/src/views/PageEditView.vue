@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { usePageEditor } from '@/composables/wiki/usePageEditor';
 import type { DocumentTemplate } from '@/stores/wiki';
 import { api } from '@/services/api';
-import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor } from '@sse/ui';
+import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor, SlSpinner } from '@sse/ui';
 import UserMultiSelect from '@/components/UserMultiSelect.vue';
 
 const router = useRouter();
@@ -13,6 +13,7 @@ const {
   page,
   space,
   isNew,
+  ready,
   hasDraft,
   draftSavedAt,
   formatDraftTime,
@@ -183,20 +184,26 @@ async function uploadFile(file: File) {
       </div>
 
       <div class="doc-edit__editor" :class="{ 'doc-edit__editor--split': editorMode === 'markdown' }">
-        <SlMarkdownSplitEditor
-          v-if="editorMode === 'markdown'"
-          v-model="content"
-          :upload-image="uploadImage"
-          :upload-file="uploadFile"
-          placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
-        />
-        <SlMarkdownEditor
-          v-else
-          v-model="content"
-          :upload-image="uploadImage"
-          :upload-file="uploadFile"
-          placeholder="开始输入，或粘贴 Markdown…"
-        />
+        <template v-if="ready">
+          <SlMarkdownSplitEditor
+            v-if="editorMode === 'markdown'"
+            v-model="content"
+            :upload-image="uploadImage"
+            :upload-file="uploadFile"
+            placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
+          />
+          <SlMarkdownEditor
+            v-else
+            v-model="content"
+            :upload-image="uploadImage"
+            :upload-file="uploadFile"
+            placeholder="开始输入，或粘贴 Markdown…"
+          />
+        </template>
+        <div v-else class="doc-edit__editor-loading" aria-live="polite">
+          <SlSpinner size="sm" />
+          <span>正在载入正文…</span>
+        </div>
       </div>
     </div>
 
@@ -457,6 +464,16 @@ async function uploadFile(file: File) {
 .doc-edit__editor--split {
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+
+.doc-edit__editor-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--sl-color-text-secondary);
 }
 
 .doc-edit__denied,
