@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import SlMarkdownView from './SlMarkdownView.vue';
 
 const props = defineProps<{
@@ -13,7 +13,22 @@ const emit = defineEmits<{
 
 const source = ref(props.modelValue ?? '');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const fullscreen = ref(false);
 let applying = false;
+
+function toggleFullscreen() {
+  fullscreen.value = !fullscreen.value;
+}
+
+function onWindowKeydown(e: KeyboardEvent) {
+  if (fullscreen.value && e.key === 'Escape') {
+    e.preventDefault();
+    fullscreen.value = false;
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onWindowKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
 
 watch(
   () => props.modelValue,
@@ -92,7 +107,7 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="sl-md-split">
+  <div class="sl-md-split" :class="{ 'sl-md-split--fullscreen': fullscreen }">
     <div class="sl-md-split__toolbar">
       <button type="button" class="sl-md-split__btn" title="标题" @click="insertAtCursor('#### ')">H4</button>
       <button type="button" class="sl-md-split__btn" title="加粗" @click="wrapSelection('**')">B</button>
@@ -123,6 +138,19 @@ function onKeydown(e: KeyboardEvent) {
         表格
       </button>
       <span class="sl-md-split__hint">左侧写 Markdown，右侧实时预览</span>
+      <button
+        type="button"
+        class="sl-md-split__btn sl-md-split__btn--fullscreen"
+        :title="fullscreen ? '退出全屏 · Esc' : '全屏编辑'"
+        @click="toggleFullscreen"
+      >
+        <svg v-if="!fullscreen" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+        </svg>
+        <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>
+        </svg>
+      </button>
     </div>
     <div class="sl-md-split__panes">
       <div class="sl-md-split__pane sl-md-split__pane--src">
@@ -215,6 +243,25 @@ function onKeydown(e: KeyboardEvent) {
   color: #0f172a;
   background: transparent;
   outline: none;
+}
+.sl-md-split__btn--fullscreen {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem 0.4rem;
+}
+.sl-md-split--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  border-radius: 0;
+  border: 0;
+  background: #fff;
+}
+.sl-md-split--fullscreen .sl-md-split__panes {
+  flex: 1;
+  min-height: 0;
 }
 @media (max-width: 860px) {
   .sl-md-split__panes {

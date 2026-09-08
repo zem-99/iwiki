@@ -37,7 +37,17 @@ export function usePageReader() {
 
     try {
       const loaded = await wiki.loadPageContent(id, { force });
-      if (!loaded || loaded.spaceId !== sid) {
+      if (!loaded) {
+        markNotFound();
+        return;
+      }
+      if (loaded.spaceId !== sid) {
+        // 迁移残留：spaceId 过期但页面真实存在时，校验权限后重定向到真实空间，避免误 404
+        const real = wiki.getPage(id);
+        if (real && wiki.getSpace(loaded.spaceId) && wiki.canViewPage(real)) {
+          router.replace({ name: 'page', params: { spaceId: loaded.spaceId, pageId: id } });
+          return;
+        }
         markNotFound();
         return;
       }
