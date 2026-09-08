@@ -163,9 +163,11 @@ function onMarkdownNavigate(path: string) {
   if (m) {
     let pageId = m[2];
     try { pageId = decodeURIComponent(m[2]); } catch { /* 保留原文 */ }
-    // 页面 ID 真实存在 → 直接跳转（既有行为）
-    if (wiki.getPage(pageId)) {
-      router.push({ name: 'page', params: { spaceId: m[1], pageId } });
+    // 页面 ID 真实存在 → 直接跳转（既有行为），空间用页面自身的真实 spaceId
+    // （历史迁移可能只在链接里写了已废弃的父空间 space-code-wiki，用它会 404）
+    const targetPage = wiki.getPage(pageId);
+    if (targetPage) {
+      router.push({ name: 'page', params: { spaceId: targetPage.spaceId, pageId } });
       return;
     }
     // ID 不存在 → 当作「标题/文件名」型站内链接（如 ./流式输出、./API参考.md），
