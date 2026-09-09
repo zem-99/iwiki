@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useWikiUiStore } from '@/stores/wiki-ui';
 import AiChatPanel from '@/components/AiChatPanel.vue';
@@ -30,6 +30,13 @@ const spaces = computed(() =>
     ...s,
     pageCount: wiki.countViewablePagesBySpaceRecursive(s.id),
   }))
+);
+
+/** 工作空间分页：默认只展示一页，避免首页被大量空间撑爆 */
+const spacePage = ref(1);
+const SPACE_PAGE_SIZE = 6;
+const pagedSpaces = computed(() =>
+  spaces.value.slice((spacePage.value - 1) * SPACE_PAGE_SIZE, spacePage.value * SPACE_PAGE_SIZE)
 );
 
 const showPrompts = computed(() => !ui.aiInlineFocused);
@@ -119,7 +126,7 @@ function suggestPrompt(text: string) {
           </div>
           <ul class="spaces-page__doc-rows">
             <li
-              v-for="s in spaces"
+              v-for="s in pagedSpaces"
               :key="s.id"
               class="spaces-page__doc-row spaces-page__doc-row--space"
               @click="openSpace(s.id)"
@@ -135,6 +142,14 @@ function suggestPrompt(text: string) {
               <span class="spaces-page__doc-cell spaces-page__doc-cell--time">{{ s.updatedAt }}</span>
             </li>
           </ul>
+        </div>
+        <div v-if="spaces.length > SPACE_PAGE_SIZE" class="spaces-page__pager">
+          <SlPagination
+            :page="spacePage"
+            :page-size="SPACE_PAGE_SIZE"
+            :total="spaces.length"
+            @update:page="(p: number) => (spacePage = p)"
+          />
         </div>
       </section>
 
@@ -155,16 +170,15 @@ function suggestPrompt(text: string) {
 .spaces-page {
   flex: 1;
   min-height: calc(100vh - var(--iwiki-header-h));
-  border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg);
+  background: var(--iwiki-card);
 }
 .spaces-page__inner {
-  max-width: 68rem;
+  max-width: 64rem;
   margin: 0 auto;
-  padding: 1.25rem 1.5rem 2rem;
+  padding: 2rem 2rem 3rem;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 2rem;
 }
 .spaces-page__head {
   display: flex;
@@ -173,19 +187,21 @@ function suggestPrompt(text: string) {
   gap: 1rem;
 }
 .spaces-page__title {
-  margin: 0 0 0.2rem;
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  margin: 0 0 0.25rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
   color: var(--iwiki-fg);
 }
 .spaces-page__subtitle {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   color: var(--iwiki-muted-fg);
 }
 .spaces-page__ai {
-  padding: 1rem 1.125rem 0.875rem;
+  padding: 1.25rem 1.25rem 1rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius-xl);
 }
 .spaces-page__ai :deep(.ai-panel--inline-compact) {
   background: transparent;
@@ -200,44 +216,47 @@ function suggestPrompt(text: string) {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
+  margin-top: 0.875rem;
+  padding-top: 0.875rem;
   border-top: 1px solid var(--iwiki-border-subtle);
 }
 .spaces-page__prompt {
-  padding: 0.375rem 0.625rem;
+  padding: 0.3125rem 0.6875rem;
   border: 1px solid var(--iwiki-border-subtle);
   border-radius: 999px;
-  background: var(--iwiki-muted);
+  background: transparent;
   font-family: inherit;
   font-size: 0.75rem;
   color: var(--iwiki-fg-secondary);
   cursor: pointer;
   transition: background var(--iwiki-duration) var(--iwiki-ease),
-              border-color var(--iwiki-duration) var(--iwiki-ease);
+              border-color var(--iwiki-duration) var(--iwiki-ease),
+              color var(--iwiki-duration) var(--iwiki-ease);
 }
 .spaces-page__prompt:hover {
   background: var(--iwiki-primary-soft);
   border-color: var(--iwiki-primary-border);
-  color: var(--iwiki-fg);
+  color: var(--iwiki-primary);
 }
 .spaces-page__recent .iwiki-section-label,
 .spaces-page__workspaces .iwiki-section-label {
-  margin: 0 0 0.625rem;
+  margin: 0 0 0.75rem;
 }
 
-/* 文档 / 空间列表 */
+/* 文档列表 */
 .spaces-page__doc-list {
   overflow: hidden;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius-lg);
 }
 .spaces-page__doc-head {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) 7rem 5.5rem 4.5rem 3.5rem 5.5rem;
   gap: 0.5rem;
   padding: 0.5rem 1rem;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0;
   color: var(--iwiki-muted-fg);
   background: var(--iwiki-muted);
   border-bottom: 1px solid var(--iwiki-border-subtle);
@@ -255,7 +274,7 @@ function suggestPrompt(text: string) {
   grid-template-columns: minmax(0, 1.6fr) 7rem 5.5rem 4.5rem 3.5rem 5.5rem;
   gap: 0.5rem;
   align-items: center;
-  padding: 0.75rem 1rem;
+  padding: 0.6875rem 1rem;
   border-bottom: 1px solid var(--iwiki-border-subtle);
   cursor: pointer;
   transition: background var(--iwiki-duration) var(--iwiki-ease);
@@ -264,7 +283,7 @@ function suggestPrompt(text: string) {
   border-bottom: none;
 }
 .spaces-page__doc-row:hover {
-  background: var(--iwiki-muted);
+  background: var(--iwiki-muted-hover);
 }
 .spaces-page__doc-row--space {
   grid-template-columns: minmax(0, 1fr) 4rem 4.5rem 5rem;
@@ -275,7 +294,7 @@ function suggestPrompt(text: string) {
 .spaces-page__doc-title {
   display: block;
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--iwiki-fg);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -337,7 +356,12 @@ function suggestPrompt(text: string) {
   color: var(--iwiki-muted-fg);
   background: var(--iwiki-muted);
   border-radius: var(--iwiki-radius-lg);
-  border: 1px dashed var(--iwiki-border-subtle);
+  border: 1px dashed var(--iwiki-border);
+}
+.spaces-page__pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
 }
 .spaces-page__modal-label {
   display: block;
@@ -361,14 +385,14 @@ function suggestPrompt(text: string) {
 
 @media (max-width: 560px) {
   .spaces-page__inner {
-    padding: 1rem 1rem 1.5rem;
-    gap: 1rem;
+    padding: 1.25rem 1rem 2rem;
+    gap: 1.5rem;
   }
   .spaces-page__head {
     flex-wrap: wrap;
   }
   .spaces-page__ai {
-    padding: 0.75rem 0.875rem 0.75rem;
+    padding: 1rem;
   }
   /* 提示词与列表行加大触控区域 */
   .spaces-page__prompt {

@@ -11,6 +11,7 @@ import {
   canViewSpace,
   getAllowedUserIdsByPage,
   getGrantedPageIds,
+  getParentIdsWithChildren,
   getSpaceRow,
   mapPage,
   mapPageTreeMeta,
@@ -32,7 +33,32 @@ router.get('/', authMiddleware, (req, res) => {
     typeof mapSpace
   >[0][];
   const spaces = rows.map(mapSpace).filter((s) => canViewSpace(s, req.user!.id));
-  res.json({ spaces });
+
+  // 可见文档数：一次聚合查询，避免前端为「空间卡片」拉取整棵文档树
+  const userId = req.user!.id;
+  const granted = getGrantedPageIds(userId);
+  const countRows = db
+    .prepare(
+      `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode
+       FROM pages`
+    )
+    .all() as Parameters<typeof mapPageTreeMeta>[0][];
+  const allowedByPage = getAllowedUserIdsByPage();
+  const spaceById = new Map(spaces.map((s) => [s.id, s] as const));
+  const countBySpace = new Map<string, number>();
+  for (const row of countRows) {
+    const space = spaceById.get(row.space_id);
+    if (!space) continue;
+    if (
+      !canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []), space, userId, granted)
+    )
+      continue;
+    countBySpace.set(row.space_id, (countBySpace.get(row.space_id) ?? 0) + 1);
+  }
+
+  res.json({
+    spaces: spaces.map((s) => ({ ...s, pageCount: countBySpace.get(s.id) ?? 0 })),
+  });
 });
 
 /**
@@ -76,43 +102,50 @@ router.get('/:spaceId/catalog', authMiddleware, (req, res) => {
     childSpaces = childRows.map(mapSpace).filter((s) => canViewSpace(s, userId));
   }
 
-  const pageRows = (
+  // 轻量元数据 + 批量可见成员：避免逐页 N+1（正文不取）
+  const metaRows = (
     parentPageId
-      ? (db
+      ? db
           .prepare(
-            `SELECT * FROM pages WHERE space_id = ? AND parent_id = ? ORDER BY title COLLATE NOCASE ASC`
+            `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode
+             FROM pages WHERE space_id = ? AND parent_id = ? ORDER BY title COLLATE NOCASE ASC`
           )
-          .all(space.id, parentPageId) as Parameters<typeof mapPage>[0][])
-      : (db
+          .all(space.id, parentPageId)
+      : db
           .prepare(
-            `SELECT * FROM pages WHERE space_id = ? AND parent_id IS NULL ORDER BY title COLLATE NOCASE ASC`
+            `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode
+             FROM pages WHERE space_id = ? AND parent_id IS NULL ORDER BY title COLLATE NOCASE ASC`
           )
-          .all(space.id) as Parameters<typeof mapPage>[0][])
-  )
-    .map(mapPage)
-    .filter((p) => canViewPage(p, space, userId, granted))
-    .map((p) => ({ ...p, content: '' }));
+          .all(space.id)
+  ) as Parameters<typeof mapPageTreeMeta>[0][];
+  const allowedByPage = getAllowedUserIdsByPage();
+  const visiblePages = metaRows
+    .map((row) => mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []))
+    .filter((p) => canViewPage(p, space, userId, granted));
 
   // 子空间 + 文档合并后按 limit 截断（空间根层）
   type Entry =
     | { kind: 'space'; space: (typeof childSpaces)[0] }
-    | { kind: 'page'; page: (typeof pageRows)[0] };
+    | { kind: 'page'; page: (typeof visiblePages)[0] };
 
   const entries: Entry[] = parentPageId
-    ? pageRows.map((page) => ({ kind: 'page' as const, page }))
+    ? visiblePages.map((page) => ({ kind: 'page' as const, page }))
     : [
         ...childSpaces.map((s) => ({ kind: 'space' as const, space: s })),
-        ...pageRows.map((page) => ({ kind: 'page' as const, page })),
+        ...visiblePages.map((page) => ({ kind: 'page' as const, page })),
       ];
 
   const total = entries.length;
   const slice = entries.slice(offset, offset + limit);
   const hasMore = offset + slice.length < total;
 
+  const slicePages = slice.filter((e) => e.kind === 'page').map((e) => e.page);
+  const parentsWithChildren = getParentIdsWithChildren(slicePages.map((p) => p.id));
+
   res.json({
     space,
     childSpaces: slice.filter((e) => e.kind === 'space').map((e) => e.space),
-    pages: slice.filter((e) => e.kind === 'page').map((e) => e.page),
+    pages: slicePages.map((p) => ({ ...p, hasChildren: parentsWithChildren.has(p.id) })),
     parentPageId,
     total,
     limit,
@@ -224,6 +257,8 @@ router.post('/', authMiddleware, (req, res) => {
   let effectiveAllowedTeams = allowedTeams;
   let parent_id: string | null = parentId?.trim() || null;
   let teamId = requestedTeamId?.trim() || getDefaultTeamId();
+  let ownerId: string | null = null;
+  let isPersonal = 0;
 
   if (parent_id) {
     const parentRow = getSpaceRow(parent_id);
@@ -241,6 +276,13 @@ router.post('/', authMiddleware, (req, res) => {
       parent.visibility === 'public' ? [] : withCreatorAllowed(userId, parent.allowedUserIds);
     effectiveAllowedTeams = parent.allowedTeams ?? [];
     teamId = parent.teamId;
+    if (parent.isPersonal) {
+      ownerId = parent.ownerId ?? userId;
+      isPersonal = 1;
+      effectiveVisibility = 'private';
+      effectiveAllowed = withCreatorAllowed(userId, parent.allowedUserIds);
+      effectiveAllowedTeams = [];
+    }
   } else if (!isPlatformAdmin(userId)) {
     const teamRole = requestedTeamId ? getTeamMemberRole(teamId, userId) : undefined;
     if (teamRole !== 'owner' && teamRole !== 'admin') {
@@ -256,9 +298,20 @@ router.post('/', authMiddleware, (req, res) => {
   const id = `space-${nanoid(8)}`;
   const now = new Date().toISOString().slice(0, 10);
   db.prepare(
-    `INSERT INTO spaces (id, team_id, name, description, visibility, updated_at, parent_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, teamId, name.trim(), description?.trim() ?? '', effectiveVisibility, now, parent_id);
+    `INSERT INTO spaces
+       (id, team_id, name, description, visibility, updated_at, parent_id, owner_id, is_personal)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    teamId,
+    name.trim(),
+    description?.trim() ?? '',
+    effectiveVisibility,
+    now,
+    parent_id,
+    ownerId,
+    isPersonal
+  );
 
   const allowed =
     effectiveVisibility === 'public'

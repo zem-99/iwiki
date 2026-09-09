@@ -26,12 +26,26 @@ const editorEl = ref<HTMLElement | null>(null);
 const uploading = ref(false);
 const uploadError = ref('');
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const fullscreen = ref(false);
+
+function toggleFullscreen() {
+  fullscreen.value = !fullscreen.value;
+}
+
+function onWindowKeydown(e: KeyboardEvent) {
+  if (fullscreen.value && e.key === 'Escape') {
+    e.preventDefault();
+    fullscreen.value = false;
+  }
+}
 
 let applyingLocal = false;
 let syncingDom = false;
 let emitTimer: ReturnType<typeof setTimeout> | null = null;
 /** 粘贴/写入期间抑制外部空值回写 */
 let suppressEmptyOverwriteUntil = 0;
+/** 是否曾把非空正文渲染进 DOM —— 用于区分「正文尚未到达的空 DOM」与「用户主动清空的 DOM」 */
+let renderedNonEmptyOnce = false;
 
 type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -92,6 +106,7 @@ function setDomFromMarkdown(md: string) {
   try {
     el.innerHTML = markdownToEditableHtml(md ?? '');
     refreshCodeGutters(el);
+    if ((md ?? '').trim()) renderedNonEmptyOnce = true;
   } finally {
     syncingDom = false;
   }
@@ -780,12 +795,22 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (emitTimer) clearTimeout(emitTimer);
-  if (editorEl.value && !applyingLocal) emitFromDom(true);
+  const el = editorEl.value;
+  if (!el || applyingLocal) return;
+  // 关键保护：组件可能在正文到达前就已挂载（例如 editorMode 解析完成前先渲染了富文本编辑器）。
+  // 此时 DOM 仍是空的，卸载时若把空串回写，会把父级刚加载好的正文抹成空。
+  // 只有「从未渲染过非空正文」时才判定为未就绪；用户主动清空正文的情况不受影响。
+  const md = editableHtmlToMarkdown(el);
+  if (!md.trim() && !renderedNonEmptyOnce) return;
+  emitFromDom(true);
 });
+
+onMounted(() => window.addEventListener('keydown', onWindowKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
 </script>
 
 <template>
-  <div class="sl-live">
+  <div class="sl-live" :class="{ 'sl-live--fullscreen': fullscreen }">
     <div class="sl-live__chrome" @mousedown="keepFocus">
       <div class="sl-live__bar" role="toolbar" aria-label="格式工具">
         <button type="button" class="sl-live__tool" title="H1 · Ctrl+Alt+1" @click="formatHeading(1)">
@@ -853,6 +878,19 @@ onBeforeUnmount(() => {
           @click="openPicker"
         >
           {{ uploading ? '上传中…' : '附件' }}
+        </button>
+        <button
+          type="button"
+          class="sl-live__tool sl-live__tool--fullscreen"
+          :title="fullscreen ? '退出全屏 · Esc' : '全屏编辑'"
+          @click="toggleFullscreen"
+        >
+          <svg v-if="!fullscreen" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+          </svg>
+          <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>
+          </svg>
         </button>
       </div>
       <p v-if="uploadError" class="sl-live__error">{{ uploadError }}</p>
@@ -1208,6 +1246,26 @@ onBeforeUnmount(() => {
   font-weight: 650;
 }
 
+.sl-live__tool--fullscreen {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem 0.5rem;
+  color: #475569;
+}
+.sl-live--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+.sl-live--fullscreen .sl-live__canvas {
+  flex: 1;
+  min-height: 0;
+}
 @media (max-width: 640px) {
   .sl-live__bar {
     padding: 0.4rem 0.85rem;

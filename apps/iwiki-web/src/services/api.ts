@@ -187,6 +187,26 @@ export const api = {
     );
   },
 
+  /** 文档选择器搜索（服务端过滤，避免前端拉全站目录） */
+  searchPickerPages(params?: { q?: string; spaceId?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.spaceId) qs.set('spaceId', params.spaceId);
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    const s = qs.toString();
+    return request<{
+      pages: { id: string; spaceId: string; title: string; updatedAt: string; spaceName: string }[];
+    }>(`/pages/picker${s ? `?${s}` : ''}`);
+  },
+
+  /** 文档面包屑路径（根 → 当前），避免整树加载 */
+  getPagePath(pageId: string) {
+    return request<{
+      space: import('@/stores/wiki').WikiSpace | null;
+      ancestors: { id: string; title: string; spaceId: string }[];
+    }>(`/pages/${encodeURIComponent(pageId)}/path`);
+  },
+
   getPageMeta(pageId: string) {
     return request<{
       page: {
@@ -209,10 +229,21 @@ export const api = {
     );
   },
 
-  searchPages(q: string) {
-    return request<{ pages: import('@/stores/wiki').WikiPage[] }>(
-      `/pages/search?q=${encodeURIComponent(q)}`
-    );
+  searchPages(
+    q: string,
+    filters?: { spaceId?: string; authorId?: string; from?: string; to?: string }
+  ) {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (filters?.spaceId) params.set('spaceId', filters.spaceId);
+    if (filters?.authorId) params.set('authorId', filters.authorId);
+    if (filters?.from) params.set('from', filters.from);
+    if (filters?.to) params.set('to', filters.to);
+    const qs = params.toString();
+    return request<{
+      pages: import('@/stores/wiki').WikiPage[];
+      authors: { id: string; name: string }[];
+    }>(`/pages/search${qs ? `?${qs}` : ''}`);
   },
 
   getHotPages() {
@@ -267,6 +298,41 @@ export const api = {
 
   removeTeamMember(teamId: string, userId: string) {
     return request<{ ok: boolean }>(`/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  },
+
+  getTeamTemplates(teamId: string) {
+    return request<{
+      templates: import('@/stores/wiki').DocumentTemplate[];
+      canManage: boolean;
+    }>(`/teams/${encodeURIComponent(teamId)}/templates`);
+  },
+
+  createTeamTemplate(
+    teamId: string,
+    body: { name: string; description?: string; content?: string; editorMode?: 'rich' | 'markdown' }
+  ) {
+    return request<{ template: import('@/stores/wiki').DocumentTemplate }>(
+      `/teams/${encodeURIComponent(teamId)}/templates`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+  },
+
+  updateTeamTemplate(
+    teamId: string,
+    templateId: string,
+    body: { name?: string; description?: string; content?: string; editorMode?: 'rich' | 'markdown' }
+  ) {
+    return request<{ template: import('@/stores/wiki').DocumentTemplate }>(
+      `/teams/${encodeURIComponent(teamId)}/templates/${encodeURIComponent(templateId)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+  },
+
+  deleteTeamTemplate(teamId: string, templateId: string) {
+    return request<{ ok: boolean }>(
+      `/teams/${encodeURIComponent(teamId)}/templates/${encodeURIComponent(templateId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   createSpace(body: {
@@ -541,7 +607,7 @@ export const api = {
     );
   },
 
-  /** 上传图片到后端 upload 目录，返回可写入 Markdown 的 URL */
+  /** 经后端上传图片，返回可写入 Markdown 的本地或图床 URL */
   async uploadImage(file: File): Promise<{ url: string; filename: string; alt: string }> {
     const { prepareImageUpload } = await import('@/utils/compress-image');
     const payload = await prepareImageUpload(file);
@@ -578,10 +644,10 @@ export const api = {
           (res.status === 413 ? '图片过大，请换一张更小的图或截图后再试' : `上传失败 (${res.status})`)
       );
     }
-    // 开发代理 / 生产 VITE_API_BASE 统一成可访问地址
+    // 图床返回完整 URL；本地存储返回 /api/...，后者再按当前 API 根地址补全。
     const path = data.url.startsWith('/api/') ? data.url.slice(4) : data.url;
     return {
-      url: apiUrl(path),
+      url: /^https?:\/\//i.test(path) ? path : apiUrl(path),
       filename: data.filename ?? '',
       alt: (() => {
           const raw = data.alt ?? (file.name.replace(/\.[^.]+$/, '') || 'image');
@@ -682,6 +748,19 @@ export const api = {
       default: string | null;
       configured: boolean;
     }>('/ai/models');
+  },
+
+  textTask(input: {
+    task: 'summarize' | 'continue' | 'translate';
+    text: string;
+    title?: string;
+    targetLang?: string;
+    model?: string;
+  }) {
+    return request<{ answer: string; model?: string; task: string }>('/ai/text-task', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 
   listAdminUsers(params?: { q?: string; limit?: number; offset?: number }) {

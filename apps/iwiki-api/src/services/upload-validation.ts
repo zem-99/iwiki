@@ -1,5 +1,15 @@
 import { BLOCKED_EXT } from './upload-store.js';
 
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg']);
+const IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+  'image/svg+xml',
+]);
+
 /**
  * 验证文件是否允许上传
  * @param filename 文件名
@@ -28,6 +38,30 @@ export function validateFileUpload(filename: string, mimeType?: string): { isVal
     }
   }
   
+  return { isValid: true };
+}
+
+/** 图片接口使用独立白名单，不能复用“除危险附件外均允许”的附件规则。 */
+export function validateImageUpload(
+  filename: string,
+  mimeType?: string
+): { isValid: boolean; error?: string } {
+  const ext = extractExtension(filename);
+  const normalizedMime = mimeType?.split(';', 1)[0].trim().toLowerCase();
+  const extensionAllowed = IMAGE_EXTENSIONS.has(ext);
+  const mimeAllowed = normalizedMime ? IMAGE_MIME_TYPES.has(normalizedMime) : false;
+
+  // application/octet-stream 仅作为无法识别 MIME 时的兜底，仍必须有图片扩展名。
+  if (normalizedMime === 'application/octet-stream') {
+    return extensionAllowed
+      ? { isValid: true }
+      : { isValid: false, error: '仅支持 png / jpg / gif / webp / bmp / svg' };
+  }
+
+  if (!extensionAllowed || !mimeAllowed) {
+    return { isValid: false, error: '仅支持 png / jpg / gif / webp / bmp / svg' };
+  }
+
   return { isValid: true };
 }
 

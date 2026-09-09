@@ -5,7 +5,7 @@ import { authMiddleware } from '../middleware/auth.js';
 import { isPlatformAdmin } from '../services/platform-admin.js';
 import { DEFAULT_TEAM_ID } from '../services/default-team.js';
 import { NotificationIntegration } from '../services/notification/notification-integration.js';
-import type { TeamMemberRole } from '../types.js';
+import type { DocumentTemplate, EditorMode, TeamMemberRole } from '../types.js';
 
 const router = Router();
 const ROLES = new Set<TeamMemberRole>(['owner', 'admin', 'member']);
@@ -26,6 +26,40 @@ function canManage(teamId: string, userId: string) {
 
 function teamExists(teamId: string) {
   return Boolean(db.prepare('SELECT 1 FROM teams WHERE id = ? AND id <> ?').get(teamId, DEFAULT_TEAM_ID));
+}
+
+type DocumentTemplateRow = {
+  id: string;
+  team_id: string;
+  name: string;
+  description: string;
+  content: string;
+  editor_mode: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+function mapDocumentTemplate(row: DocumentTemplateRow): DocumentTemplate {
+  return {
+    id: row.id,
+    teamId: row.team_id,
+    name: row.name,
+    description: row.description,
+    content: row.content,
+    editorMode: row.editor_mode === 'markdown' ? 'markdown' : 'rich',
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function normalizeEditorMode(value: unknown): EditorMode {
+  return value === 'markdown' ? 'markdown' : 'rich';
+}
+
+function canViewTeam(teamId: string, userId: string) {
+  return isPlatformAdmin(userId) || Boolean(roleFor(teamId, userId));
 }
 
 router.get('/', authMiddleware, (req, res) => {
@@ -54,6 +88,94 @@ router.post('/', authMiddleware, (req, res) => {
       .run(id, req.user!.id, now, req.user!.id);
   })();
   res.status(201).json({ team: { id, name: name.trim(), description: description.trim(), myRole: 'owner', memberCount: 1, spaceCount: 0 } });
+});
+
+router.get('/:teamId/templates', authMiddleware, (req, res) => {
+  const teamId = req.params.teamId;
+  const userId = req.user!.id;
+  if (!teamExists(teamId)) return void res.status(404).json({ error: '用户组不存在' });
+  if (!canViewTeam(teamId, userId)) return void res.status(403).json({ error: '无权查看该团队模板库' });
+
+  const rows = db
+    .prepare('SELECT * FROM document_templates WHERE team_id = ? ORDER BY updated_at DESC, name COLLATE NOCASE')
+    .all(teamId) as DocumentTemplateRow[];
+  res.json({ templates: rows.map(mapDocumentTemplate), canManage: canManage(teamId, userId) });
+});
+
+router.post('/:teamId/templates', authMiddleware, (req, res) => {
+  const teamId = req.params.teamId;
+  const userId = req.user!.id;
+  if (!teamExists(teamId)) return void res.status(404).json({ error: '用户组不存在' });
+  if (!canManage(teamId, userId)) return void res.status(403).json({ error: '仅团队管理员可新建模板' });
+
+  const { name, description = '', content = '', editorMode = 'rich' } = req.body as {
+    name?: string;
+    description?: string;
+    content?: string;
+    editorMode?: EditorMode;
+  };
+  if (!name?.trim()) return void res.status(400).json({ error: '缺少模板名称' });
+
+  const id = `tpl-${nanoid(10)}`;
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO document_templates
+      (id, team_id, name, description, content, editor_mode, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id, teamId, name.trim(), description.trim(), content, normalizeEditorMode(editorMode),
+    userId, now, now
+  );
+  const row = db.prepare('SELECT * FROM document_templates WHERE id = ?').get(id) as DocumentTemplateRow;
+  res.status(201).json({ template: mapDocumentTemplate(row) });
+});
+
+router.put('/:teamId/templates/:templateId', authMiddleware, (req, res) => {
+  const { teamId, templateId } = req.params;
+  const userId = req.user!.id;
+  if (!teamExists(teamId)) return void res.status(404).json({ error: '用户组不存在' });
+  if (!canManage(teamId, userId)) return void res.status(403).json({ error: '仅团队管理员可编辑模板' });
+
+  const existing = db
+    .prepare('SELECT * FROM document_templates WHERE id = ? AND team_id = ?')
+    .get(templateId, teamId) as DocumentTemplateRow | undefined;
+  if (!existing) return void res.status(404).json({ error: '模板不存在' });
+
+  const body = req.body as {
+    name?: string;
+    description?: string;
+    content?: string;
+    editorMode?: EditorMode;
+  };
+  const name = body.name === undefined ? existing.name : body.name.trim();
+  if (!name) return void res.status(400).json({ error: '模板名称不能为空' });
+  const description = body.description === undefined ? existing.description : body.description.trim();
+  const content = body.content === undefined ? existing.content : body.content;
+  const editorMode = body.editorMode === undefined
+    ? normalizeEditorMode(existing.editor_mode)
+    : normalizeEditorMode(body.editorMode);
+  const now = new Date().toISOString();
+
+  db.prepare(`
+    UPDATE document_templates
+       SET name = ?, description = ?, content = ?, editor_mode = ?, updated_at = ?
+     WHERE id = ? AND team_id = ?
+  `).run(name, description, content, editorMode, now, templateId, teamId);
+  const row = db.prepare('SELECT * FROM document_templates WHERE id = ?').get(templateId) as DocumentTemplateRow;
+  res.json({ template: mapDocumentTemplate(row) });
+});
+
+router.delete('/:teamId/templates/:templateId', authMiddleware, (req, res) => {
+  const { teamId, templateId } = req.params;
+  const userId = req.user!.id;
+  if (!teamExists(teamId)) return void res.status(404).json({ error: '用户组不存在' });
+  if (!canManage(teamId, userId)) return void res.status(403).json({ error: '仅团队管理员可删除模板' });
+
+  const result = db
+    .prepare('DELETE FROM document_templates WHERE id = ? AND team_id = ?')
+    .run(templateId, teamId);
+  if (!result.changes) return void res.status(404).json({ error: '模板不存在' });
+  res.json({ ok: true });
 });
 
 router.get('/:teamId', authMiddleware, (req, res) => {

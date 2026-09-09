@@ -17,7 +17,7 @@ function isInternalHref(href: string) {
       return false;
     }
   }
-  return href.startsWith('/');
+  return href.startsWith('/') || href.startsWith('./') || href.startsWith('../');
 }
 
 const html = computed(() => renderMarkdownToHtml(props.content || ''));
@@ -109,7 +109,11 @@ function onClick(e: MouseEvent) {
   if (!href || !isInternalHref(href)) return;
   e.preventDefault();
   try {
-    const path = href.startsWith('http') ? new URL(href).pathname + new URL(href).search : href;
+    // 相对路径 (./ ../) 基于当前页面 URL 解析为绝对路径
+    const resolved = href.startsWith('./') || href.startsWith('../')
+      ? new URL(href, window.location.href).pathname
+      : href;
+    const path = resolved.startsWith('http') ? new URL(resolved).pathname + new URL(resolved).search : resolved;
     emit('navigate', path);
   } catch {
     emit('navigate', href);

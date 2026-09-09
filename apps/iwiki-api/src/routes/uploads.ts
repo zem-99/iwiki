@@ -88,7 +88,8 @@ router.post(
     const result = await handleImageUpload(buf, rawName, mimeType);
     
     if (!result.success) {
-      res.status(400).json({ error: result.error });
+      const status = result.error?.startsWith('图床未配置') ? 503 : 400;
+      res.status(status).json({ error: result.error });
       return;
     }
 

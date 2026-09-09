@@ -37,16 +37,23 @@ export function usePageReader() {
 
     try {
       const loaded = await wiki.loadPageContent(id, { force });
-      if (!loaded || loaded.spaceId !== sid) {
+      if (!loaded) {
+        markNotFound();
+        return;
+      }
+      if (loaded.spaceId !== sid) {
+        // 迁移残留：spaceId 过期但页面真实存在时，校验权限后重定向到真实空间，避免误 404
+        const real = wiki.getPage(id);
+        if (real && wiki.getSpace(loaded.spaceId) && wiki.canViewPage(real)) {
+          router.replace({ name: 'page', params: { spaceId: loaded.spaceId, pageId: id } });
+          return;
+        }
         markNotFound();
         return;
       }
 
-      const spaceOk = await wiki.loadSpaceTree(sid);
-      if (!spaceOk || !wiki.getSpace(sid)) {
-        markNotFound();
-        return;
-      }
+      // 不整树加载：只补齐空间信息与该文档的祖先路径（用于面包屑/目录定位）
+      await wiki.loadPagePath(id);
 
       const p = wiki.getPage(id);
       if (p && wiki.canViewPage(p)) {

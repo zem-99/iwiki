@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, ref, watch } from 'vue';
+import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import { usePageEditor } from '@/composables/wiki/usePageEditor';
+import type { DocumentTemplate } from '@/stores/wiki';
 import { api } from '@/services/api';
-import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor } from '@sse/ui';
+import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor, SlSpinner } from '@sse/ui';
 import UserMultiSelect from '@/components/UserMultiSelect.vue';
 
 const router = useRouter();
@@ -11,7 +12,10 @@ const router = useRouter();
 const {
   page,
   space,
+  spaceId,
+  pageId,
   isNew,
+  ready,
   hasDraft,
   draftSavedAt,
   formatDraftTime,
@@ -33,6 +37,125 @@ const {
 } = usePageEditor();
 
 const showPermModal = ref(false);
+const deleting = ref(false);
+const savingDraft = ref(false);
+
+async function saveDraft() {
+  savingDraft.value = true;
+  try {
+    const { updatedAt } = await wiki.saveDraft(
+      page.value?.id || pageId.value,
+      title.value,
+      content.value,
+      visibility.value,
+      viewerMembers.value.map((u) => u.id)
+    );
+    draftSavedAt.value = updatedAt;
+    hasDraft.value = true;
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '暂存失败');
+  } finally {
+    savingDraft.value = false;
+  }
+}
+
+async function deletePage() {
+  if (!page.value) return;
+  const name = page.value.title || '未命名文档';
+  if (!window.confirm(`确认删除「${name}」？删除后不可恢复。`)) return;
+  deleting.value = true;
+  try {
+    const spId = spaceId.value || page.value.spaceId;
+    await wiki.deletePage(page.value.id);
+    router.push({ name: 'space', params: { spaceId: spId } });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '删除失败');
+  } finally {
+    deleting.value = false;
+  }
+}
+
+/** 新建文档但未输入实质内容就离开时，自动删除空文档 */
+async function discardEmptyPage() {
+  if (!isNew.value || !page.value) return false;
+  const hasContent = (content.value || '').trim() !== '';
+  const titleChanged = (title.value || '').trim() !== '' &&
+    title.value.trim() !== '未命名文档' &&
+    title.value.trim() !== '未命名页面';
+  if (!hasContent && !titleChanged && !hasDraft.value && !published.value) {
+    try {
+      await wiki.deletePage(page.value.id);
+      return true;
+    } catch { /* ignore */ }
+  }
+  return false;
+}
+
+async function goBackOrDeleteEmpty() {
+  await discardEmptyPage();
+  goBack();
+}
+
+// 浏览器回退/路由离开时也自动清理空文档
+onBeforeRouteLeave(async (_to, _from, next) => {
+  await discardEmptyPage();
+  next();
+});
+
+const teamTemplates = ref<DocumentTemplate[]>([]);
+const teamTemplatesLoading = ref(false);
+const teamTemplatesEnabled = ref(false);
+
+const compatibleTeamTemplates = computed(() =>
+  teamTemplates.value.filter((template) => template.editorMode === editorMode.value)
+);
+
+async function loadTeamTemplates() {
+  const currentSpace = space.value;
+  if (
+    !isNew.value ||
+    !currentSpace ||
+    currentSpace.isPersonal ||
+    !currentSpace.teamId
+  ) {
+    teamTemplates.value = [];
+    teamTemplatesEnabled.value = false;
+    return;
+  }
+
+  teamTemplatesLoading.value = true;
+  try {
+    teamTemplates.value = (await api.getTeamTemplates(currentSpace.teamId)).templates;
+    teamTemplatesEnabled.value = true;
+  } catch {
+    // 默认占位团队或跨团队授权用户不能读取模板库时，直接隐藏团队模板区域。
+    teamTemplates.value = [];
+    teamTemplatesEnabled.value = false;
+  } finally {
+    teamTemplatesLoading.value = false;
+  }
+}
+
+function applyTeamTemplate(template: DocumentTemplate) {
+  if (content.value.trim() && !window.confirm('将替换当前正文，是否继续？')) return;
+  content.value = template.content;
+}
+
+function openTeamTemplateLibrary() {
+  const currentSpace = space.value;
+  if (!currentSpace?.teamId) return;
+  router.push({
+    name: 'team-templates',
+    params: { teamId: currentSpace.teamId },
+    query: { spaceId: currentSpace.id },
+  });
+}
+
+watch(
+  () => [isNew.value, space.value?.id, space.value?.teamId] as const,
+  () => void loadTeamTemplates(),
+  { immediate: true }
+);
 
 async function uploadImage(file: File) {
   return api.uploadImage(file);
@@ -47,7 +170,7 @@ async function uploadFile(file: File) {
   <div v-if="page && canEdit" class="doc-edit iwiki-animate-in">
     <header class="doc-edit__top">
       <div class="doc-edit__top-left">
-        <button type="button" class="doc-edit__back" @click="goBack">← 返回</button>
+        <button type="button" class="doc-edit__back" @click="goBackOrDeleteEmpty">← 返回</button>
         <span v-if="space" class="doc-edit__space">{{ space.name }}</span>
         <span v-if="published" class="doc-edit__tag doc-edit__tag--ok">已发布</span>
         <span v-else-if="hasDraft" class="doc-edit__tag">暂存 {{ formatDraftTime(draftSavedAt) }}</span>
@@ -64,8 +187,9 @@ async function uploadFile(file: File) {
         <SlButton variant="secondary" size="sm" @click="showPermModal = true">
           权限 · {{ wiki.visibilityLabel(visibility) }}
         </SlButton>
-        <SlButton variant="secondary" size="sm" @click="saveDraftNow">暂存</SlButton>
+        <SlButton variant="secondary" size="sm" :loading="savingDraft" @click="saveDraft">暂存</SlButton>
         <SlButton size="sm" @click="publish">发布</SlButton>
+        <SlButton v-if="!isNew" variant="danger" size="sm" :loading="deleting" @click="deletePage">删除</SlButton>
       </div>
     </header>
 
@@ -79,7 +203,7 @@ async function uploadFile(file: File) {
         />
 
         <section v-if="isNew" class="doc-edit__templates">
-          <p class="doc-edit__templates-label">从模板开始（可选）</p>
+          <p class="doc-edit__templates-label">平台模板</p>
           <div class="doc-edit__templates-list">
             <button
               v-for="t in wiki.templates"
@@ -95,24 +219,59 @@ async function uploadFile(file: File) {
               </div>
             </button>
           </div>
+
+          <template v-if="teamTemplatesEnabled && space && !space.isPersonal && space.teamId">
+            <div class="doc-edit__templates-team-head">
+              <p class="doc-edit__templates-label doc-edit__templates-label--team">团队模板</p>
+              <button type="button" class="doc-edit__templates-manage" @click="openTeamTemplateLibrary">
+                打开模板库 →
+              </button>
+            </div>
+            <p v-if="teamTemplatesLoading" class="doc-edit__templates-hint">正在加载团队模板…</p>
+            <div v-else-if="compatibleTeamTemplates.length" class="doc-edit__templates-list">
+              <button
+                v-for="t in compatibleTeamTemplates"
+                :key="t.id"
+                type="button"
+                class="doc-edit__templates-item doc-edit__templates-item--team"
+                @click="applyTeamTemplate(t)"
+              >
+                <div class="doc-edit__templates-icon">▧</div>
+                <div class="doc-edit__templates-info">
+                  <div class="doc-edit__templates-name">{{ t.name }}</div>
+                  <div class="doc-edit__templates-desc">{{ t.description || '团队自定义模板' }}</div>
+                </div>
+              </button>
+            </div>
+            <p v-else-if="teamTemplates.length" class="doc-edit__templates-hint">
+              当前{{ editorMode === 'markdown' ? ' Markdown ' : '富文本' }}文档没有匹配的团队模板。
+            </p>
+            <p v-else class="doc-edit__templates-hint">团队暂未配置自定义模板。</p>
+          </template>
         </section>
       </div>
 
       <div class="doc-edit__editor" :class="{ 'doc-edit__editor--split': editorMode === 'markdown' }">
-        <SlMarkdownSplitEditor
-          v-if="editorMode === 'markdown'"
-          v-model="content"
-          :upload-image="uploadImage"
-          :upload-file="uploadFile"
-          placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
-        />
-        <SlMarkdownEditor
-          v-else
-          v-model="content"
-          :upload-image="uploadImage"
-          :upload-file="uploadFile"
-          placeholder="开始输入，或粘贴 Markdown…"
-        />
+        <template v-if="ready">
+          <SlMarkdownSplitEditor
+            v-if="editorMode === 'markdown'"
+            v-model="content"
+            :upload-image="uploadImage"
+            :upload-file="uploadFile"
+            placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
+          />
+          <SlMarkdownEditor
+            v-else
+            v-model="content"
+            :upload-image="uploadImage"
+            :upload-file="uploadFile"
+            placeholder="开始输入，或粘贴 Markdown…"
+          />
+        </template>
+        <div v-else class="doc-edit__editor-loading" aria-live="polite">
+          <SlSpinner size="sm" />
+          <span>正在载入正文…</span>
+        </div>
       </div>
     </div>
 
@@ -285,6 +444,33 @@ async function uploadFile(file: File) {
   margin-bottom: 8px;
 }
 
+.doc-edit__templates-team-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.doc-edit__templates-label--team {
+  margin: 0 0 8px;
+}
+
+.doc-edit__templates-manage {
+  border: 0;
+  background: transparent;
+  color: var(--sl-color-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.doc-edit__templates-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--sl-color-text-secondary);
+}
+
 .doc-edit__templates-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -305,6 +491,10 @@ async function uploadFile(file: File) {
 .doc-edit__templates-item:hover {
   border-color: var(--sl-color-primary);
   box-shadow: 0 2px 8px var(--sl-color-primary-10);
+}
+
+.doc-edit__templates-item--team {
+  border-style: dashed;
 }
 
 .doc-edit__templates-icon {
@@ -342,6 +532,16 @@ async function uploadFile(file: File) {
 .doc-edit__editor--split {
   display: grid;
   grid-template-columns: 1fr 1fr;
+}
+
+.doc-edit__editor-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--sl-color-text-secondary);
 }
 
 .doc-edit__denied,
@@ -420,5 +620,22 @@ async function uploadFile(file: File) {
 .doc-edit__perm-hint {
   font-size: 12px;
   color: var(--sl-color-text-secondary);
+}
+
+@media (max-width: 640px) {
+  .doc-edit__top {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 10px 12px;
+  }
+  .doc-edit__space {
+    display: none;
+  }
+  .doc-edit__paper-head {
+    padding: 12px;
+  }
+  .doc-edit__title {
+    font-size: 16px;
+  }
 }
 </style>

@@ -161,6 +161,18 @@ export function mapPageTreeMeta(
   };
 }
 
+/** 批量读取「存在子文档」的父文档 id，供目录按层懒加载时标注可展开 */
+export function getParentIdsWithChildren(pageIds: string[]): Set<string> {
+  if (!pageIds.length) return new Set();
+  const placeholders = pageIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT parent_id AS id FROM pages WHERE parent_id IN (${placeholders})`
+    )
+    .all(...pageIds) as { id: string }[];
+  return new Set(rows.map((r) => r.id));
+}
+
 /** 一次性读取全部页面可见成员，避免目录树逐页 N+1 查询 */
 export function getAllowedUserIdsByPage(): Map<string, string[]> {
   const map = new Map<string, string[]>();
@@ -203,7 +215,10 @@ export function canCreateInSpace(space: Space, userId: string, _userRole?: strin
   if (isPlatformAdmin(userId)) return true;
   const role = getTeamMemberRole(space.teamId, userId);
   if (role === 'owner' || role === 'admin') return true;
-  return getExtraTeamAccess(space, userId) === 'editor';
+  if (getExtraTeamAccess(space, userId) === 'editor') return true;
+  // 公开空间（如「代码仓库 Wiki」）允许任意登录用户创建文档
+  if (space.visibility === 'public') return true;
+  return false;
 }
 
 /** 在当前空间下新建子空间 */

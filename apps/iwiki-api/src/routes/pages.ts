@@ -6,10 +6,12 @@ import {
   canCreateInSpace,
   canEditPage,
   canViewPage,
+  canViewSpace,
   getAllowedUserIdsByPage,
   getGrantedPageIds,
   getSpaceRow,
   mapPage,
+  mapPageTreeMeta,
   mapSpace,
   setAllowedUsers,
   recordPageEditors,
@@ -54,6 +56,32 @@ router.get('/hot', authMiddleware, (req, res) => {
   res.json({ pages });
 });
 
+/** 递归收集空间及其全部后代子空间 id（搜索按空间筛选时含子空间文档） */
+function collectSpaceTreeIds(spaceId: string): string[] {
+  const ids = new Set<string>([spaceId]);
+  const rows = db.prepare('SELECT id, parent_id FROM spaces').all() as {
+    id: string;
+    parent_id: string | null;
+  }[];
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of rows) {
+      if (row.parent_id && ids.has(row.parent_id) && !ids.has(row.id)) {
+        ids.add(row.id);
+        grew = true;
+      }
+    }
+  }
+  return [...ids];
+}
+
+/** 解析可选的 ISO 时间参数；无效返回 null */
+function parseTimeParam(value: string): number | null {
+  const t = value ? Date.parse(value) : NaN;
+  return Number.isNaN(t) ? null : t;
+}
+
 /** 搜索打分：标题优先 + 多词 AND 语义 + 词元兜底 */
 function searchScore(title: string, content: string, rawQuery: string): number {
   const q = rawQuery.trim().toLowerCase();
@@ -89,17 +117,175 @@ function searchScore(title: string, content: string, rawQuery: string): number {
 
 router.get('/search', authMiddleware, (req, res) => {
   const q = String(req.query.q ?? '').trim();
+  const spaceId = String(req.query.spaceId ?? '').trim();
+  const authorId = String(req.query.authorId ?? '').trim();
+  const fromMs = parseTimeParam(String(req.query.from ?? ''));
+  const toMs = parseTimeParam(String(req.query.to ?? ''));
+
+  // 1) 权限过滤 + 空间范围（含子空间）
+  let candidates = accessiblePages(req.user!);
+  if (spaceId) {
+    const spaceIds = new Set(collectSpaceTreeIds(spaceId));
+    candidates = candidates.filter((p) => spaceIds.has(p.spaceId));
+  }
+
+  // 2) 作者候选：仅受「权限 + 空间」影响，与关键词/作者/时间无关，保证下拉稳定
+  const authorMap = new Map<string, string>();
+  for (const p of candidates) authorMap.set(p.editorId, p.editor);
+  const authors = [...authorMap.entries()]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+
+  // 3) 作者 / 更新时间范围过滤
+  if (authorId) candidates = candidates.filter((p) => p.editorId === authorId);
+  if (fromMs != null) candidates = candidates.filter((p) => Date.parse(p.updatedAt) >= fromMs);
+  if (toMs != null) candidates = candidates.filter((p) => Date.parse(p.updatedAt) <= toMs);
+
+  // 4) 无关键词时按筛选浏览：更新时间倒序，最多 50 篇
   if (!q) {
-    res.json({ pages: [] });
+    const ranked = [...candidates]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title, 'zh'))
+      .slice(0, 50);
+    res.json({ pages: ranked, authors });
     return;
   }
-  const pages = accessiblePages(req.user!)
+
+  const pages = candidates
     .map((p) => ({ p, score: searchScore(p.title, p.content, q) }))
     .filter((x) => x.score >= 0)
     .sort((a, b) => b.score - a.score || a.p.title.localeCompare(b.p.title, 'zh'))
     .slice(0, 50)
     .map((x) => x.p);
-  res.json({ pages });
+  res.json({ pages, authors });
+});
+
+/**
+ * 文档选择器（AI 挂载等）：按关键词在服务端搜索可见文档，只返回轻量元数据。
+ * 避免前端为了一个下拉框拉取全站文档目录。
+ * query: q、spaceId（可选，限定空间及其子空间）、limit
+ */
+router.get('/picker', authMiddleware, (req, res) => {
+  const userId = req.user!.id;
+  const q = String(req.query.q ?? '').trim().toLowerCase();
+  const spaceId = typeof req.query.spaceId === 'string' ? req.query.spaceId.trim() : '';
+  const limitRaw = Number(req.query.limit ?? 40);
+  const limit = Number.isFinite(limitRaw) ? Math.min(80, Math.max(1, Math.floor(limitRaw))) : 40;
+
+  const granted = getGrantedPageIds(userId);
+
+  // 限定空间：递归收集可见后代子空间
+  let spaceFilter: Set<string> | null = null;
+  if (spaceId) {
+    const rootRow = getSpaceRow(spaceId);
+    if (!rootRow) {
+      res.status(404).json({ error: '空间不存在' });
+      return;
+    }
+    const visibleByParent = new Map<string, ReturnType<typeof mapSpace>[]>();
+    for (const row of db.prepare('SELECT * FROM spaces').all() as Parameters<typeof mapSpace>[0][]) {
+      const s = mapSpace(row);
+      if (!canViewSpace(s, userId)) continue;
+      const key = s.parentId ?? '';
+      const list = visibleByParent.get(key) ?? [];
+      list.push(s);
+      visibleByParent.set(key, list);
+    }
+    spaceFilter = new Set<string>();
+    const collect = (id: string) => {
+      if (spaceFilter!.has(id)) return;
+      spaceFilter!.add(id);
+      for (const child of visibleByParent.get(id) ?? []) collect(child.id);
+    };
+    collect(spaceId);
+  }
+
+  const metaRows = db
+    .prepare(
+      `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode
+       FROM pages ORDER BY updated_at DESC`
+    )
+    .all() as Parameters<typeof mapPageTreeMeta>[0][];
+  const allowedByPage = getAllowedUserIdsByPage();
+  const spaceCache = new Map<string, ReturnType<typeof mapSpace>>();
+  const out: {
+    id: string;
+    spaceId: string;
+    title: string;
+    updatedAt: string;
+    spaceName: string;
+  }[] = [];
+
+  for (const row of metaRows) {
+    if (spaceFilter && !spaceFilter.has(row.space_id)) continue;
+    let space = spaceCache.get(row.space_id);
+    if (!space) {
+      const spaceRow = getSpaceRow(row.space_id);
+      if (!spaceRow) continue;
+      space = mapSpace(spaceRow);
+      spaceCache.set(row.space_id, space);
+    }
+    if (!canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []), space, userId, granted))
+      continue;
+    if (q && !row.title.toLowerCase().includes(q)) continue;
+    out.push({
+      id: row.id,
+      spaceId: row.space_id,
+      title: row.title,
+      updatedAt: row.updated_at,
+      spaceName: space.name,
+    });
+    if (out.length >= limit) break;
+  }
+
+  res.json({ pages: out });
+});
+
+/**
+ * 文档面包屑路径：从根到当前文档的祖先链（轻量元数据），
+ * 供阅读页在「不整树加载」的前提下显示层级位置。
+ */
+router.get('/:pageId/path', authMiddleware, (req, res) => {
+  const userId = req.user!.id;
+  const granted = getGrantedPageIds(userId);
+  const spaceCache = new Map<string, ReturnType<typeof mapSpace>>();
+  const allowedByPage = getAllowedUserIdsByPage();
+
+  const chain: { id: string; title: string; spaceId: string }[] = [];
+  let cursor: string | null = req.params.pageId;
+  let guard = 0;
+  let rootSpaceId = '';
+  while (cursor && guard++ < 100) {
+    const row = db
+      .prepare(
+        `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode
+         FROM pages WHERE id = ?`
+      )
+      .get(cursor) as Parameters<typeof mapPageTreeMeta>[0] | undefined;
+    if (!row) break;
+    let space = spaceCache.get(row.space_id);
+    if (!space) {
+      const spaceRow = getSpaceRow(row.space_id);
+      if (!spaceRow) break;
+      space = mapSpace(spaceRow);
+      spaceCache.set(row.space_id, space);
+    }
+    if (
+      !canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []), space, userId, granted)
+    ) {
+      // 祖先不可见时截断路径，避免泄露标题
+      break;
+    }
+    rootSpaceId = row.space_id;
+    chain.unshift({ id: row.id, title: row.title, spaceId: row.space_id });
+    cursor = row.parent_id;
+  }
+
+  if (!chain.length) {
+    res.status(404).json({ error: '页面不存在' });
+    return;
+  }
+  const space = spaceCache.get(rootSpaceId);
+  res.json({ space: space ?? null, ancestors: chain });
 });
 
 router.get('/recent', authMiddleware, (req, res) => {

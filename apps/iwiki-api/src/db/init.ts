@@ -45,6 +45,20 @@ export function initSchema() {
       description TEXT NOT NULL DEFAULT ''
     );
 
+    CREATE TABLE IF NOT EXISTS document_templates (
+      id TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL DEFAULT '',
+      editor_mode TEXT NOT NULL DEFAULT 'rich' CHECK (editor_mode IN ('rich', 'markdown')),
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_document_templates_team
+      ON document_templates(team_id, updated_at DESC);
+
     CREATE TABLE IF NOT EXISTS spaces (
       id TEXT PRIMARY KEY,
       team_id TEXT NOT NULL REFERENCES teams(id),
@@ -142,6 +156,7 @@ export function initSchema() {
   ensureSpacePersonalColumns();
   ensureTeamAccessTables();
   ensureSpaceParentColumn();
+  backfillPersonalSubSpaces();
   ensurePageEditorsTable();
   ensurePageEditorModeColumn();
   ensurePageRagChunksTable();
@@ -466,6 +481,27 @@ function ensureSpacePersonalColumns() {
   if (!names.has('is_personal')) {
     db.exec(`ALTER TABLE spaces ADD COLUMN is_personal INTEGER NOT NULL DEFAULT 0`);
   }
+}
+
+/** 旧版本创建个人子空间时没有继承个人空间标记，启动时自动修正整棵子树。 */
+function backfillPersonalSubSpaces() {
+  db.exec(`
+    WITH RECURSIVE personal_tree(id, owner_id) AS (
+      SELECT id, owner_id
+      FROM spaces
+      WHERE is_personal = 1 AND parent_id IS NULL AND owner_id IS NOT NULL
+      UNION ALL
+      SELECT child.id, personal_tree.owner_id
+      FROM spaces child
+      JOIN personal_tree ON child.parent_id = personal_tree.id
+    )
+    UPDATE spaces
+    SET is_personal = 1,
+        owner_id = (SELECT owner_id FROM personal_tree WHERE personal_tree.id = spaces.id),
+        visibility = 'private'
+    WHERE id IN (SELECT id FROM personal_tree)
+      AND parent_id IS NOT NULL
+  `);
 }
 
 function ensurePlatformSettingsTable() {
