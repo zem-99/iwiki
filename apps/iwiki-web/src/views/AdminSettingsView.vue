@@ -16,8 +16,10 @@ const {
   aiSettings,
   deepseekApiKey,
   mimoApiKey,
+  mimoBaseUrl,
   aiSavingProvider,
   saveAiKey,
+  saveMimoBaseUrl,
   clearAiKey,
   setModelEnabledForUsers,
   modelAccessSaving,
@@ -62,8 +64,7 @@ const {
   codeWikiGitCred,
   codeWikiGiteeUsername,
   codeWikiGiteeSecret,
-  codeWikiGitCredSaving,
-  saveCodeWikiGitCredentials,
+  codeWikiGitCredSaving,  saveCodeWikiGitCredentials,
   clearCodeWikiGitCredentials,
   pageLookupId,
   pageLookup,
@@ -232,6 +233,7 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
             <h2 class="admin-section__title">AI 问答</h2>
             <p class="admin-section__desc">
               配置 DeepSeek、MiMo 或自定义 OpenAI 兼容 / vLLM 端点。用户可在 AI 对话框中选择已配置的模型。
+              密钥经 SM2 加密传输、SM4 加密存储，保存后仅显示掩码。
             </p>
             <div class="admin-ai-status">
               <span
@@ -257,14 +259,10 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                   <template v-if="aiSettings.providers.deepseek.maskedKey">
                     （{{ aiSettings.providers.deepseek.maskedKey }}）
                   </template>
-                  <span v-if="aiSettings.providers.deepseek.source === 'env'" class="admin-ai-status__tag">来自 .env</span>
                 </span>
                 <span v-else>未配置</span>
               </div>
-              <p v-if="aiSettings.providers.deepseek.envLocked" class="admin-hint admin-hint--warn">
-                当前由环境变量 <code>DEEPSEEK_API_KEY</code> 提供。
-              </p>
-              <form v-else class="admin-form admin-form--stack" @submit.prevent="saveAiKey('deepseek')">
+              <form class="admin-form admin-form--stack" @submit.prevent="saveAiKey('deepseek')">
                 <SlInput
                   v-model="deepseekApiKey"
                   type="password"
@@ -276,7 +274,7 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                     保存
                   </SlButton>
                   <SlButton
-                    v-if="aiSettings.providers.deepseek.source === 'database'"
+                    v-if="aiSettings.providers.deepseek.configured"
                     type="button"
                     size="sm"
                     variant="secondary"
@@ -291,10 +289,6 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
 
             <div class="admin-card">
               <h3 class="admin-card__title">MiMo（OpenAI 兼容）</h3>
-              <p class="admin-hint admin-hint--tight">
-                <code>{{ aiSettings.providers.mimo.baseUrl }}</code>
-                · 模型 <code>mimo-v2.5-pro</code>、<code>mimo-v2.5</code>
-              </p>
               <div class="admin-ai-status admin-ai-status--sub">
                 <span
                   class="admin-ai-status__dot"
@@ -305,18 +299,22 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                   <template v-if="aiSettings.providers.mimo.maskedKey">
                     （{{ aiSettings.providers.mimo.maskedKey }}）
                   </template>
-                  <span v-if="aiSettings.providers.mimo.source === 'env'" class="admin-ai-status__tag">来自 .env</span>
                 </span>
                 <span v-else>未配置</span>
               </div>
-              <p v-if="aiSettings.providers.mimo.envLocked" class="admin-hint admin-hint--warn">
-                当前由环境变量 <code>MIMO_API_KEY</code> 提供。
+              <p class="admin-hint admin-hint--tight">
+                模型 <code>mimo-v2.5-pro</code>、<code>mimo-v2.5</code>
               </p>
-              <form v-else class="admin-form admin-form--stack" @submit.prevent="saveAiKey('mimo')">
+              <form class="admin-form admin-form--stack" @submit.prevent="saveAiKey('mimo')">
                 <SlInput
                   v-model="mimoApiKey"
                   type="password"
                   placeholder="MiMo API Key"
+                  autocomplete="off"
+                />
+                <SlInput
+                  v-model="mimoBaseUrl"
+                  placeholder="Base URL（默认 https://token-plan-cn.xiaomimimo.com/v1）"
                   autocomplete="off"
                 />
                 <div class="admin-form__actions">
@@ -324,7 +322,16 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                     保存
                   </SlButton>
                   <SlButton
-                    v-if="aiSettings.providers.mimo.source === 'database'"
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    :disabled="aiSavingProvider === 'mimo' || !mimoBaseUrl.trim()"
+                    @click="saveMimoBaseUrl"
+                  >
+                    仅保存地址
+                  </SlButton>
+                  <SlButton
+                    v-if="aiSettings.providers.mimo.configured"
                     type="button"
                     size="sm"
                     variant="secondary"
@@ -543,14 +550,10 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                 <span v-if="ragSettings.configured">
                   已配置
                   <template v-if="ragSettings.maskedKey">（{{ ragSettings.maskedKey }}）</template>
-                  <span v-if="ragSettings.source === 'env'" class="admin-ai-status__tag">来自 .env</span>
                 </span>
                 <span v-else>未配置 API Key</span>
               </div>
-              <p v-if="ragSettings.envLocked" class="admin-hint admin-hint--warn">
-                当前由环境变量 <code>SILICONFLOW_API_KEY</code> 提供。
-              </p>
-              <form v-else class="admin-form admin-form--stack" @submit.prevent="saveRagSettings">
+              <form class="admin-form admin-form--stack" @submit.prevent="saveRagSettings">
                 <SlInput
                   v-model="siliconflowApiKey"
                   type="password"
@@ -562,7 +565,7 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                     保存
                   </SlButton>
                   <SlButton
-                    v-if="ragSettings.source === 'database'"
+                    v-if="ragSettings.configured"
                     type="button"
                     size="sm"
                     variant="secondary"
@@ -731,20 +734,11 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                 <template v-if="codeWikiGitCred.maskedSecret">
                   （{{ codeWikiGitCred.maskedSecret }}）
                 </template>
-                <span v-if="codeWikiGitCred.source === 'env'" class="admin-ai-status__tag">来自 .env</span>
               </span>
               <span v-else>未配置</span>
             </div>
           </header>
-          <p v-if="codeWikiGitCred?.envLocked" class="admin-hint admin-hint--warn">
-            当前由环境变量 <code>CODE_WIKI_GITEE_USERNAME</code> /
-            <code>CODE_WIKI_GITEE_TOKEN</code> 提供。
-          </p>
-          <form
-            v-else
-            class="admin-form admin-form--stack"
-            @submit.prevent="saveCodeWikiGitCredentials"
-          >
+          <form class="admin-form admin-form--stack" @submit.prevent="saveCodeWikiGitCredentials">
             <SlInput
               v-model="codeWikiGiteeUsername"
               placeholder="Gitee 用户名"
@@ -769,7 +763,7 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                 {{ codeWikiGitCredSaving ? '保存中…' : '保存 Gitee 账号' }}
               </SlButton>
               <SlButton
-                v-if="codeWikiGitCred?.source === 'database'"
+                v-if="codeWikiGitCred?.configured"
                 type="button"
                 size="sm"
                 variant="secondary"

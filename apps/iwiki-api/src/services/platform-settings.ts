@@ -6,15 +6,11 @@ import {
 } from './ai-custom-endpoints.js';
 import type { BuiltinAiProviderId } from './ai-models.js';
 import { AI_MODELS, isCustomModelConfigured, listAllModels } from './ai-models.js';
+import { decryptSecret, encryptSecret, isStoredEncrypted } from './secret-crypto.js';
 
 const PROVIDER_KEYS: Record<BuiltinAiProviderId, string> = {
   deepseek: 'deepseek_api_key',
   mimo: 'mimo_api_key',
-};
-
-const PROVIDER_ENV_KEYS: Record<BuiltinAiProviderId, string> = {
-  deepseek: 'DEEPSEEK_API_KEY',
-  mimo: 'MIMO_API_KEY',
 };
 
 const DEFAULT_MIMO_API_BASE = 'https://token-plan-cn.xiaomimimo.com/v1';
@@ -33,29 +29,47 @@ function getDbSetting(key: string): string | null {
   return value || null;
 }
 
-function getEnvKey(provider: BuiltinAiProviderId): string | null {
-  const value = process.env[PROVIDER_ENV_KEYS[provider]]?.trim();
-  return value || null;
-}
-
+/** 读取并解密供应商 Key（历史明文自动兼容） */
 function getDbProviderKey(provider: BuiltinAiProviderId): string | null {
-  return getDbSetting(PROVIDER_KEYS[provider]);
+  return decryptSecret(getDbSetting(PROVIDER_KEYS[provider]));
 }
 
+/**
+ * 供应商 API Key 一律从数据库（SM4 密文）读取。
+ * 不再支持 DEEPSEEK_API_KEY / MIMO_API_KEY 环境变量，避免两处配置互相覆盖。
+ */
 export function getDeepSeekApiKey(): string | null {
-  return getEnvKey('deepseek') ?? getDbProviderKey('deepseek');
+  return getDbProviderKey('deepseek');
 }
 
 export function getMimoApiKey(): string | null {
-  return getEnvKey('mimo') ?? getDbProviderKey('mimo');
+  return getDbProviderKey('mimo');
 }
 
 export function getMimoApiBaseUrl(): string {
+  const fromDb = getDbSetting('mimo_api_base_url');
   const fromEnv = process.env.MIMO_API_BASE_URL?.trim();
-  let base = (fromEnv || DEFAULT_MIMO_API_BASE).replace(/\/$/, '');
+  let base = (fromDb || fromEnv || DEFAULT_MIMO_API_BASE).replace(/\/$/, '');
   // 兼容误填完整 endpoint 的情况
   base = base.replace(/\/chat\/completions$/i, '');
   return base;
+}
+
+export function setMimoApiBaseUrl(baseUrl: string, updatedBy: string | null) {
+  const base = baseUrl.trim().replace(/\/$/, '').replace(/\/chat\/completions$/i, '');
+  if (base && !/^https?:\/\//i.test(base)) {
+    throw new Error('Base URL 须以 http:// 或 https:// 开头');
+  }
+  if (!base) {
+    db.prepare('DELETE FROM platform_settings WHERE key = ?').run('mimo_api_base_url');
+    return;
+  }
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO platform_settings (key, value, updated_at, updated_by)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+  ).run('mimo_api_base_url', base, now, updatedBy);
 }
 
 export function getMimoChatCompletionsUrl(): string {
@@ -156,22 +170,21 @@ export function setUserModelEnabled(
 
 export type AiProviderAdminStatus = {
   configured: boolean;
-  source: 'env' | 'database' | null;
+  source: 'database' | null;
   maskedKey: string | null;
-  envLocked: boolean;
+  encrypted: boolean;
   baseUrl?: string;
 };
 
 function getProviderAdminStatus(provider: BuiltinAiProviderId): AiProviderAdminStatus {
-  const fromEnv = Boolean(getEnvKey(provider));
-  const dbKey = getDbProviderKey(provider);
-  const activeKey = provider === 'deepseek' ? getDeepSeekApiKey() : getMimoApiKey();
+  const stored = getDbSetting(PROVIDER_KEYS[provider]);
+  const activeKey = getDbProviderKey(provider);
 
   const status: AiProviderAdminStatus = {
     configured: Boolean(activeKey),
-    source: fromEnv ? 'env' : dbKey ? 'database' : null,
+    source: stored ? 'database' : null,
     maskedKey: activeKey ? maskApiKey(activeKey) : null,
-    envLocked: fromEnv,
+    encrypted: isStoredEncrypted(stored),
   };
 
   if (provider === 'mimo') {
@@ -211,21 +224,16 @@ export function getDeepSeekSettingsForAdmin() {
     configured: deepseek.configured,
     source: deepseek.source,
     maskedKey: deepseek.maskedKey,
-    envLocked: deepseek.envLocked,
+    encrypted: deepseek.encrypted,
   };
 }
 
+/** 保存供应商 Key：SM4 加密后入库（不再依赖环境变量） */
 export function setProviderApiKey(
   provider: BuiltinAiProviderId,
   apiKey: string,
   updatedBy: string | null
 ) {
-  if (getEnvKey(provider)) {
-    throw new Error(
-      `已在 .env 中配置 ${PROVIDER_ENV_KEYS[provider]}，请修改环境变量或移除后重试`
-    );
-  }
-
   const trimmed = apiKey.trim();
   if (!trimmed) {
     throw new Error('API Key 不能为空');
@@ -239,13 +247,10 @@ export function setProviderApiKey(
     `INSERT INTO platform_settings (key, value, updated_at, updated_by)
      VALUES (?, ?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
-  ).run(PROVIDER_KEYS[provider], trimmed, now, updatedBy);
+  ).run(PROVIDER_KEYS[provider], encryptSecret(trimmed), now, updatedBy);
 }
 
 export function clearProviderApiKey(provider: BuiltinAiProviderId) {
-  if (getEnvKey(provider)) {
-    throw new Error(`已在 .env 中配置 ${PROVIDER_ENV_KEYS[provider]}，无法从界面清除`);
-  }
   db.prepare('DELETE FROM platform_settings WHERE key = ?').run(PROVIDER_KEYS[provider]);
 }
 

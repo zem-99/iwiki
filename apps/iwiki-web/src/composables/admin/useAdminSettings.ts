@@ -13,6 +13,7 @@ import {
   type RagSettingsStatus,
 } from '@/services/api';
 import { useWikiStore, type WikiSpace } from '@/stores/wiki';
+import { encryptSecret } from '@/config/crypto';
 
 export type AdminSpaceTreeNode = WikiSpace & { children: AdminSpaceTreeNode[] };
 
@@ -63,6 +64,7 @@ export function useAdminSettings() {
   const ragSettings = ref<RagSettingsStatus | null>(null);
   const deepseekApiKey = ref('');
   const mimoApiKey = ref('');
+  const mimoBaseUrl = ref('');
   const siliconflowApiKey = ref('');
   const embeddingModel = ref('');
   const rerankModel = ref('');
@@ -215,6 +217,7 @@ export function useAdminSettings() {
       personalSpaces.value = orgRes.personalSpaces;
       sharedSpaces.value = orgRes.sharedSpaces;
       aiSettings.value = aiRes;
+      mimoBaseUrl.value = aiRes.providers.mimo.baseUrl ?? '';
       ragSettings.value = ragRes;
       embeddingModel.value = ragRes.embeddingModel;
       rerankModel.value = ragRes.rerankModel;
@@ -323,11 +326,33 @@ export function useAdminSettings() {
     aiSavingProvider.value = provider;
     error.value = null;
     try {
-      aiSettings.value = await api.saveAdminAiSettings(key, provider);
+      // 公钥加密后传输，明文不落到请求体里
+      const encrypted = await encryptSecret(key);
+      aiSettings.value = await api.saveAdminAiSettings(
+        encrypted,
+        provider,
+        provider === 'mimo' ? mimoBaseUrl.value.trim() : undefined
+      );
       if (provider === 'deepseek') deepseekApiKey.value = '';
-      else mimoApiKey.value = '';
+      else {
+        mimoApiKey.value = '';
+        mimoBaseUrl.value = aiSettings.value.providers.mimo.baseUrl ?? '';
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : '保存 API Key 失败';
+    } finally {
+      aiSavingProvider.value = null;
+    }
+  }
+
+  async function saveMimoBaseUrl() {
+    aiSavingProvider.value = 'mimo';
+    error.value = null;
+    try {
+      aiSettings.value = await api.saveAdminMimoBaseUrl(mimoBaseUrl.value.trim());
+      mimoBaseUrl.value = aiSettings.value.providers.mimo.baseUrl ?? '';
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : '保存 Base URL 失败';
     } finally {
       aiSavingProvider.value = null;
     }
@@ -409,7 +434,7 @@ export function useAdminSettings() {
         baseUrl: form.baseUrl.trim(),
         model: form.model.trim(),
         format: form.format,
-        apiKey: form.apiKey.trim() || undefined,
+        apiKey: form.apiKey.trim() ? await encryptSecret(form.apiKey) : undefined,
       };
       if (editingCustomEndpointId.value) {
         aiSettings.value = await api.updateAdminAiCustomEndpoint(
@@ -448,7 +473,9 @@ export function useAdminSettings() {
     error.value = null;
     try {
       ragSettings.value = await api.saveAdminRagSettings({
-        apiKey: siliconflowApiKey.value.trim() || undefined,
+        apiKey: siliconflowApiKey.value.trim()
+          ? await encryptSecret(siliconflowApiKey.value)
+          : undefined,
         embeddingModel: embeddingModel.value.trim() || undefined,
         rerankModel: rerankModel.value.trim() || undefined,
       });
@@ -598,7 +625,10 @@ export function useAdminSettings() {
     codeWikiGitCredSaving.value = true;
     error.value = null;
     try {
-      const res = await api.saveAdminCodeWikiGitCredentials(username, secret);
+      const res = await api.saveAdminCodeWikiGitCredentials(
+        username,
+        await encryptSecret(secret)
+      );
       codeWikiGitCred.value = res.gitCredentials.gitee;
       codeWikiGiteeSecret.value = '';
       if (res.users) applyCodeWikiUsers(res.users);
@@ -691,6 +721,7 @@ export function useAdminSettings() {
     ragSettings,
     deepseekApiKey,
     mimoApiKey,
+    mimoBaseUrl,
     siliconflowApiKey,
     embeddingModel,
     rerankModel,
@@ -740,6 +771,7 @@ export function useAdminSettings() {
     saveSpace,
     deleteSpace,
     saveAiKey,
+    saveMimoBaseUrl,
     clearAiKey,
     setModelEnabledForUsers,
     modelAccessSaving,

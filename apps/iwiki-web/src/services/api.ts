@@ -891,10 +891,27 @@ export const api = {
     return request<AiSettingsStatus>('/admin/settings/ai');
   },
 
-  saveAdminAiSettings(apiKey: string, provider: AiProviderId = 'deepseek') {
+  getAdminCryptoPublicKey() {
+    return request<{ algorithm: string; cipherMode: number; publicKey: string; configured: boolean }>(
+      '/admin/crypto/public-key'
+    );
+  },
+
+  saveAdminAiSettings(
+    apiKey: string,
+    provider: AiProviderId = 'deepseek',
+    mimoBaseUrl?: string
+  ) {
     return request<AiSettingsStatus>('/admin/settings/ai', {
       method: 'PUT',
-      body: JSON.stringify({ apiKey, provider }),
+      body: JSON.stringify({ apiKey, provider, mimoBaseUrl }),
+    });
+  },
+
+  saveAdminMimoBaseUrl(mimoBaseUrl: string) {
+    return request<AiSettingsStatus>('/admin/settings/ai', {
+      method: 'PUT',
+      body: JSON.stringify({ mimoBaseUrl }),
     });
   },
 
@@ -1300,9 +1317,9 @@ export type AiApiFormat = 'openai' | 'vllm';
 
 export type AiProviderSettings = {
   configured: boolean;
-  source: 'env' | 'database' | null;
+  source: 'database' | null;
   maskedKey: string | null;
-  envLocked: boolean;
+  encrypted: boolean;
   baseUrl?: string;
 };
 
@@ -1315,6 +1332,7 @@ export type AiCustomEndpointStatus = {
   configured: boolean;
   hasApiKey: boolean;
   maskedKey: string | null;
+  encrypted: boolean;
 };
 
 export type AiCustomEndpointInput = {
@@ -1342,9 +1360,9 @@ export type AiSettingsStatus = {
 
 export type RagSettingsStatus = {
   configured: boolean;
-  source: 'env' | 'database' | null;
+  source: 'database' | null;
   maskedKey: string | null;
-  envLocked: boolean;
+  encrypted: boolean;
   embeddingModel: string;
   rerankModel: string;
   apiBaseUrl: string;
@@ -1368,10 +1386,10 @@ export type CodeWikiProgressStep = {
 export type CodeWikiGitCredentialStatus = {
   host: 'gitee';
   configured: boolean;
-  source: 'env' | 'database' | null;
+  source: 'database' | null;
   username: string | null;
   maskedSecret: string | null;
-  envLocked: boolean;
+  encrypted: boolean;
 };
 
 export type CodeWikiUserQuota = {

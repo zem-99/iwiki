@@ -21,6 +21,7 @@
     "nanoid": "^5.1.5",
     "node-diff3": "^3.2.1",
     "nodemailer": "^9.0.3",
+    "sm-crypto": "^0.5.7",
     "sqlite-vec": "^0.1.9",
     "ws": "^8.21.3"
   },
