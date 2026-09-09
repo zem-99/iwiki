@@ -186,9 +186,10 @@ function onDropEnd() {
           :title="node.kind === 'more' ? '加载更多' : node.label"
           @click="onRowClick(node)"
         >
-          <span v-if="node.kind === 'space'" class="tree-branch__icon" aria-hidden="true">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+          <span v-if="node.kind === 'space'" class="tree-branch__icon tree-branch__icon--space" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
             </svg>
           </span>
 
@@ -201,7 +202,7 @@ function onDropEnd() {
             </svg>
           </span>
 
-          <span v-else class="tree-branch__icon" aria-hidden="true">
+          <span v-else class="tree-branch__icon tree-branch__icon--folder" aria-hidden="true">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
             </svg>
@@ -319,7 +320,6 @@ function onDropEnd() {
 .tree-branch__row--active {
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
-  box-shadow: inset 2px 0 0 var(--iwiki-primary);
 }
 .tree-branch__main {
   display: flex;
@@ -394,22 +394,24 @@ function onDropEnd() {
   color: var(--iwiki-fg-secondary);
   opacity: 1;
 }
-/* 子空间/文件夹：彩色容器质感（飞书式：低饱和底 + 主色描边图标） */
-.tree-branch__row--space .tree-branch__icon,
-.tree-branch__row--folder .tree-branch__icon {
+/* 空间：主色浅底（层级实体）；文件夹：更淡的蓝底；文档：中性灰底 */
+.tree-branch__icon--space {
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
 }
-.tree-branch__row--folder:hover .tree-branch__icon,
-.tree-branch__row--space:hover .tree-branch__icon {
+.tree-branch__icon--folder {
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
+}
+.tree-branch__row:hover .tree-branch__icon--space,
+.tree-branch__row:hover .tree-branch__icon--folder {
   background: var(--iwiki-primary-soft-hover);
 }
-.tree-branch__row--active .tree-branch__icon,
-.tree-branch__row--active.tree-branch__row--folder .tree-branch__icon,
-.tree-branch__row--active.tree-branch__row--space .tree-branch__icon {
-  background: var(--iwiki-primary);
-  color: var(--iwiki-primary-fg);
-  opacity: 1;
+.tree-branch__row--active .tree-branch__icon--space,
+.tree-branch__row--active .tree-branch__icon--folder,
+.tree-branch__row--active .tree-branch__icon--file {
+  background: var(--iwiki-primary-soft-hover);
+  color: var(--iwiki-primary);
 }
 .tree-branch__icon--file {
   background: rgba(31, 35, 41, 0.05);

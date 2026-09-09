@@ -52,15 +52,35 @@ const crumbPages = computed(() => {
   return p ? [p] : [];
 });
 
+type Crumb =
+  | { kind: 'space'; id: string; name: string }
+  | { kind: 'page'; id: string; title: string; spaceId: string }
+  | { kind: 'ellipsis' };
+
+/**
+ * 统一面包屑：空间段（根空间 + 当前空间）+ 文档祖先链。
+ * 用真实实体类型区分「空间 / 文档」样式（空间=书本图标，文档=文档图标），
+ * 避免 CodeWiki 生成的同名空间/文档看起来像同一个层级。
+ */
+const crumbs = computed((): Crumb[] => {
+  const list: Crumb[] = [];
+  const root = rootSpace.value;
+  if (root) list.push({ kind: 'space', id: root.id, name: root.name });
+  const cur = space.value;
+  if (cur && root && cur.id !== root.id) {
+    list.push({ kind: 'space', id: cur.id, name: cur.name });
+  }
+  for (const p of crumbPages.value) {
+    list.push({ kind: 'page', id: p.id, title: p.title, spaceId: p.spaceId });
+  }
+  return list;
+});
+
 /** 层级过深时折叠中间项，保留「前 1 + … + 后 2」，与飞书一致 */
-const visibleCrumbs = computed(() => {
-  const list = crumbPages.value;
-  if (list.length <= 3) return list.map((p) => ({ kind: 'page' as const, page: p }));
-  return [
-    { kind: 'page' as const, page: list[0] },
-    { kind: 'ellipsis' as const },
-    ...list.slice(-2).map((p) => ({ kind: 'page' as const, page: p })),
-  ];
+const visibleCrumbs = computed((): Crumb[] => {
+  const list = crumbs.value;
+  if (list.length <= 3) return list;
+  return [list[0], { kind: 'ellipsis' }, ...list.slice(-2)];
 });
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -127,42 +147,66 @@ function logout() {
         </svg>
       </button>
 
-      <!-- 面包屑：根知识库 / … / 当前文档 -->
+      <!-- 面包屑：空间段用书本图标、文档段用文档图标，避免同名空间/文档混淆 -->
       <nav v-if="showCrumbs" class="wiki-header__crumbs" aria-label="位置">
-        <button
-          v-if="rootSpace"
-          type="button"
-          class="wiki-header__crumb wiki-header__crumb--root"
-          :title="rootSpace.name"
-          @click="router.push({ name: 'space', params: { spaceId: rootSpace.id } })"
-        >
-          {{ rootSpace.name }}
-        </button>
-        <template v-if="space && rootSpace && space.id !== rootSpace.id">
-          <span class="wiki-header__crumb-sep">/</span>
-          <button
-            type="button"
-            class="wiki-header__crumb"
-            :title="space.name"
-            @click="router.push({ name: 'space', params: { spaceId: space.id } })"
-          >
-            {{ space.name }}
-          </button>
-        </template>
         <template v-for="(crumb, idx) in visibleCrumbs" :key="`${crumb.kind}-${idx}`">
-          <span class="wiki-header__crumb-sep">/</span>
+          <span v-if="idx > 0" class="wiki-header__crumb-sep">/</span>
           <span v-if="crumb.kind === 'ellipsis'" class="wiki-header__crumb-ellipsis">…</span>
-          <button
-            v-else-if="crumb.page.id !== page?.id"
-            type="button"
-            class="wiki-header__crumb"
-            :title="crumb.page.title"
-            @click="router.push({ name: 'page', params: { spaceId: crumb.page.spaceId, pageId: crumb.page.id } })"
+          <span
+            v-else-if="crumb.kind === 'space' && idx === visibleCrumbs.length - 1"
+            class="wiki-header__crumb wiki-header__crumb--space wiki-header__crumb--current"
+            :title="crumb.name"
           >
-            {{ crumb.page.title }}
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.name }}</span>
+          </span>
+          <button
+            v-else-if="crumb.kind === 'space'"
+            type="button"
+            class="wiki-header__crumb wiki-header__crumb--space"
+            :title="crumb.name"
+            @click="router.push({ name: 'space', params: { spaceId: crumb.id } })"
+          >
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.name }}</span>
           </button>
-          <span v-else class="wiki-header__crumb wiki-header__crumb--current" :title="crumb.page.title">
-            {{ crumb.page.title }}
+          <button
+            v-else-if="crumb.id !== page?.id"
+            type="button"
+            class="wiki-header__crumb wiki-header__crumb--page"
+            :title="crumb.title"
+            @click="router.push({ name: 'page', params: { spaceId: crumb.spaceId, pageId: crumb.id } })"
+          >
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.title }}</span>
+          </button>
+          <span
+            v-else
+            class="wiki-header__crumb wiki-header__crumb--page wiki-header__crumb--current"
+            :title="crumb.title"
+          >
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.title }}</span>
           </span>
         </template>
       </nav>
@@ -299,7 +343,10 @@ function logout() {
 }
 .wiki-header__crumb {
   /* 飞书面包屑规范：单层级宽度 162px（约 10 个中文字符），超出省略 */
-  max-width: 10.125rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  max-width: 11.5rem;
   padding: 0.25rem 0.375rem;
   border: none;
   background: transparent;
@@ -309,13 +356,27 @@ function logout() {
   color: var(--iwiki-fg-secondary);
   cursor: pointer;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   transition: background var(--iwiki-duration) var(--iwiki-ease),
               color var(--iwiki-duration) var(--iwiki-ease);
 }
+/* 空间：蓝色文件夹图标；文档：灰色文档图标 —— 用真实实体类型区分样式 */
+.wiki-header__crumb-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--iwiki-primary);
+}
+.wiki-header__crumb--page .wiki-header__crumb-icon { color: var(--iwiki-muted-fg); }
+.wiki-header__crumb-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .wiki-header__crumb:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
-.wiki-header__crumb--root { font-weight: 500; color: var(--iwiki-fg); }
+/* 空间段：书本图标 + 主色；首段与当前段加粗 */
+.wiki-header__crumb--space { color: var(--iwiki-fg-secondary); }
+.wiki-header__crumb--space .wiki-header__crumb-icon { color: var(--iwiki-primary); }
+.wiki-header__crumbs > .wiki-header__crumb--space:first-child { font-weight: 500; color: var(--iwiki-fg); }
 .wiki-header__crumb--current {
   color: var(--iwiki-fg);
   font-weight: 500;
