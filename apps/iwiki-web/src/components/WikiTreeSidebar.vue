@@ -866,7 +866,7 @@ function onRootContextMenu(e: MouseEvent) {
 .kb-section {
   margin: 0.75rem 0 0.375rem;
   padding: 0.5rem 0.5rem 0;
-  border-top: 1px solid var(--iwiki-border-subtle);
+  border-top: 1px solid var(--iwiki-border);
   font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: 0.01em;

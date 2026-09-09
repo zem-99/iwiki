@@ -870,8 +870,8 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
 .admin-nav__group {
   margin: 0.875rem 0 0.375rem;
   padding: 0.625rem 0.5rem 0;
-  border-top: 1px solid var(--iwiki-border-subtle);
-  font-size: 0.8125rem;
+  border-top: 1px solid var(--iwiki-border);
+  font-size: 0.875rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--iwiki-fg);
@@ -883,7 +883,7 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
   border-radius: var(--iwiki-radius);
   background: transparent;
   font-family: inherit;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--iwiki-fg-secondary);
   text-align: left;
   cursor: pointer;
