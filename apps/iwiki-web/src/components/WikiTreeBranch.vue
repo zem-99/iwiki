@@ -317,7 +317,8 @@ function onDropEnd() {
   background: var(--iwiki-muted);
   color: var(--iwiki-fg);
 }
-.tree-branch__row--active {
+.tree-branch__row.tree-branch__row--active,
+.tree-branch__row.tree-branch__row--active:hover {
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
 }
