@@ -437,7 +437,7 @@ function formatReadTime(readAt: string): string {
   font-size: 1.75rem;
   font-weight: 700;
   font-style: italic;
-  font-synthesis: none;
+  font-synthesis: style;
   letter-spacing: -0.022em;
   line-height: 1.35;
   margin: 0 0 0.75rem;

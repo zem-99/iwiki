@@ -448,6 +448,14 @@ export const api = {
     });
   },
 
+  /** 移动文档（目录树拖拽）：改父文档 / 跨空间移动 */
+  movePage(pageId: string, body: { targetSpaceId?: string | null; targetParentPageId?: string | null }) {
+    return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}/move`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+  },
+
   deletePage(pageId: string) {
     return request<{
       deletedId: string;

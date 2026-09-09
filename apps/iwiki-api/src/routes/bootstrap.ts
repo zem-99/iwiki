@@ -1,20 +1,16 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.js';
 import {
-  canViewPage,
   canViewSpace,
   canManageSpace,
   canCreateInSpace,
   getGrantedPageIds,
-  getSpaceRow,
-  getAllowedUserIdsByPage,
-  mapPageTreeMeta,
-  mapPage,
   mapSpace,
 } from '../services/permission.js';
 import { getUserPendingRequestPageIds } from '../services/access-request.js';
 import { isPlatformAdmin } from '../services/platform-admin.js';
 import { ensurePersonalSpace, repairPersonalSpaces } from '../services/personal-space.js';
+import { countVisiblePagesByRoot } from '../services/space-tree.js';
 import { db } from '../db/init.js';
 
 const router = Router();
@@ -39,23 +35,9 @@ router.get('/bootstrap', authMiddleware, (req, res) => {
     }));
 
   // 可见文档数统计：侧栏知识库列表直接展示，避免前端为计数再发一次请求。
-  // 与 GET /spaces 同一套聚合口径（可见空间内、当前用户可见的文档数）。
-  const countRows = db
-    .prepare(
-      `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode, published
-       FROM pages`
-    )
-    .all() as Parameters<typeof mapPageTreeMeta>[0][];
-  const allowedByPage = getAllowedUserIdsByPage();
-  const spaceById = new Map(spaces.map((s) => [s.id, s] as const));
-  const countBySpace = new Map<string, number>();
-  for (const row of countRows) {
-    const space = spaceById.get(row.space_id);
-    if (!space) continue;
-    if (!canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []), space, userId, grantedPageIds))
-      continue;
-    countBySpace.set(row.space_id, (countBySpace.get(row.space_id) ?? 0) + 1);
-  }
+  // 口径：递归聚合 —— 空间自身 + 全部后代子空间内、当前用户可见的文档数。
+  // （根空间文档大多挂在子空间，只数直属层会全部显示 0）
+  const countBySpace = countVisiblePagesByRoot(spaces, userId, grantedPageIds);
 
   const pendingRequestPageIds = getUserPendingRequestPageIds(userId);
 

@@ -280,7 +280,7 @@ function logout() {
   font-size: 0.9375rem;
   font-weight: 700;
   font-style: italic;
-  font-synthesis: none;
+  font-synthesis: style;
   letter-spacing: -0.015em;
   color: var(--iwiki-fg);
   flex: 1;

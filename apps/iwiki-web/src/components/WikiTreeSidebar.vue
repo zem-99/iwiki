@@ -368,34 +368,108 @@ function onNodeContextMenu(node: BranchNode, e: MouseEvent) {
   openMenu(e, nodeToTarget(node));
 }
 
-/** 拖拽放置：把空间移动到目标空间之下（迁移成根空间走管理员右键菜单） */
+/** 拖拽放置：空间→空间（移动为子空间）；文档→空间/文档（移动目录位置） */
 async function onDrop(dragged: BranchNode, target: BranchNode) {
-  if (dragged.kind !== 'space' || !dragged.spaceId) return;
-  if (!target || !target.spaceId || target.spaceId === dragged.spaceId) return;
-  const space = wiki.getSpace(dragged.spaceId);
-  if (!space || !wiki.canManageSpace(space)) return;
+  if (!target) return;
 
-  // 防环：目标不能是拖动空间自己的后代（前端先挡一层，后端仍会校验）
-  const descendantIds = wiki
-    .getChildSpaces(dragged.spaceId)
-    .flatMap((c) => wiki.collectDescendantSpaceIds(c.id));
-  if (descendantIds.includes(target.spaceId)) {
-    window.alert('不能移动到自己的子空间下');
-    return;
-  }
-  const targetSpace = wiki.getSpace(target.spaceId);
-  if (!targetSpace || !wiki.canManageSpace(targetSpace)) {
-    window.alert('无权管理目标空间');
-    return;
-  }
-  if (
-    !confirm(
-      `把「${space.name}」移动到「${targetSpace.name}」之下？（其子空间与文档一并迁移）`
+  // ---- 空间节点拖拽：只能放到另一个空间下（迁移成根空间走管理员右键菜单）----
+  if (dragged.kind === 'space') {
+    if (!dragged.spaceId || !target.spaceId || target.spaceId === dragged.spaceId) return;
+    const space = wiki.getSpace(dragged.spaceId);
+    if (!space || !wiki.canManageSpace(space)) return;
+
+    // 防环：目标不能是拖动空间自己的后代（前端先挡一层，后端仍会校验）
+    const descendantIds = wiki
+      .getChildSpaces(dragged.spaceId)
+      .flatMap((c) => wiki.collectDescendantSpaceIds(c.id));
+    if (descendantIds.includes(target.spaceId)) {
+      window.alert('不能移动到自己的子空间下');
+      return;
+    }
+    const targetSpace = wiki.getSpace(target.spaceId);
+    if (!targetSpace || !wiki.canManageSpace(targetSpace)) {
+      window.alert('无权管理目标空间');
+      return;
+    }
+    if (
+      !confirm(
+        `把「${space.name}」移动到「${targetSpace.name}」之下？（其子空间与文档一并迁移）`
+      )
     )
-  )
+      return;
+    try {
+      await wiki.moveSpace(dragged.spaceId, target.spaceId);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '移动失败');
+    }
     return;
+  }
+
+  // ---- 文档节点拖拽（folder/file）：放到空间下 = 移到该空间根层；放到文档下 = 变其子文档 ----
+  if (dragged.kind !== 'folder' && dragged.kind !== 'file') return;
+  if (!dragged.pageId) return;
+  const page = wiki.getPage(dragged.pageId);
+  if (!page) return;
+
+  // 放到自己名下无意义；放回自己所在位置也无意义
+  if (target.pageId && target.pageId === dragged.pageId) return;
+
+  let targetSpaceId: string | null = null;
+  let targetParentPageId: string | null = null;
+  let targetLabel = '';
+
+  if (target.kind === 'space') {
+    if (!target.spaceId) return;
+    targetSpaceId = target.spaceId;
+    targetParentPageId = null;
+    targetLabel = wiki.getSpace(target.spaceId)?.name ?? '目标空间';
+  } else {
+    // folder/file：目标文档所在空间 + 目标文档为父
+    const tid = target.pageId;
+    if (!tid) return;
+    const targetPage = wiki.getPage(tid);
+    if (!targetPage) return;
+    targetSpaceId = targetPage.spaceId;
+    targetParentPageId = targetPage.id;
+    targetLabel = targetPage.title;
+  }
+
+  // 无变化：位置相同
+  if (page.spaceId === targetSpaceId && (page.parentId ?? null) === targetParentPageId) return;
+
+  // 防环：目标文档不能是自己或自己的后代（后端也校验）
+  let cursor = targetParentPageId ? wiki.getPage(targetParentPageId) : null;
+  let guard = 0;
+  while (cursor && guard++ < 100) {
+    if (cursor.id === page.id) {
+      window.alert('不能移动到自己的子文档下');
+      return;
+    }
+    cursor = cursor.parentId ? wiki.getPage(cursor.parentId) : null;
+  }
+
+  if (!confirm(`把「${page.title}」移动到「${targetLabel}」之下？`)) return;
   try {
-    await wiki.moveSpace(dragged.spaceId, target.spaceId);
+    await wiki.movePage(page.id, {
+      targetSpaceId,
+      targetParentPageId,
+    });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '移动失败');
+  }
+}
+
+/** 文档拖到树顶层空白处 = 移到当前根空间的根层 */
+async function onDropRoot(dragged: BranchNode) {
+  if (dragged.kind !== 'folder' && dragged.kind !== 'file') return;
+  if (!dragged.pageId || !scopedRoot.value) return;
+  const page = wiki.getPage(dragged.pageId);
+  if (!page) return;
+  const rootSpaceId = scopedRoot.value.id;
+  if (page.spaceId === rootSpaceId && (page.parentId ?? null) === null) return;
+  if (!confirm(`把「${page.title}」移动到「${scopedRoot.value.name}」的根层？`)) return;
+  try {
+    await wiki.movePage(page.id, { targetSpaceId: rootSpaceId, targetParentPageId: null });
   } catch (e) {
     window.alert(e instanceof Error ? e.message : '移动失败');
   }
@@ -520,6 +594,7 @@ function onRootContextMenu(e: MouseEvent) {
             @select="onSelect"
             @contextmenu="onNodeContextMenu"
             @drop="onDrop"
+            @drop-root="onDropRoot"
           />
           <p v-else class="wiki-tree__empty">此知识库暂无内容</p>
         </template>
@@ -676,7 +751,7 @@ function onRootContextMenu(e: MouseEvent) {
   font-size: 0.9375rem;
   font-weight: 700;
   font-style: italic;
-  font-synthesis: none;
+  font-synthesis: style;
   letter-spacing: -0.015em;
   color: var(--iwiki-fg);
   overflow: hidden;

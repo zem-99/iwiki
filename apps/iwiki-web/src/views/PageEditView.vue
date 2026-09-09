@@ -432,7 +432,7 @@ async function uploadFile(file: File) {
   border-radius: 4px;
   font-family: var(--iwiki-font-display);
   font-style: italic;
-  font-synthesis: none;
+  font-synthesis: style;
   font-size: 18px;
   font-weight: 700;
   background: var(--sl-color-bg);

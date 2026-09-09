@@ -207,14 +207,14 @@ html, body {
 }
 
 /* 页面标题（工业化改造：Plus Jakarta Sans + 轻微斜体）
- * font-synthesis: none 让中文保持直立，只有拉丁/数字使用真斜体字面，
- * 避免中文被浏览器合成倾斜后笔画发糊。 */
+ * font-synthesis: style —— 允许浏览器为中文合成斜体（中文字体无真斜体字面，
+ * 想让中文标题也倾斜必须开合成）；仍禁止合成粗体，标题自身就是 700。 */
 .iwiki-page-title {
   font-family: var(--iwiki-font-display);
   font-size: 1.5rem;
   font-weight: 700;
   font-style: italic;
-  font-synthesis: none;
+  font-synthesis: style;
   letter-spacing: -0.025em;
   color: var(--iwiki-fg);
   margin: 0;
@@ -225,7 +225,7 @@ html, body {
   font-size: 0.6875rem;
   font-weight: 600;
   font-style: italic;
-  font-synthesis: none;
+  font-synthesis: style;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--iwiki-muted-fg);
@@ -351,7 +351,7 @@ html, body {
 .iwiki-prose :deep(h2) {
   font-family: var(--iwiki-font-display);
   font-style: italic;
-  font-synthesis: none;
+  font-synthesis: style;
   font-size: 1.25rem;
   font-weight: 600;
   margin: 2rem 0 0.75rem;

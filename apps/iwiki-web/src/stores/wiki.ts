@@ -805,6 +805,36 @@ export const useWikiStore = defineStore('wiki', () => {
     return space;
   }
 
+  /**
+   * 移动文档（目录树拖拽）：改父文档 / 跨空间移动。
+   * 成功后同步本地缓存（spaceId/parentId/hasChildren），并失效两端目录缓存
+   * 让侧栏重新拉取真实层级。
+   */
+  async function movePage(
+    pageId: string,
+    target: { targetSpaceId?: string | null; targetParentPageId?: string | null }
+  ) {
+    const { page: updated } = await api.movePage(pageId, target);
+    const prev = getPage(pageId);
+    pages.value.set(pageId, { ...(prev ?? {}), ...updated } as WikiPage);
+    // 父文档 hasChildren 状态可能变化，简单起见让新旧父级所在层重新加载
+    if (prev && prev.parentId !== updated.parentId) {
+      const keys = [prev.parentId, updated.parentId];
+      const nextLoaded = new Set(catalogLoaded.value);
+      const nextMore = { ...catalogHasMore.value };
+      for (const key of Object.keys(nextMore)) {
+        // catalogKey(spaceId, parentPageId) —— 粗粒度：含受影响 spaceId 的层全部失效
+        if (keys.some((pid) => pid && key.includes(pid))) {
+          nextMore[key] = true;
+          nextLoaded.delete(key);
+        }
+      }
+      catalogHasMore.value = nextMore;
+      catalogLoaded.value = nextLoaded;
+    }
+    return updated;
+  }
+
   async function updateSpace(spaceId: string, data: { name?: string; description?: string; isRoot?: boolean }) {
     const { space } = await api.updateSpace(spaceId, data);
     upsertSpace(space);
@@ -1025,6 +1055,7 @@ export const useWikiStore = defineStore('wiki', () => {
     createSpace,
     makeSpaceRoot,
     moveSpace,
+    movePage,
     updateSpace,
     deleteSpace,
     renamePage,

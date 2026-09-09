@@ -688,6 +688,99 @@ router.delete('/:pageId', authMiddleware, (req, res) => {
   }
 });
 
+/**
+ * 移动文档（目录树拖拽）：改父文档 / 跨空间移动。
+ * 权限：源空间可编辑 + 目标空间可创建；防环（不能移到自己后代下）。
+ */
+router.patch('/:pageId/move', authMiddleware, (req, res) => {
+  const { targetSpaceId, targetParentPageId } = req.body as {
+    targetSpaceId?: string | null;
+    targetParentPageId?: string | null;
+  };
+
+  const row = db.prepare('SELECT * FROM pages WHERE id = ?').get(req.params.pageId) as
+    | Parameters<typeof mapPage>[0]
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: '页面不存在' });
+    return;
+  }
+  const page = mapPage(row);
+
+  // 目标父文档校验（同空间内才能挂到文档下）
+  let nextParentId: string | null = null;
+  if (targetParentPageId) {
+    const parentRow = db
+      .prepare('SELECT * FROM pages WHERE id = ?')
+      .get(targetParentPageId) as Parameters<typeof mapPage>[0] | undefined;
+    if (!parentRow) {
+      res.status(404).json({ error: '目标父文档不存在' });
+      return;
+    }
+    const parent = mapPage(parentRow);
+    // 防环：目标不能是自己或自己的后代
+    const ancestorIds = new Set<string>();
+    let cursor: string | null = parent.id;
+    let guard = 0;
+    while (cursor && guard++ < 100) {
+      if (cursor === page.id) {
+        res.status(400).json({ error: '不能移动到自己的子文档下' });
+        return;
+      }
+      ancestorIds.add(cursor);
+      const pRow = db.prepare('SELECT parent_id FROM pages WHERE id = ?').get(cursor) as
+        | { parent_id: string | null }
+        | undefined;
+      cursor = pRow?.parent_id ?? null;
+    }
+    nextParentId = parent.id;
+    // 目标父文档所在空间即目标空间
+    if (!targetSpaceId) {
+      const targetSpaceRow = getSpaceRow(parent.spaceId);
+      if (!targetSpaceRow || !canCreateInSpace(mapSpace(targetSpaceRow), req.user!.id)) {
+        res.status(403).json({ error: '无权在目标位置创建文档' });
+        return;
+      }
+    }
+  }
+
+  // 跨空间移动：需要目标空间可创建
+  const nextSpaceId = targetSpaceId?.trim() || page.spaceId;
+  if (nextSpaceId !== page.spaceId) {
+    const targetSpaceRow = getSpaceRow(nextSpaceId);
+    if (!targetSpaceRow) {
+      res.status(404).json({ error: '目标空间不存在' });
+      return;
+    }
+    if (!canCreateInSpace(mapSpace(targetSpaceRow), req.user!.id)) {
+      res.status(403).json({ error: '无权在目标空间创建文档' });
+      return;
+    }
+  }
+
+  // 源空间需要可编辑（移动 = 编辑目录结构）
+  const sourceSpaceRow = getSpaceRow(page.spaceId);
+  if (!sourceSpaceRow || !canEditPage(page, mapSpace(sourceSpaceRow), req.user!.id, req.user!.role)) {
+    res.status(403).json({ error: '无权移动该文档' });
+    return;
+  }
+
+  const now = new Date().toISOString().slice(0, 10);
+  db.prepare('UPDATE pages SET space_id = ?, parent_id = ?, updated_at = ? WHERE id = ?').run(
+    nextSpaceId,
+    nextParentId,
+    now,
+    page.id
+  );
+  // 目录结构变了：两边空间的 catalog 缓存都要失效（bump updated_at 让前端刷新）
+  db.prepare('UPDATE spaces SET updated_at = ? WHERE id IN (?, ?)').run(now, page.spaceId, nextSpaceId);
+
+  const updated = mapPage(
+    db.prepare('SELECT * FROM pages WHERE id = ?').get(page.id) as Parameters<typeof mapPage>[0]
+  );
+  res.json({ page: updated });
+});
+
 router.post('/:pageId/publish-to-space', authMiddleware, (req, res) => {
   const { targetSpaceId, visibility = 'public', allowedUserIds = [] } = req.body as {
     targetSpaceId?: string;

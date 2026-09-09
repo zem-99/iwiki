@@ -24,6 +24,7 @@ import {
 import { isPlatformAdmin } from '../services/platform-admin.js';
 import {
   collectSpaceSubtreeIds,
+  countVisiblePagesByRoot,
   deleteSpaceCascade,
   invalidateCatalogAfterMove,
   rootOfSpace,
@@ -40,27 +41,11 @@ router.get('/', authMiddleware, (req, res) => {
   >[0][];
   const spaces = rows.map(mapSpace).filter((s) => canViewSpace(s, req.user!.id));
 
-  // 可见文档数：一次聚合查询，避免前端为「空间卡片」拉取整棵文档树
+  // 可见文档数：一次聚合查询，避免前端为「空间卡片」拉取整棵文档树。
+  // 口径与 bootstrap 一致：递归含全部后代子空间。
   const userId = req.user!.id;
   const granted = getGrantedPageIds(userId);
-  const countRows = db
-    .prepare(
-      `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode, published
-       FROM pages`
-    )
-    .all() as Parameters<typeof mapPageTreeMeta>[0][];
-  const allowedByPage = getAllowedUserIdsByPage();
-  const spaceById = new Map(spaces.map((s) => [s.id, s] as const));
-  const countBySpace = new Map<string, number>();
-  for (const row of countRows) {
-    const space = spaceById.get(row.space_id);
-    if (!space) continue;
-    if (
-      !canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []), space, userId, granted)
-    )
-      continue;
-    countBySpace.set(row.space_id, (countBySpace.get(row.space_id) ?? 0) + 1);
-  }
+  const countBySpace = countVisiblePagesByRoot(spaces, userId, granted);
 
   res.json({
     spaces: spaces.map((s) => ({ ...s, pageCount: countBySpace.get(s.id) ?? 0 })),

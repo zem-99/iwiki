@@ -28,28 +28,41 @@ const emit = defineEmits<{
   toggle: [id: string];
   select: [node: BranchNode];
   contextmenu: [node: BranchNode, event: MouseEvent];
-  /** 拖拽放置：dragged 空间被放到 target 空间上（移动为其子空间） */
+  /** 拖拽放置：dragged（空间或文档）被放到 target（空间或文档）上 */
   drop: [dragged: BranchNode, target: BranchNode];
+  /** 拖拽放置到顶层空白处：dragged 文档移回空间根层（仅 depth=0 渲染） */
+  dropRoot: [dragged: BranchNode];
 }>();
 
 const depth = props.depth ?? 0;
 
-/** 当前拖拽悬停的放置目标 id，用于高亮 */
+/** 当前拖拽悬停的放置目标 id（'__root__'=顶层空白处），用于高亮 */
 const dropTargetId = ref<string | null>(null);
 
 /** 拖拽状态：本组件树内共享（HTML5 DnD 的 dataTransfer 在 dragover 时读不到数据） */
 let dragPayload: BranchNode | null = null;
 
+/** 可拖拽节点：空间、文件夹、文件（more 节点除外） */
+function isDraggable(node: BranchNode) {
+  return node.kind === 'space' || node.kind === 'folder' || node.kind === 'file';
+}
+
+/** 可作为放置目标的节点：空间、文件夹、文件（more 除外） */
+function isDropTarget(node: BranchNode) {
+  return node.kind === 'space' || node.kind === 'folder' || node.kind === 'file';
+}
+
 function onDragStart(e: DragEvent, node: BranchNode) {
-  if (node.kind !== 'space') return; // 只允许拖空间
+  if (!isDraggable(node)) return;
   dragPayload = node;
   e.dataTransfer?.setData('text/plain', node.id);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
 }
 
 function onDragOver(e: DragEvent, node: BranchNode) {
-  if (!dragPayload || dragPayload.kind !== 'space') return;
+  if (!dragPayload || !isDropTarget(node)) return;
   if (node.id === dragPayload.id) return;
+  // 文档不能拖到「加载更多」这类占位节点（isDropTarget 已排除）
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
   dropTargetId.value = node.id;
@@ -63,10 +76,35 @@ function onDrop(e: DragEvent, node: BranchNode) {
   const dragged = dragPayload;
   dragPayload = null;
   dropTargetId.value = null;
-  if (!dragged || dragged.kind !== 'space') return;
+  if (!dragged || !isDropTarget(node)) return;
   if (node.id === dragged.id) return;
   e.preventDefault();
   emit('drop', dragged, node);
+}
+
+/** 顶层空白处放置：文档拖回空间根层 */
+function onDropRoot(e: DragEvent) {
+  const dragged = dragPayload;
+  dragPayload = null;
+  dropTargetId.value = null;
+  if (!dragged) return;
+  if (dragged.kind !== 'folder' && dragged.kind !== 'file') return;
+  e.preventDefault();
+  emit('dropRoot', dragged);
+}
+
+/** 顶层空白处悬停（仅文档可拖到根层） */
+function onDragOverRoot(e: DragEvent) {
+  if (!dragPayload || (dragPayload.kind !== 'folder' && dragPayload.kind !== 'file')) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  dropTargetId.value = '__root__';
+}
+
+function onDragLeaveRoot(e: DragEvent) {
+  // 只在真正离开容器（而非进入子元素）时清除高亮
+  if (e.relatedTarget && (e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+  if (dropTargetId.value === '__root__') dropTargetId.value = null;
 }
 
 function isOpen(id: string) {
@@ -116,7 +154,14 @@ function onDropEnd() {
 </script>
 
 <template>
-  <ul class="tree-branch" :class="{ 'tree-branch--root': depth === 0 }">
+  <div
+    class="tree-branch__wrap"
+    :class="{ 'tree-branch__wrap--droppable': dropTargetId === '__root__' }"
+    @dragover="onDragOverRoot"
+    @dragleave="onDragLeaveRoot"
+    @drop="onDropRoot"
+  >
+    <ul class="tree-branch" :class="{ 'tree-branch--root': depth === 0 }">
     <li v-for="node in nodes" :key="node.id" class="tree-branch__item">
       <div
         class="tree-branch__row"
@@ -126,7 +171,7 @@ function onDropEnd() {
           'tree-branch__row--space': node.kind === 'space',
           'tree-branch__row--droppable': dropTargetId === node.id,
         }"
-        :draggable="node.kind === 'space'"
+        :draggable="isDraggable(node)"
         @dragstart="onDragStart($event, node)"
         @dragover="onDragOver($event, node)"
         @dragleave="onDragLeave(node)"
@@ -208,12 +253,20 @@ function onDropEnd() {
         @select="emit('select', $event)"
         @contextmenu="(n, ev) => emit('contextmenu', n, ev)"
         @drop="(d, t) => emit('drop', d, t)"
+        @drop-root="(d) => emit('dropRoot', d)"
       />
     </li>
   </ul>
+  </div>
 </template>
 
 <style scoped>
+.tree-branch__wrap--droppable {
+  outline: 1.5px dashed var(--iwiki-primary);
+  outline-offset: -1.5px;
+  border-radius: var(--iwiki-radius);
+  background: var(--iwiki-primary-soft);
+}
 .tree-branch {
   list-style: none;
   margin: 0;
