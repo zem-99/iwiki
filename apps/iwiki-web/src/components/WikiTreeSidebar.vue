@@ -191,10 +191,12 @@ watch(
 );
 
 // 进入某个 wiki：加载整棵目录树（文档页刷新时也能拿全，不再残缺）
+// 依赖 initialized：深链场景下侧栏可能在 bootstrap 之前就解析出根空间，
+// bootstrap 会清空 pages/整树缓存，需在初始化完成后再确保整树加载。
 watch(
-  [scopedRootId, isHome],
-  async ([id, home]) => {
-    if (home || !id) return;
+  [scopedRootId, isHome, () => wiki.initialized],
+  async ([id, home, ready]) => {
+    if (home || !id || !ready) return;
     await wiki.loadSpaceTree(id);
     expanded.value = new Set([...expanded.value, id]);
   },
@@ -213,8 +215,16 @@ watch(
     if (!ancestors?.length) return;
     const next = new Set(expanded.value);
     for (const a of ancestors) {
-      next.add(`page-${a.id}`);
+      // 文档所在空间的根层要先展开（子空间嵌套时逐级打开）
       next.add(a.spaceId);
+      // 祖先空间链也要展开
+      let space = wiki.getSpace(a.spaceId);
+      let guard = 0;
+      while (space?.parentId && guard++ < 50) {
+        next.add(space.parentId);
+        space = wiki.getSpace(space.parentId);
+      }
+      if (a.id !== pageId) next.add(`page-${a.id}`);
     }
     const rootId = scopedRootId.value;
     if (rootId) next.add(rootId);

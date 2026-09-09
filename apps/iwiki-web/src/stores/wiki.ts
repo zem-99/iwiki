@@ -281,6 +281,11 @@ export const useWikiStore = defineStore('wiki', () => {
       catalogLoading.value = new Set();
       catalogLoadedCount.value = {};
       catalogTotal.value = {};
+      // 侧栏可能在 bootstrap 完成前就先发起整树加载（深链路由里 scopedRootId 可直接由
+      // URL 解析出来），此时上面刚清空 pages，必须一并失效整树标记，否则整树数据被清掉
+      // 却因 treeLoaded 命中而不再重拉，侧栏只剩祖先链几个节点。
+      treeLoaded.value = new Set();
+      pagesVersion.value++;
       grantedPageIds.value = data.grantedPageIds;
       accessRequestStore.setPendingRequestPageIds(data.pendingRequestPageIds ?? []);
       initialized.value = true;
