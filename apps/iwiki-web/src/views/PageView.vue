@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import DocNavPanel from '@/components/DocNavPanel.vue';
-import EditRequestButton from '@/components/EditRequestButton.vue';
 import PermissionGate from '@/components/PermissionGate.vue';
 import PageStaleBanner from '@/components/PageStaleBanner.vue';
 import { usePageReader } from '@/composables/wiki/usePageReader';
@@ -10,7 +8,6 @@ import { formatPageEditorsSummary } from '@/utils/page-editors';
 import { normalizeAppRoute } from '@/config/app-base';
 import { appPath } from '@/utils/app-path';
 import ResourceNotFound from '@/components/ResourceNotFound.vue';
-import AiTextAssist from '@/components/AiTextAssist.vue';
 import { findPageByTitleToken, titleTokenFromHref } from '@/utils/wiki-link';
 
 const {
@@ -18,13 +15,11 @@ const {
   space,
   page,
   canView,
-  canEdit,
   resolving,
   notFound,
   staleUpdate,
   reloadForUpdate,
   goSpaces,
-  goEdit,
 } = usePageReader();
 
 const router = useRouter();
@@ -355,21 +350,7 @@ function formatReadTime(readAt: string): string {
           </button>
         </section>
       </article>
-      <div v-if="page" class="doc-article__float-actions">
-        <AiTextAssist v-if="canView" :title="page.title" :content="displayContent" />
-        <SlButton
-          v-if="page && canEdit"
-          variant="secondary"
-          size="sm"
-          class="doc-article__edit"
-          @click="goEdit"
-        >
-          编辑
-        </SlButton>
-        <EditRequestButton v-else-if="page" :page="page" class="doc-article__edit" />
-      </div>
     </div>
-    <DocNavPanel v-if="canView" />
 
     <SlModal v-model="editorsModalOpen" title="文档编辑人" width="420px">
       <ul class="doc-editors-list">
@@ -452,9 +433,10 @@ function formatReadTime(readAt: string): string {
 }
 .doc-article__header-main { min-width: 0; }
 .doc-article__title {
+  font-family: var(--iwiki-font-display);
   font-size: 1.75rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-weight: 700;
+  letter-spacing: -0.022em;
   line-height: 1.35;
   margin: 0 0 0.75rem;
   color: var(--iwiki-fg);
@@ -499,27 +481,6 @@ function formatReadTime(readAt: string): string {
   border-radius: 50%;
   background: currentColor;
   opacity: 0.4;
-}
-.doc-article__edit {
-  position: fixed;
-  right: 1.5rem;
-  top: calc(var(--iwiki-header-h) + 1.5rem);
-  z-index: 20;
-  flex-shrink: 0;
-}
-.doc-article__float-actions {
-  position: fixed;
-  right: 1.5rem;
-  top: calc(var(--iwiki-header-h) + 1.5rem);
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.5rem;
-}
-.doc-article__float-actions .doc-article__edit {
-  position: static;
-  margin: 0;
 }
 .doc-article__body {
   padding: 0;
@@ -746,16 +707,6 @@ function formatReadTime(readAt: string): string {
 @media (max-width: 900px) {
   .doc-page__scroll { padding: 1.75rem 1.25rem 5rem; }
   .doc-article__title { font-size: 1.5rem; }
-  .doc-article__edit {
-    position: static;
-    margin-bottom: 0.75rem;
-  }
-  .doc-article__float-actions {
-    position: static;
-    align-items: flex-start;
-    margin-bottom: 0.75rem;
-  }
-  .doc-article__float-actions .doc-article__edit { margin-bottom: 0; }
   .doc-article { min-width: 0; }
   .doc-article__body { overflow-x: auto; }
 }

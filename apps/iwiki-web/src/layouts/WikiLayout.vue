@@ -20,15 +20,14 @@ watch(
   { immediate: true }
 );
 
+/** 文档场景才带上下文侧栏；设置类页面用整幅画布 */
 const showSidebar = computed(() =>
   ['spaces', 'my-documents', 'team-templates', 'page', 'page-edit', 'space', 'space-catalog'].includes(
     String(route.name)
   )
 );
 
-const isDocPage = computed(() =>
-  route.name === 'page' || route.name === 'page-edit'
-);
+const isDocPage = computed(() => route.name === 'page' || route.name === 'page-edit');
 </script>
 
 <template>
@@ -43,7 +42,7 @@ const isDocPage = computed(() =>
         @click="ui.closeSidebarMobile()"
       />
       <div class="iwiki-column">
-        <WikiHeader :show-brand="!showSidebar" :show-sidebar-toggle="showSidebar" />
+        <WikiHeader :show-sidebar-toggle="showSidebar" />
         <main
           class="iwiki-main"
           :class="{

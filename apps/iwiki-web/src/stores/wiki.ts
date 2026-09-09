@@ -648,7 +648,9 @@ export const useWikiStore = defineStore('wiki', () => {
    */
   async function loadPagePath(pageId: string) {
     try {
-      const { space, ancestors } = await api.getPagePath(pageId);
+      const { space, ancestors, spaceAncestors } = await api.getPagePath(pageId);
+      // 空间祖先链：让「根知识库」信息立即可用（无需拉整棵树）
+      for (const s of spaceAncestors ?? []) upsertSpace(s);
       if (space) upsertSpace(space);
       for (const a of ancestors) {
         if (getPage(a.id)) continue;

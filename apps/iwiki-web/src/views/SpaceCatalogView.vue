@@ -70,8 +70,8 @@ function openPage(pageSpaceId: string, pageId: string) {
       <header class="space-catalog__header">
         <div class="space-catalog__heading">
           <div>
-            <p class="space-catalog__eyebrow">独立空间</p>
-            <h1 class="space-catalog__title">{{ space.name }}</h1>
+            <p class="iwiki-eyebrow">知识库</p>
+            <h1 class="iwiki-page-title">{{ space.name }}</h1>
             <p class="space-catalog__desc">
               当前仅展示本空间及其下级内容，左侧目录也已同步聚焦。
             </p>
@@ -149,8 +149,7 @@ function openPage(pageSpaceId: string, pageId: string) {
 <style scoped>
 .space-catalog {
   min-height: calc(100vh - var(--iwiki-header-h));
-  border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg);
+  background: var(--iwiki-card);
 }
 .space-catalog__inner {
   max-width: 46rem;
@@ -159,24 +158,12 @@ function openPage(pageSpaceId: string, pageId: string) {
 }
 .space-catalog__header {
   margin-bottom: 1.75rem;
-  padding: 1.4rem 1.5rem;
-  border: 1px solid var(--iwiki-border-subtle);
-  border-radius: 14px;
-  background: linear-gradient(135deg, #ffffff 0%, var(--iwiki-primary-soft) 100%);
 }
 .space-catalog__heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 1.25rem;
-}
-.space-catalog__eyebrow {
-  margin: 0 0 0.4rem;
-  font-size: 0.7rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--iwiki-muted-fg);
 }
 .space-catalog__title {
   font-size: 1.5rem;

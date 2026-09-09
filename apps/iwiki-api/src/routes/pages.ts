@@ -285,7 +285,26 @@ router.get('/:pageId/path', authMiddleware, (req, res) => {
     return;
   }
   const space = spaceCache.get(rootSpaceId);
-  res.json({ space: space ?? null, ancestors: chain });
+
+  // 空间祖先链（含自身）：面包屑第一段用「根知识库」标识当前 wiki
+  const spaceAncestors: ReturnType<typeof mapSpace>[] = [];
+  let spaceCursor = space;
+  let spaceGuard = 0;
+  while (spaceCursor && spaceGuard++ < 50) {
+    spaceAncestors.unshift(spaceCursor);
+    if (!spaceCursor.parentId) break;
+    const parent = spaceCache.get(spaceCursor.parentId) ?? (() => {
+      const row = getSpaceRow(spaceCursor!.parentId!);
+      if (!row) return undefined;
+      const mapped = mapSpace(row);
+      spaceCache.set(mapped.id, mapped);
+      return mapped;
+    })();
+    if (!parent) break;
+    spaceCursor = parent;
+  }
+
+  res.json({ space: space ?? null, ancestors: chain, spaceAncestors });
 });
 
 router.get('/recent', authMiddleware, (req, res) => {

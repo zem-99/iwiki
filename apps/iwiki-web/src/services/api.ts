@@ -204,6 +204,7 @@ export const api = {
     return request<{
       space: import('@/stores/wiki').WikiSpace | null;
       ancestors: { id: string; title: string; spaceId: string }[];
+      spaceAncestors?: import('@/stores/wiki').WikiSpace[];
     }>(`/pages/${encodeURIComponent(pageId)}/path`);
   },
 
