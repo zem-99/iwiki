@@ -10,10 +10,7 @@ import { decryptSecret, encryptSecret, isStoredEncrypted } from './secret-crypto
 
 const PROVIDER_KEYS: Record<BuiltinAiProviderId, string> = {
   deepseek: 'deepseek_api_key',
-  mimo: 'mimo_api_key',
 };
-
-const DEFAULT_MIMO_API_BASE = 'https://token-plan-cn.xiaomimimo.com/v1';
 
 function maskApiKey(key: string): string {
   const trimmed = key.trim();
@@ -36,57 +33,19 @@ function getDbProviderKey(provider: BuiltinAiProviderId): string | null {
 
 /**
  * 供应商 API Key 一律从数据库（SM4 密文）读取。
- * 不再支持 DEEPSEEK_API_KEY / MIMO_API_KEY 环境变量，避免两处配置互相覆盖。
+ * 不再支持 DEEPSEEK_API_KEY 环境变量，避免两处配置互相覆盖。
  */
 export function getDeepSeekApiKey(): string | null {
   return getDbProviderKey('deepseek');
-}
-
-export function getMimoApiKey(): string | null {
-  return getDbProviderKey('mimo');
-}
-
-export function getMimoApiBaseUrl(): string {
-  const fromDb = getDbSetting('mimo_api_base_url');
-  const fromEnv = process.env.MIMO_API_BASE_URL?.trim();
-  let base = (fromDb || fromEnv || DEFAULT_MIMO_API_BASE).replace(/\/$/, '');
-  // 兼容误填完整 endpoint 的情况
-  base = base.replace(/\/chat\/completions$/i, '');
-  return base;
-}
-
-export function setMimoApiBaseUrl(baseUrl: string, updatedBy: string | null) {
-  const base = baseUrl.trim().replace(/\/$/, '').replace(/\/chat\/completions$/i, '');
-  if (base && !/^https?:\/\//i.test(base)) {
-    throw new Error('Base URL 须以 http:// 或 https:// 开头');
-  }
-  if (!base) {
-    db.prepare('DELETE FROM platform_settings WHERE key = ?').run('mimo_api_base_url');
-    return;
-  }
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO platform_settings (key, value, updated_at, updated_by)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
-  ).run('mimo_api_base_url', base, now, updatedBy);
-}
-
-export function getMimoChatCompletionsUrl(): string {
-  return `${getMimoApiBaseUrl()}/chat/completions`;
 }
 
 export function isDeepSeekConfigured(): boolean {
   return Boolean(getDeepSeekApiKey());
 }
 
-export function isMimoConfigured(): boolean {
-  return Boolean(getMimoApiKey());
-}
-
 export function isProviderConfigured(provider: BuiltinAiProviderId): boolean {
   if (provider === 'deepseek') return isDeepSeekConfigured();
-  return isMimoConfigured();
+  return false;
 }
 
 export function isAiConfigured(): boolean {
@@ -173,7 +132,6 @@ export type AiProviderAdminStatus = {
   source: 'database' | null;
   maskedKey: string | null;
   encrypted: boolean;
-  baseUrl?: string;
 };
 
 function getProviderAdminStatus(provider: BuiltinAiProviderId): AiProviderAdminStatus {
@@ -187,10 +145,6 @@ function getProviderAdminStatus(provider: BuiltinAiProviderId): AiProviderAdminS
     encrypted: isStoredEncrypted(stored),
   };
 
-  if (provider === 'mimo') {
-    status.baseUrl = getMimoApiBaseUrl();
-  }
-
   return status;
 }
 
@@ -200,7 +154,6 @@ export function getAiSettingsForAdmin() {
     configured: isAiConfigured(),
     providers: {
       deepseek: getProviderAdminStatus('deepseek'),
-      mimo: getProviderAdminStatus('mimo'),
     },
     customEndpoints: listCustomEndpointsForAdmin(),
     models: listAllModels().map((model) => ({

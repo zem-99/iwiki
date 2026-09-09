@@ -15,11 +15,8 @@ const {
   removeAdmin,
   aiSettings,
   deepseekApiKey,
-  mimoApiKey,
-  mimoBaseUrl,
   aiSavingProvider,
   saveAiKey,
-  saveMimoBaseUrl,
   clearAiKey,
   setModelEnabledForUsers,
   modelAccessSaving,
@@ -232,7 +229,7 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
           <header class="admin-section__head">
             <h2 class="admin-section__title">AI 问答</h2>
             <p class="admin-section__desc">
-              配置 DeepSeek、MiMo 或自定义 OpenAI 兼容 / vLLM 端点。用户可在 AI 对话框中选择已配置的模型。
+              配置 DeepSeek 或自定义 OpenAI 兼容 / vLLM 端点。用户可在 AI 对话框中选择已配置的模型。
               密钥经 SM2 加密传输、SM4 加密存储，保存后仅显示掩码。
             </p>
             <div class="admin-ai-status">
@@ -245,8 +242,8 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
             </div>
           </header>
 
-          <!-- 两个内置供应商并排，压缩纵向长度 -->
-          <div class="admin-grid admin-grid--2">
+          <!-- 内置供应商 -->
+          <div class="admin-grid">
             <div class="admin-card">
               <h3 class="admin-card__title">DeepSeek</h3>
               <div class="admin-ai-status admin-ai-status--sub">
@@ -280,63 +277,6 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
                     variant="secondary"
                     :disabled="aiSavingProvider === 'deepseek'"
                     @click="clearAiKey('deepseek')"
-                  >
-                    清除
-                  </SlButton>
-                </div>
-              </form>
-            </div>
-
-            <div class="admin-card">
-              <h3 class="admin-card__title">MiMo（OpenAI 兼容）</h3>
-              <div class="admin-ai-status admin-ai-status--sub">
-                <span
-                  class="admin-ai-status__dot"
-                  :class="aiSettings.providers.mimo.configured ? 'admin-ai-status__dot--ok' : 'admin-ai-status__dot--off'"
-                />
-                <span v-if="aiSettings.providers.mimo.configured">
-                  已配置
-                  <template v-if="aiSettings.providers.mimo.maskedKey">
-                    （{{ aiSettings.providers.mimo.maskedKey }}）
-                  </template>
-                </span>
-                <span v-else>未配置</span>
-              </div>
-              <p class="admin-hint admin-hint--tight">
-                模型 <code>mimo-v2.5-pro</code>、<code>mimo-v2.5</code>
-              </p>
-              <form class="admin-form admin-form--stack" @submit.prevent="saveAiKey('mimo')">
-                <SlInput
-                  v-model="mimoApiKey"
-                  type="password"
-                  placeholder="MiMo API Key"
-                  autocomplete="off"
-                />
-                <SlInput
-                  v-model="mimoBaseUrl"
-                  placeholder="Base URL（默认 https://token-plan-cn.xiaomimimo.com/v1）"
-                  autocomplete="off"
-                />
-                <div class="admin-form__actions">
-                  <SlButton type="submit" size="sm" :disabled="aiSavingProvider === 'mimo' || !mimoApiKey.trim()">
-                    保存
-                  </SlButton>
-                  <SlButton
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    :disabled="aiSavingProvider === 'mimo' || !mimoBaseUrl.trim()"
-                    @click="saveMimoBaseUrl"
-                  >
-                    仅保存地址
-                  </SlButton>
-                  <SlButton
-                    v-if="aiSettings.providers.mimo.configured"
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    :disabled="aiSavingProvider === 'mimo'"
-                    @click="clearAiKey('mimo')"
                   >
                     清除
                   </SlButton>

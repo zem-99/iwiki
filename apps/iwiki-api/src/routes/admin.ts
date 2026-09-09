@@ -18,7 +18,6 @@ import {
 import {
   clearProviderApiKey,
   getAiSettingsForAdmin,
-  setMimoApiBaseUrl,
   setProviderApiKey,
   setUserModelEnabled,
 } from '../services/platform-settings.js';
@@ -69,7 +68,7 @@ router.get('/crypto/public-key', (_req, res) => {
 });
 
 function parseProvider(value: unknown): BuiltinAiProviderId | null {
-  if (value === 'deepseek' || value === 'mimo') return value;
+  if (value === 'deepseek') return value;
   return null;
 }
 
@@ -105,11 +104,10 @@ router.get('/settings/ai', (_req, res) => {
 });
 
 router.put('/settings/ai', (req, res) => {
-  const { apiKey, provider: providerRaw, modelUserAccess, mimoBaseUrl } = req.body as {
+  const { apiKey, provider: providerRaw, modelUserAccess } = req.body as {
     apiKey?: string;
     provider?: string;
     modelUserAccess?: Record<string, boolean>;
-    mimoBaseUrl?: string;
   };
 
   // 仅更新普通用户模型开关
@@ -125,17 +123,6 @@ router.put('/settings/ai', (req, res) => {
 
   const provider = parseProvider(providerRaw) ?? 'deepseek';
 
-  // 只改 MiMo Base URL（不涉及密钥）
-  if (apiKey === undefined && mimoBaseUrl !== undefined) {
-    try {
-      setMimoApiBaseUrl(mimoBaseUrl, req.user!.id);
-      res.json(getAiSettingsForAdmin());
-    } catch (e) {
-      res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });
-    }
-    return;
-  }
-
   if (!apiKey?.trim()) {
     res.status(400).json({ error: '缺少 apiKey' });
     return;
@@ -144,9 +131,6 @@ router.put('/settings/ai', (req, res) => {
     // 前端用 SM2 公钥加密传输，这里私钥解密（兼容历史明文）
     const plainKey = decryptFromClient(apiKey);
     setProviderApiKey(provider, plainKey, req.user!.id);
-    if (provider === 'mimo' && mimoBaseUrl !== undefined) {
-      setMimoApiBaseUrl(mimoBaseUrl, req.user!.id);
-    }
     res.json(getAiSettingsForAdmin());
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : '保存失败' });

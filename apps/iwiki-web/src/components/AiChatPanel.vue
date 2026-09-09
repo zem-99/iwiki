@@ -1063,7 +1063,7 @@ onUnmounted(() => {
       </div>
 
       <p v-if="aiAvailable === false" class="ai-panel__warn">
-        AI 未配置：请管理员在「平台管理 → AI 问答」填写 DeepSeek / MiMo API Key，或添加自定义 OpenAI 兼容 / vLLM 端点；也可在服务器 <code>.env</code> 设置 <code>DEEPSEEK_API_KEY</code> / <code>MIMO_API_KEY</code> 后重启 API。
+        AI 未配置：请管理员在「平台管理 → AI 问答」填写 DeepSeek API Key，或添加自定义 OpenAI 兼容 / vLLM 端点。
       </p>
 
       <div class="ai-panel__body">

@@ -32,7 +32,7 @@ function upsert(key: string, value: string, updatedBy: string | null = null) {
   ).run(key, value, now, updatedBy);
 }
 
-/** 环境变量占位值（历史上 MIMO_API_KEY=not-needed 之类）视为未配置 */
+/** 环境变量占位值（历史上 API Key=not-needed 之类）视为未配置 */
 function envValue(name: string): string | null {
   const raw = process.env[name]?.trim();
   if (!raw) return null;
@@ -116,7 +116,6 @@ export function migrateLegacySecrets() {
   migrated = true;
   try {
     migrateSingleKey('deepseek_api_key', 'DEEPSEEK_API_KEY', 'DeepSeek API Key');
-    migrateSingleKey('mimo_api_key', 'MIMO_API_KEY', 'MiMo API Key');
     migrateSingleKey('siliconflow_api_key', 'SILICONFLOW_API_KEY', 'SiliconFlow API Key');
     migrateCustomEndpoints();
     migrateGiteeCredential();
@@ -132,7 +131,7 @@ export function countPlaintextSecrets(): number {
   const rows = db
     .prepare(
       `SELECT key, value FROM platform_settings
-       WHERE key IN ('deepseek_api_key', 'mimo_api_key', 'siliconflow_api_key', 'code_wiki_git_gitee_secret')`
+       WHERE key IN ('deepseek_api_key', 'siliconflow_api_key', 'code_wiki_git_gitee_secret')`
     )
     .all() as SettingsRow[];
   let count = rows.filter((r) => r.value.trim() && !isEncryptedValue(r.value.trim())).length;

@@ -897,21 +897,10 @@ export const api = {
     );
   },
 
-  saveAdminAiSettings(
-    apiKey: string,
-    provider: AiProviderId = 'deepseek',
-    mimoBaseUrl?: string
-  ) {
+  saveAdminAiSettings(apiKey: string, provider: AiProviderId = 'deepseek') {
     return request<AiSettingsStatus>('/admin/settings/ai', {
       method: 'PUT',
-      body: JSON.stringify({ apiKey, provider, mimoBaseUrl }),
-    });
-  },
-
-  saveAdminMimoBaseUrl(mimoBaseUrl: string) {
-    return request<AiSettingsStatus>('/admin/settings/ai', {
-      method: 'PUT',
-      body: JSON.stringify({ mimoBaseUrl }),
+      body: JSON.stringify({ apiKey, provider }),
     });
   },
 
@@ -1311,7 +1300,7 @@ export async function askAiStream(
   }
 }
 
-export type AiProviderId = 'deepseek' | 'mimo';
+export type AiProviderId = 'deepseek';
 export type AiModelProviderId = AiProviderId | 'custom';
 export type AiApiFormat = 'openai' | 'vllm';
 
@@ -1320,7 +1309,6 @@ export type AiProviderSettings = {
   source: 'database' | null;
   maskedKey: string | null;
   encrypted: boolean;
-  baseUrl?: string;
 };
 
 export type AiCustomEndpointStatus = {

@@ -8,7 +8,7 @@ export const useWikiUiStore = defineStore('wikiUi', () => {
   const searchQuery = ref('');
   const aiExpanded = ref(false);
   const aiInlineFocused = ref(false);
-  const aiModel = ref('mimo-v2.5-pro');
+  const aiModel = ref('deepseek-v4-flash');
   const aiPromptSeed = ref(0);
   const aiPromptText = ref('');
   const routeName = ref<string>('spaces');

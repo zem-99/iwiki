@@ -63,8 +63,6 @@ export function useAdminSettings() {
   const aiSettings = ref<AiSettingsStatus | null>(null);
   const ragSettings = ref<RagSettingsStatus | null>(null);
   const deepseekApiKey = ref('');
-  const mimoApiKey = ref('');
-  const mimoBaseUrl = ref('');
   const siliconflowApiKey = ref('');
   const embeddingModel = ref('');
   const rerankModel = ref('');
@@ -217,7 +215,6 @@ export function useAdminSettings() {
       personalSpaces.value = orgRes.personalSpaces;
       sharedSpaces.value = orgRes.sharedSpaces;
       aiSettings.value = aiRes;
-      mimoBaseUrl.value = aiRes.providers.mimo.baseUrl ?? '';
       ragSettings.value = ragRes;
       embeddingModel.value = ragRes.embeddingModel;
       rerankModel.value = ragRes.rerankModel;
@@ -321,23 +318,15 @@ export function useAdminSettings() {
   }
 
   async function saveAiKey(provider: AiProviderId) {
-    const key = (provider === 'deepseek' ? deepseekApiKey.value : mimoApiKey.value).trim();
+    const key = deepseekApiKey.value.trim();
     if (!key) return;
     aiSavingProvider.value = provider;
     error.value = null;
     try {
       // 公钥加密后传输，明文不落到请求体里
       const encrypted = await encryptSecret(key);
-      aiSettings.value = await api.saveAdminAiSettings(
-        encrypted,
-        provider,
-        provider === 'mimo' ? mimoBaseUrl.value.trim() : undefined
-      );
-      if (provider === 'deepseek') deepseekApiKey.value = '';
-      else {
-        mimoApiKey.value = '';
-        mimoBaseUrl.value = aiSettings.value.providers.mimo.baseUrl ?? '';
-      }
+      aiSettings.value = await api.saveAdminAiSettings(encrypted, provider);
+      deepseekApiKey.value = '';
     } catch (e) {
       error.value = e instanceof Error ? e.message : '保存 API Key 失败';
     } finally {
@@ -345,28 +334,14 @@ export function useAdminSettings() {
     }
   }
 
-  async function saveMimoBaseUrl() {
-    aiSavingProvider.value = 'mimo';
-    error.value = null;
-    try {
-      aiSettings.value = await api.saveAdminMimoBaseUrl(mimoBaseUrl.value.trim());
-      mimoBaseUrl.value = aiSettings.value.providers.mimo.baseUrl ?? '';
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : '保存 Base URL 失败';
-    } finally {
-      aiSavingProvider.value = null;
-    }
-  }
-
   async function clearAiKey(provider: AiProviderId) {
-    const label = provider === 'deepseek' ? 'DeepSeek' : 'MiMo';
+    const label = 'DeepSeek';
     if (!confirm(`确定清除已保存的 ${label} API Key？`)) return;
     aiSavingProvider.value = provider;
     error.value = null;
     try {
       aiSettings.value = await api.clearAdminAiSettings(provider);
-      if (provider === 'deepseek') deepseekApiKey.value = '';
-      else mimoApiKey.value = '';
+      deepseekApiKey.value = '';
     } catch (e) {
       error.value = e instanceof Error ? e.message : '清除失败';
     } finally {
@@ -720,8 +695,6 @@ export function useAdminSettings() {
     aiSettings,
     ragSettings,
     deepseekApiKey,
-    mimoApiKey,
-    mimoBaseUrl,
     siliconflowApiKey,
     embeddingModel,
     rerankModel,
@@ -771,7 +744,6 @@ export function useAdminSettings() {
     saveSpace,
     deleteSpace,
     saveAiKey,
-    saveMimoBaseUrl,
     clearAiKey,
     setModelEnabledForUsers,
     modelAccessSaving,
