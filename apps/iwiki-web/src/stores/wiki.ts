@@ -477,8 +477,19 @@ export const useWikiStore = defineStore('wiki', () => {
 
   function upsertSpace(space: WikiSpace) {
     const idx = spaces.value.findIndex((s) => s.id === space.id);
-    if (idx >= 0) spaces.value[idx] = space;
-    else spaces.value.push(space);
+    if (idx < 0) {
+      spaces.value.push(space);
+      return;
+    }
+    // catalog / page 接口返回的空间对象不含 pageCount（只有 bootstrap、/spaces 才有），
+    // 直接整体覆盖会把已有的递归文档数冲成 undefined，侧栏因此显示 0。
+    // 这里做合并：旧值兜底，避免统计值被局部响应抹掉。
+    const prev = spaces.value[idx];
+    spaces.value[idx] = {
+      ...prev,
+      ...space,
+      pageCount: space.pageCount ?? prev.pageCount,
+    };
   }
 
   /**
