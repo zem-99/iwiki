@@ -868,21 +868,22 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
   gap: 1px;
 }
 .admin-nav__group {
-  margin: 0.75rem 0 0.25rem;
-  padding: 0 0.5rem;
-  font-size: 0.6875rem;
+  margin: 0.875rem 0 0.375rem;
+  padding: 0.625rem 0.5rem 0;
+  border-top: 1px solid var(--iwiki-border-subtle);
+  font-size: 0.8125rem;
   font-weight: 600;
-  letter-spacing: 0.03em;
-  color: var(--iwiki-muted-fg);
+  letter-spacing: 0.01em;
+  color: var(--iwiki-fg);
 }
-.admin-nav__group:first-child { margin-top: 0; }
+.admin-nav__group:first-child { margin-top: 0; padding-top: 0; border-top: none; }
 .admin-nav__item {
   padding: 0.375rem 0.5rem;
   border: none;
   border-radius: var(--iwiki-radius);
   background: transparent;
   font-family: inherit;
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   color: var(--iwiki-fg-secondary);
   text-align: left;
   cursor: pointer;

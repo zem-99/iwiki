@@ -239,7 +239,6 @@ function onDropEnd() {
             <path d="M9 18l6-6-6-6"/>
           </svg>
         </button>
-        <span v-else class="tree-branch__chevron-spacer" aria-hidden="true" />
       </div>
 
       <WikiTreeBranch
@@ -295,6 +294,7 @@ function onDropEnd() {
   contain-intrinsic-size: auto 2rem;
 }
 .tree-branch__row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0;
@@ -353,7 +353,7 @@ function onDropEnd() {
   justify-content: center;
   width: 1.25rem;
   height: 1.25rem;
-  margin-right: 0.2rem;
+  margin-right: 0.25rem;
   flex-shrink: 0;
   border: none;
   background: transparent;
@@ -361,7 +361,7 @@ function onDropEnd() {
   color: var(--iwiki-muted-fg);
   border-radius: var(--iwiki-radius-sm);
   cursor: pointer;
-  opacity: 0.7;
+  opacity: 0.55;
   transition: transform var(--iwiki-duration) var(--iwiki-ease),
               color var(--iwiki-duration) var(--iwiki-ease),
               background var(--iwiki-duration) var(--iwiki-ease),
@@ -378,25 +378,23 @@ function onDropEnd() {
 .tree-branch__chevron-spacer {
   width: 1.25rem;
   height: 1.25rem;
-  margin-right: 0.2rem;
+  margin-right: 0.25rem;
   flex-shrink: 0;
 }
 .tree-branch__icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1.25rem;
+  height: 1.25rem;
   flex-shrink: 0;
+  border-radius: var(--iwiki-radius-sm);
   opacity: 0.9;
   color: var(--iwiki-fg-secondary);
 }
 /* 子空间/文件夹：彩色容器质感（飞书式：低饱和底 + 主色描边图标） */
 .tree-branch__row--space .tree-branch__icon,
 .tree-branch__row--folder .tree-branch__icon {
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: var(--iwiki-radius-sm);
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
   opacity: 1;

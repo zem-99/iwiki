@@ -577,6 +577,11 @@ function onRootContextMenu(e: MouseEvent) {
                   </svg>
                 </span>
                 <span class="kb-item__label">{{ s.name }}</span>
+                <span class="kb-item__chevron" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M9 18l6-6-6-6" />
+                  </svg>
+                </span>
               </button>
             </li>
           </template>
@@ -803,16 +808,16 @@ function onRootContextMenu(e: MouseEvent) {
 .kb-item {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.375rem;
   width: 100%;
-  min-height: 2.125rem;
-  padding: 0.375rem 0.5rem;
+  min-height: 2rem;
+  padding: 0.3125rem 0.375rem;
   border: none;
   border-radius: var(--iwiki-radius);
   background: transparent;
   font-family: inherit;
   font-size: 0.8125rem;
-  color: var(--iwiki-fg-secondary);
+  color: var(--iwiki-fg);
   text-align: left;
   cursor: pointer;
   transition: background var(--iwiki-duration) var(--iwiki-ease),
@@ -820,13 +825,29 @@ function onRootContextMenu(e: MouseEvent) {
 }
 .kb-item:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
 .kb-item--active { background: var(--iwiki-primary-soft); color: var(--iwiki-primary); font-weight: 500; }
-.kb-item__icon { display: flex; flex-shrink: 0; opacity: 0.85; }
+.kb-item__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  border-radius: var(--iwiki-radius-sm);
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
+}
+.kb-item__icon svg { width: 12px; height: 12px; }
+.kb-item--active .kb-item__icon {
+  background: var(--iwiki-primary);
+  color: var(--iwiki-primary-fg);
+}
 .kb-item__label {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 500;
 }
 .kb-item__count {
   flex-shrink: 0;
@@ -838,17 +859,18 @@ function onRootContextMenu(e: MouseEvent) {
   flex-shrink: 0;
   display: flex;
   color: var(--iwiki-muted-fg);
-  opacity: 0;
+  opacity: 0.55;
   transition: opacity var(--iwiki-duration) var(--iwiki-ease);
 }
 .kb-item:hover .kb-item__chevron { opacity: 1; }
 .kb-section {
-  margin: 0.5rem 0 0.125rem;
-  padding: 0 0.5rem;
-  font-size: 0.6875rem;
+  margin: 0.75rem 0 0.375rem;
+  padding: 0.5rem 0.5rem 0;
+  border-top: 1px solid var(--iwiki-border-subtle);
+  font-size: 0.875rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--iwiki-muted-fg);
+  letter-spacing: 0.01em;
+  color: var(--iwiki-fg);
 }
 .kb-empty {
   padding: 0.5rem;
