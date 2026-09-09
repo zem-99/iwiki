@@ -407,7 +407,7 @@ function formatReadTime(readAt: string): string {
 }
 .doc-page__scroll {
   min-height: calc(100vh - var(--iwiki-header-h));
-  padding: 2.5rem 2rem 7rem;
+  padding: 2rem 2rem 6rem;
   display: flex;
   justify-content: center;
 }
@@ -429,7 +429,9 @@ function formatReadTime(readAt: string): string {
   display: none;
 }
 .doc-article__header {
-  margin-bottom: 1.75rem;
+  margin-bottom: 1.5rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--iwiki-border-subtle);
 }
 .doc-article__header-main { min-width: 0; }
 .doc-article__title {

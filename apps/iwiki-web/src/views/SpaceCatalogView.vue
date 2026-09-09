@@ -152,9 +152,10 @@ function openPage(pageSpaceId: string, pageId: string) {
   background: var(--iwiki-card);
 }
 .space-catalog__inner {
-  max-width: 46rem;
+  width: 100%;
+  max-width: var(--iwiki-content-wide);
   margin: 0 auto;
-  padding: 2.5rem 1.5rem 3rem;
+  padding: 1.5rem 1.75rem 3rem;
 }
 .space-catalog__header {
   margin-bottom: 1.75rem;

@@ -48,7 +48,7 @@
   /* 尺寸 */
   --iwiki-rail-w: 3.5rem;
   --iwiki-header-h: 3.25rem;
-  --iwiki-prose-width: 52rem;
+  --iwiki-prose-width: 60rem;
   --iwiki-sidebar-w: 16rem;
   --iwiki-content-max: 60rem;
   /* 列表型页面（首页 / 管理后台）：铺满可用宽度，避免两侧大片留白 */

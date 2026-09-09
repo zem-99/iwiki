@@ -147,9 +147,10 @@ onMounted(async () => {
   background: var(--iwiki-card);
 }
 .my-docs__inner {
-  max-width: 68rem;
+  width: 100%;
+  max-width: var(--iwiki-content-wide);
   margin: 0 auto;
-  padding: 1.5rem;
+  padding: 1.5rem 1.75rem 2.5rem;
 }
 .my-docs__head {
   display: flex;
