@@ -94,7 +94,9 @@ export function mapSpace(row: NonNullable<ReturnType<typeof getSpaceRow>>): Spac
     ownerId: row.owner_id ?? ownerFromId ?? undefined,
     isPersonal,
     parentId: row.parent_id ?? null,
-    isRoot: Boolean(row.is_root) || !row.parent_id,
+    // 严格读列：is_root 由迁移回填 + 管理员/创建者手动配置决定，不做运行时兜底，
+    // 否则「从知识库列表移除根标记」会被这里的兜底覆盖掉。
+    isRoot: Boolean(row.is_root),
   };
 }
 
