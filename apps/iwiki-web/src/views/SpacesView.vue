@@ -119,64 +119,38 @@ async function newDocument() {
   const personal = wiki.getPersonalSpace();
   await startNewDocument(personal?.id, null, 'rich');
 }
+
+const greetingHint = computed(() => {
+  const n = wiki.getAccessiblePages().length;
+  return n ? `共 ${n} 篇可访问文档，继续上次的阅读或开始新的协作` : '从一个知识库开始，或新建你的第一篇文档';
+});
 </script>
 
 <template>
   <div class="home iwiki-animate-in">
     <div class="home__inner">
       <header class="home__head">
-        <div>
-          <p class="iwiki-eyebrow">知识库</p>
-          <h1 class="iwiki-page-title">你好，{{ wiki.currentUser.name }}</h1>
+        <div class="home__head-main">
+          <h1 class="home__title">你好，{{ wiki.currentUser.name }}</h1>
+          <p class="home__subtitle">{{ greetingHint }}</p>
+        </div>
+        <div class="home__head-actions">
+          <SlButton variant="secondary" size="sm" @click="router.push({ name: 'my-documents' })">
+            我的文档
+          </SlButton>
+          <SlButton variant="secondary" size="sm" @click="openModal">
+            {{ wiki.isPlatformAdmin ? '新建知识库' : '新建我的知识库' }}
+          </SlButton>
+          <SlButton size="sm" :disabled="starting" @click="newDocument">新建文档</SlButton>
         </div>
       </header>
 
-      <!-- 快捷入口：新建 / 上传 / 模板库 -->
-      <section class="home__quick">
-        <button type="button" class="quick-card quick-card--primary" :disabled="starting" @click="newDocument">
-          <span class="quick-card__icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </span>
-          <span class="quick-card__copy">
-            <span class="quick-card__title">新建</span>
-            <span class="quick-card__desc">新建文档开始协作</span>
-          </span>
-        </button>
-
-        <button type="button" class="quick-card" @click="router.push({ name: 'my-documents' })">
-          <span class="quick-card__icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="M17 8l-5-5-5 5" /><path d="M12 3v12" />
-            </svg>
-          </span>
-          <span class="quick-card__copy">
-            <span class="quick-card__title">我的文档</span>
-            <span class="quick-card__desc">管理个人空间内容</span>
-          </span>
-        </button>
-
-        <!-- 多根空间：所有用户都可创建自己的私密知识库；管理员额外可建共享知识库 -->
-        <button type="button" class="quick-card" @click="openModal">
-          <span class="quick-card__icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-            </svg>
-          </span>
-          <span class="quick-card__copy">
-            <span class="quick-card__title">{{ wiki.isPlatformAdmin ? '新建知识库' : '新建我的知识库' }}</span>
-            <span class="quick-card__desc">{{ wiki.isPlatformAdmin ? '为团队创建一个根空间' : '创建私有的个人知识库' }}</span>
-          </span>
-        </button>
-      </section>
-
-      <!-- AI 助手：整页唯一入口（提示词由面板自身提供，这里不再重复一份） -->
-      <section v-if="!ui.aiFloating" class="home__ai iwiki-surface">
+      <!-- AI 助手：整页唯一入口 -->
+      <section v-if="!ui.aiFloating" class="home__ai">
         <AiChatPanel size="hero" />
       </section>
 
-      <!-- 文档列表：只列元数据，不展示正文 -->
+      <!-- 文档列表：主体区域，横向铺满 -->
       <section class="home__list iwiki-surface">
         <header class="home__list-head">
           <nav class="home__tabs" aria-label="文档分类">
@@ -254,87 +228,53 @@ async function newDocument() {
 </template>
 
 <style scoped>
+/* 首页：列表型页面，横向铺满（对标飞书的宽表格） */
 .home {
   flex: 1;
   min-height: calc(100vh - var(--iwiki-header-h));
   background: var(--iwiki-card);
 }
 .home__inner {
-  max-width: 60rem;
+  width: 100%;
+  max-width: var(--iwiki-content-wide);
   margin: 0 auto;
-  padding: 2rem 2rem 3rem;
+  padding: 1.5rem 1.75rem 3rem;
   display: flex;
   flex-direction: column;
-  gap: 1.75rem;
+  gap: 1.25rem;
 }
 .home__head {
   display: flex;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 1rem;
+  flex-wrap: wrap;
 }
-
-/* 快捷入口 */
-.home__quick {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-.quick-card {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.875rem 1rem;
-  border: 1px solid var(--iwiki-border-subtle);
-  border-radius: var(--iwiki-radius-lg);
-  background: var(--iwiki-card);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--iwiki-duration) var(--iwiki-ease),
-              background var(--iwiki-duration) var(--iwiki-ease);
-}
-.quick-card:hover:not(:disabled) {
-  border-color: var(--iwiki-primary-border);
-  background: var(--iwiki-primary-soft);
-}
-.quick-card:disabled { opacity: 0.6; cursor: default; }
-.quick-card__icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  flex-shrink: 0;
-  border-radius: var(--iwiki-radius);
-  background: var(--iwiki-primary-soft);
-  color: var(--iwiki-primary);
-}
-.quick-card__copy { min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
-.quick-card__title {
-  font-size: 0.875rem;
-  font-weight: 600;
+.home__head-main { min-width: 0; }
+.home__title {
+  font-family: var(--iwiki-font-display);
+  font-size: 1.375rem;
+  font-weight: 700;
+  font-style: italic;
+  font-synthesis: style;
+  letter-spacing: -0.025em;
   color: var(--iwiki-fg);
+  margin: 0 0 0.25rem;
 }
-.quick-card__desc {
-  font-size: 0.75rem;
+.home__subtitle {
+  margin: 0;
+  font-size: 0.8125rem;
   color: var(--iwiki-muted-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.home__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
-/* AI 助手 */
-.home__ai {
-  padding: 1.25rem 1.25rem 1rem;
-  border-radius: var(--iwiki-radius-xl);
-}
-.home__create-hint {
-  margin: 0 0 0.875rem;
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  color: var(--iwiki-muted-fg);
-}
+/* AI 助手：压缩纵向占位，把空间让给列表 */
+.home__ai { padding: 0; }
 .home__ai :deep(.ai-panel--inline-compact) {
   background: transparent;
   border: none;
@@ -344,15 +284,21 @@ async function newDocument() {
   border-color: var(--iwiki-border-subtle);
   background: var(--iwiki-muted);
 }
+.home__create-hint {
+  margin: 0 0 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--iwiki-muted-fg);
+}
 
-/* 文档列表 */
+/* 文档列表：页面主体 */
 .home__list { overflow: hidden; }
 .home__list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.625rem 1rem;
+  padding: 0.5rem 1rem;
   border-bottom: 1px solid var(--iwiki-border-subtle);
 }
 .home__tabs { display: flex; align-items: center; gap: 0.25rem; }
@@ -372,11 +318,15 @@ async function newDocument() {
 .home__tab--active { background: var(--iwiki-primary-soft); color: var(--iwiki-primary); font-weight: 600; }
 .home__list-count { font-size: 0.75rem; color: var(--iwiki-muted-fg); }
 
-.home__table-head {
+/* 列宽：标题占大头，其余紧凑，横向利用率最大化 */
+.home__table-head,
+.home__row {
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) 6rem 7rem;
-  gap: 0.75rem;
-  padding: 0.5rem 1rem;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 1.2fr) 7rem 8rem;
+  gap: 1rem;
+}
+.home__table-head {
+  padding: 0.4375rem 1rem;
   background: var(--iwiki-muted);
   border-bottom: 1px solid var(--iwiki-border-subtle);
   font-size: 0.75rem;
@@ -384,11 +334,8 @@ async function newDocument() {
 }
 .home__rows { list-style: none; margin: 0; padding: 0; }
 .home__row {
-  display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) 6rem 7rem;
-  gap: 0.75rem;
   align-items: center;
-  padding: 0.6875rem 1rem;
+  padding: 0.5rem 1rem;
   border-bottom: 1px solid var(--iwiki-border-subtle);
   cursor: pointer;
   transition: background var(--iwiki-duration) var(--iwiki-ease);
@@ -424,18 +371,20 @@ async function newDocument() {
 .home__pager {
   display: flex;
   justify-content: flex-end;
-  padding: 0.75rem 1rem;
+  padding: 0.625rem 1rem;
   border-top: 1px solid var(--iwiki-border-subtle);
 }
 
 @media (max-width: 900px) {
-  .home__quick { grid-template-columns: 1fr; }
   .home__table-head { display: none; }
   .home__row { grid-template-columns: 1fr; gap: 0.25rem; }
   .home__cell--loc,
   .home__cell--editor { display: none; }
 }
 @media (max-width: 560px) {
-  .home__inner { padding: 1.25rem 1rem 2rem; gap: 1.25rem; }
+  .home__inner { padding: 1.25rem 1rem 2rem; gap: 1rem; }
+  .home__head { align-items: flex-start; }
+  .home__head-actions { width: 100%; }
+  .home__head-actions > * { flex: 1; }
 }
 </style>

@@ -140,13 +140,13 @@ const scopedRoot = computed(() => {
 });
 
 const headTitle = computed(() => {
-  if (isHome.value) return '知识库';
+  if (isHome.value) return 'iWiki';
   if (scopedRoot.value) return scopedRoot.value.name;
   return '目录';
 });
 
 const headSub = computed(() => {
-  if (isHome.value) return '选择一个知识库进入';
+  if (isHome.value) return '';
   return scopedRoot.value?.description || '';
 });
 
@@ -553,7 +553,11 @@ function onRootContextMenu(e: MouseEvent) {
                 </svg>
               </span>
               <span class="kb-item__label">{{ s.name }}</span>
-              <span class="kb-item__count">{{ s.pageCount ?? 0 }}</span>
+              <span class="kb-item__chevron" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <path d="M9 18l6-6-6-6" />
+                </svg>
+              </span>
             </button>
           </li>
           <template v-if="myKnowledgeBases.length">
@@ -573,7 +577,6 @@ function onRootContextMenu(e: MouseEvent) {
                   </svg>
                 </span>
                 <span class="kb-item__label">{{ s.name }}</span>
-                <span class="kb-item__count">{{ s.pageCount ?? 0 }}</span>
               </button>
             </li>
           </template>
@@ -831,6 +834,14 @@ function onRootContextMenu(e: MouseEvent) {
   font-variant-numeric: tabular-nums;
   color: var(--iwiki-muted-fg);
 }
+.kb-item__chevron {
+  flex-shrink: 0;
+  display: flex;
+  color: var(--iwiki-muted-fg);
+  opacity: 0;
+  transition: opacity var(--iwiki-duration) var(--iwiki-ease);
+}
+.kb-item:hover .kb-item__chevron { opacity: 1; }
 .kb-section {
   margin: 0.5rem 0 0.125rem;
   padding: 0 0.5rem;
