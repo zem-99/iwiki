@@ -871,7 +871,7 @@ const navGroups: { label: string; items: { key: SectionKey; label: string }[] }[
   margin: 0.875rem 0 0.375rem;
   padding: 0.625rem 0.5rem 0;
   border-top: 1px solid var(--iwiki-border);
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--iwiki-fg);

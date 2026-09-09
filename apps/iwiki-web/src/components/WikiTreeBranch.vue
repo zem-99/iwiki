@@ -390,15 +390,15 @@ function onDropEnd() {
   height: 1.25rem;
   flex-shrink: 0;
   border-radius: var(--iwiki-radius-sm);
-  opacity: 0.9;
+  background: rgba(31, 35, 41, 0.06);
   color: var(--iwiki-fg-secondary);
+  opacity: 1;
 }
 /* 子空间/文件夹：彩色容器质感（飞书式：低饱和底 + 主色描边图标） */
 .tree-branch__row--space .tree-branch__icon,
 .tree-branch__row--folder .tree-branch__icon {
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
-  opacity: 1;
 }
 .tree-branch__row--folder:hover .tree-branch__icon,
 .tree-branch__row--space:hover .tree-branch__icon {
@@ -409,14 +409,11 @@ function onDropEnd() {
 .tree-branch__row--active.tree-branch__row--space .tree-branch__icon {
   background: var(--iwiki-primary);
   color: var(--iwiki-primary-fg);
+  opacity: 1;
 }
 .tree-branch__icon--file {
-  opacity: 0.55;
+  background: rgba(31, 35, 41, 0.05);
   color: var(--iwiki-muted-fg);
-}
-.tree-branch__row--active .tree-branch__icon {
-  opacity: 1;
-  color: var(--iwiki-primary);
 }
 .tree-branch__label {
   flex: 1;
