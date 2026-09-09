@@ -59,8 +59,9 @@ type Crumb =
 
 /**
  * 统一面包屑：空间段（根空间 + 当前空间）+ 文档祖先链。
- * 用真实实体类型区分「空间 / 文档」样式（空间=书本图标，文档=文档图标），
- * 避免 CodeWiki 生成的同名空间/文档看起来像同一个层级。
+ * 用真实实体类型区分「空间 / 文档」样式（空间=书本图标，文档=文档图标）。
+ * CodeWiki 生成物常出现「空间名 = 其根文档名」，连续同名时只保留空间段，
+ * 避免同一层级看起来像重复出现两次。
  */
 const crumbs = computed((): Crumb[] => {
   const list: Crumb[] = [];
@@ -73,7 +74,18 @@ const crumbs = computed((): Crumb[] => {
   for (const p of crumbPages.value) {
     list.push({ kind: 'page', id: p.id, title: p.title, spaceId: p.spaceId });
   }
-  return list;
+
+  const deduped: Crumb[] = [];
+  for (const item of list) {
+    const prev = deduped[deduped.length - 1];
+    const label = item.kind === 'space' ? item.name : item.kind === 'page' ? item.title : '';
+    const prevLabel =
+      prev?.kind === 'space' ? prev.name : prev?.kind === 'page' ? prev.title : null;
+    // 仅去除「空间段 → 紧邻同名文档段」的重复（保留文档段是不同名的情况）
+    if (item.kind === 'page' && prev?.kind === 'space' && label && label === prevLabel) continue;
+    deduped.push(item);
+  }
+  return deduped;
 });
 
 /** 层级过深时折叠中间项，保留「前 1 + … + 后 2」，与飞书一致 */
