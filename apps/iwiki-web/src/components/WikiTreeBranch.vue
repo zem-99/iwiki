@@ -239,6 +239,7 @@ function onDropEnd() {
             <path d="M9 18l6-6-6-6"/>
           </svg>
         </button>
+        <span v-else class="tree-branch__chevron-spacer" aria-hidden="true" />
       </div>
 
       <WikiTreeBranch
