@@ -349,6 +349,9 @@ html, body {
 }
 
 .iwiki-prose :deep(h2) {
+  font-family: var(--iwiki-font-display);
+  font-style: italic;
+  font-synthesis: none;
   font-size: 1.25rem;
   font-weight: 600;
   margin: 2rem 0 0.75rem;

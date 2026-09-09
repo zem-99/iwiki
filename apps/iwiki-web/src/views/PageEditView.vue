@@ -430,8 +430,11 @@ async function uploadFile(file: File) {
   padding: 8px 12px;
   border: 1px solid var(--sl-color-gray-300);
   border-radius: 4px;
+  font-family: var(--iwiki-font-display);
+  font-style: italic;
+  font-synthesis: none;
   font-size: 18px;
-  font-weight: 500;
+  font-weight: 700;
   background: var(--sl-color-bg);
   color: var(--sl-color-text);
 }
