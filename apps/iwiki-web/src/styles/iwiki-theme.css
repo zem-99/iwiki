@@ -64,7 +64,28 @@
     'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   --iwiki-font-sidebar: var(--iwiki-font);
   --iwiki-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+}
 
+/* ---- 用户字体偏好（个人主页可选，挂 html[data-font-pref]）----
+ * 只替换正文字体栈；标题仍走 display 栈，保持品牌一致性。
+ * 楷体/宋体档 latin 一并切换为对应中文字体内置字形，避免中西混排突兀。 */
+html[data-font-pref='yahei'] {
+  --iwiki-font: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', 'Inter', sans-serif;
+}
+html[data-font-pref='kai'] {
+  --iwiki-font: 'Kaiti SC', 'STKaiti', KaiTi, '楷体', 'Noto Serif CJK SC', 'Inter', serif;
+  --iwiki-font-sidebar: var(--iwiki-font);
+}
+html[data-font-pref='song'] {
+  --iwiki-font: 'Songti SC', 'STSong', SimSun, '宋体', 'Noto Serif CJK SC', Georgia, serif;
+  --iwiki-font-sidebar: var(--iwiki-font);
+}
+html[data-font-pref='hei'] {
+  --iwiki-font: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei',
+    'Inter', sans-serif;
+}
+
+:root {
   /* 阴影：仅用于浮层 */
   --iwiki-shadow-xs: 0 1px 2px rgba(31, 35, 41, 0.04);
   --iwiki-shadow-sm: 0 2px 8px rgba(31, 35, 41, 0.08);

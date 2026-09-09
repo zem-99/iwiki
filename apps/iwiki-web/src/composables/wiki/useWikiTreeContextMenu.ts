@@ -80,8 +80,8 @@ export function useWikiTreeContextMenu() {
 
       if (wiki.canManageSpace(space)) {
         items.push({ id: 'rename-space', label: '重命名' });
-        // 根空间臃肿时一键拆分：整棵子空间树随迁，成为独立知识库
-        if (space.parentId) {
+        // 臃肿根空间的拆分动作只给管理员：整棵子空间树随迁，成为独立知识库
+        if (wiki.isPlatformAdmin && space.parentId) {
           items.push({ id: 'make-root-space', label: '迁移成根空间' });
         }
         items.push({ id: 'move-space', label: '迁移至空间…' });
@@ -190,7 +190,7 @@ export function useWikiTreeContextMenu() {
 
     if (id === 'make-root-space' && t?.spaceId) {
       const space = wiki.getSpace(t.spaceId);
-      if (!space || !wiki.canManageSpace(space) || !space.parentId) return;
+      if (!wiki.isPlatformAdmin || !space || !wiki.canManageSpace(space) || !space.parentId) return;
       closeMenu();
       if (!confirm(`把「${space.name}」（含其子空间与文档）迁移为独立知识库？`)) return;
       try {

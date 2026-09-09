@@ -28,49 +28,44 @@ const emit = defineEmits<{
   toggle: [id: string];
   select: [node: BranchNode];
   contextmenu: [node: BranchNode, event: MouseEvent];
-  /** 拖拽放置：dragged 被放到 target 上（仅空间节点可拖） */
-  drop: [dragged: BranchNode, target: BranchNode | null];
+  /** 拖拽放置：dragged 空间被放到 target 空间上（移动为其子空间） */
+  drop: [dragged: BranchNode, target: BranchNode];
 }>();
 
 const depth = props.depth ?? 0;
 
-/** 当前拖拽悬停的放置目标 id（'__root__'=根层空白处），用于高亮 */
+/** 当前拖拽悬停的放置目标 id，用于高亮 */
 const dropTargetId = ref<string | null>(null);
 
 /** 拖拽状态：本组件树内共享（HTML5 DnD 的 dataTransfer 在 dragover 时读不到数据） */
 let dragPayload: BranchNode | null = null;
-let suppressClick = false;
 
 function onDragStart(e: DragEvent, node: BranchNode) {
-  if (node.kind !== 'space') return; // 只允许拖空间（含根空间）
+  if (node.kind !== 'space') return; // 只允许拖空间
   dragPayload = node;
   e.dataTransfer?.setData('text/plain', node.id);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
 }
 
-function onDragOver(e: DragEvent, node: BranchNode | null) {
+function onDragOver(e: DragEvent, node: BranchNode) {
   if (!dragPayload || dragPayload.kind !== 'space') return;
-  // 放到根层空白处（node=null）或另一个空间节点上；不能放到自己身上
-  if (node && node.id === dragPayload.id) return;
+  if (node.id === dragPayload.id) return;
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-  dropTargetId.value = node ? node.id : '__root__';
+  dropTargetId.value = node.id;
 }
 
-function onDragLeave(node: BranchNode | null) {
-  const id = node ? node.id : '__root__';
-  if (dropTargetId.value === id) dropTargetId.value = null;
+function onDragLeave(node: BranchNode) {
+  if (dropTargetId.value === node.id) dropTargetId.value = null;
 }
 
-function onDrop(e: DragEvent, node: BranchNode | null) {
+function onDrop(e: DragEvent, node: BranchNode) {
   const dragged = dragPayload;
   dragPayload = null;
   dropTargetId.value = null;
   if (!dragged || dragged.kind !== 'space') return;
-  if (node && node.id === dragged.id) return;
+  if (node.id === dragged.id) return;
   e.preventDefault();
-  suppressClick = true;
-  setTimeout(() => (suppressClick = false), 0);
   emit('drop', dragged, node);
 }
 
@@ -121,19 +116,7 @@ function onDropEnd() {
 </script>
 
 <template>
-  <div :class="{ 'tree-branch__root-drop': depth === 0 }">
-    <!-- 根层放置区：把空间拖到这里 = 迁移成独立根空间 -->
-    <div
-      v-if="depth === 0"
-      class="tree-branch__dropzone"
-      :class="{ 'tree-branch__dropzone--hot': dropTargetId === '__root__' }"
-      @dragover="onDragOver($event, null)"
-      @dragleave="onDragLeave(null)"
-      @drop="onDrop($event, null)"
-    >
-      {{ dropTargetId === '__root__' ? '松手成为独立知识库' : '拖到这里设为独立知识库' }}
-    </div>
-    <ul class="tree-branch" :class="{ 'tree-branch--root': depth === 0 }">
+  <ul class="tree-branch" :class="{ 'tree-branch--root': depth === 0 }">
     <li v-for="node in nodes" :key="node.id" class="tree-branch__item">
       <div
         class="tree-branch__row"
@@ -224,10 +207,10 @@ function onDropEnd() {
         @toggle="emit('toggle', $event)"
         @select="emit('select', $event)"
         @contextmenu="(n, ev) => emit('contextmenu', n, ev)"
+        @drop="(d, t) => emit('drop', d, t)"
       />
     </li>
   </ul>
-  </div>
 </template>
 
 <style scoped>
@@ -237,28 +220,9 @@ function onDropEnd() {
   padding: 0;
 }
 .tree-branch:not(.tree-branch--root) {
-  padding-left: 0.5rem;
-  margin-left: 0.625rem;
+  padding-left: 0.375rem;
+  margin-left: 0.75rem;
   border-left: 1px solid var(--iwiki-border-subtle);
-}
-/* 根层放置区：默认收起为一条细线，拖拽经过时展开提示 */
-.tree-branch__root-drop {
-  position: relative;
-}
-.tree-branch__dropzone {
-  margin: 0.25rem 0.25rem 0.375rem;
-  padding: 0.25rem 0.5rem;
-  border: 1.5px dashed transparent;
-  border-radius: var(--iwiki-radius);
-  font-size: 0.6875rem;
-  color: var(--iwiki-muted-fg);
-  text-align: center;
-  transition: all var(--iwiki-duration) var(--iwiki-ease);
-}
-.tree-branch__dropzone--hot {
-  border-color: var(--iwiki-primary);
-  color: var(--iwiki-primary);
-  background: var(--iwiki-primary-soft);
 }
 .tree-branch__row--droppable {
   outline: 1.5px dashed var(--iwiki-primary);
@@ -287,7 +251,8 @@ function onDropEnd() {
   border-radius: var(--iwiki-radius);
   color: var(--iwiki-fg-secondary);
   transition: background var(--iwiki-duration) var(--iwiki-ease),
-              color var(--iwiki-duration) var(--iwiki-ease);
+              color var(--iwiki-duration) var(--iwiki-ease),
+              box-shadow var(--iwiki-duration) var(--iwiki-ease);
 }
 .tree-branch__row--folder,
 .tree-branch__row--space {
@@ -300,6 +265,7 @@ function onDropEnd() {
 .tree-branch__row--active {
   background: var(--iwiki-primary-soft);
   color: var(--iwiki-primary);
+  box-shadow: inset 2px 0 0 var(--iwiki-primary);
 }
 .tree-branch__main {
   display: flex;
@@ -371,6 +337,26 @@ function onDropEnd() {
   flex-shrink: 0;
   opacity: 0.9;
   color: var(--iwiki-fg-secondary);
+}
+/* 子空间/文件夹：彩色容器质感（飞书式：低饱和底 + 主色描边图标） */
+.tree-branch__row--space .tree-branch__icon,
+.tree-branch__row--folder .tree-branch__icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--iwiki-radius-sm);
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
+  opacity: 1;
+}
+.tree-branch__row--folder:hover .tree-branch__icon,
+.tree-branch__row--space:hover .tree-branch__icon {
+  background: var(--iwiki-primary-soft-hover);
+}
+.tree-branch__row--active .tree-branch__icon,
+.tree-branch__row--active.tree-branch__row--folder .tree-branch__icon,
+.tree-branch__row--active.tree-branch__row--space .tree-branch__icon {
+  background: var(--iwiki-primary);
+  color: var(--iwiki-primary-fg);
 }
 .tree-branch__icon--file {
   opacity: 0.55;

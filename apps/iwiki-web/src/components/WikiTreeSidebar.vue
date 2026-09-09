@@ -368,30 +368,13 @@ function onNodeContextMenu(node: BranchNode, e: MouseEvent) {
   openMenu(e, nodeToTarget(node));
 }
 
-/** 拖拽放置：拖出成根空间 / 移动到目标空间之下 */
-async function onDrop(dragged: BranchNode, target: BranchNode | null) {
+/** 拖拽放置：把空间移动到目标空间之下（迁移成根空间走管理员右键菜单） */
+async function onDrop(dragged: BranchNode, target: BranchNode) {
   if (dragged.kind !== 'space' || !dragged.spaceId) return;
+  if (!target || !target.spaceId || target.spaceId === dragged.spaceId) return;
   const space = wiki.getSpace(dragged.spaceId);
-  if (!space || !wiki.canManageSpace(space)) {
-    return;
-  }
+  if (!space || !wiki.canManageSpace(space)) return;
 
-  // 拖到根层放置区（target=null）：迁移成独立根知识库
-  if (!target) {
-    if (!space.parentId && space.isRoot !== false) {
-      return; // 已经是顶级根空间，无需迁移
-    }
-    if (!confirm(`把「${space.name}」（含其子空间与文档）迁移为独立知识库？`)) return;
-    try {
-      await wiki.makeSpaceRoot(space.id);
-    } catch (e) {
-      window.alert(e instanceof Error ? e.message : '迁移失败');
-    }
-    return;
-  }
-
-  // 拖到另一个空间上：移动为其子空间
-  if (!target.spaceId || target.spaceId === dragged.spaceId) return;
   // 防环：目标不能是拖动空间自己的后代（前端先挡一层，后端仍会校验）
   const descendantIds = wiki
     .getChildSpaces(dragged.spaceId)

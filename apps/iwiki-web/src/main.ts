@@ -19,8 +19,10 @@ import '@/styles/iwiki-theme.css';
 import App from './App.vue';
 import router from './router';
 import { bootGuardOAuthCallback } from '@/composables/auth/oauth-guard';
+import { initFontPref } from '@/services/font-pref';
 
 bootGuardOAuthCallback();
+initFontPref();
 
 const app = createApp(App);
 app.use(createPinia());

@@ -7,6 +7,8 @@ import {
   canCreateInSpace,
   getGrantedPageIds,
   getSpaceRow,
+  getAllowedUserIdsByPage,
+  mapPageTreeMeta,
   mapPage,
   mapSpace,
 } from '../services/permission.js';
@@ -36,6 +38,25 @@ router.get('/bootstrap', authMiddleware, (req, res) => {
       canEdit: canCreateInSpace(s, userId),
     }));
 
+  // 可见文档数统计：侧栏知识库列表直接展示，避免前端为计数再发一次请求。
+  // 与 GET /spaces 同一套聚合口径（可见空间内、当前用户可见的文档数）。
+  const countRows = db
+    .prepare(
+      `SELECT id, space_id, parent_id, title, editor_id, visibility, updated_at, editor_mode, published
+       FROM pages`
+    )
+    .all() as Parameters<typeof mapPageTreeMeta>[0][];
+  const allowedByPage = getAllowedUserIdsByPage();
+  const spaceById = new Map(spaces.map((s) => [s.id, s] as const));
+  const countBySpace = new Map<string, number>();
+  for (const row of countRows) {
+    const space = spaceById.get(row.space_id);
+    if (!space) continue;
+    if (!canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []), space, userId, grantedPageIds))
+      continue;
+    countBySpace.set(row.space_id, (countBySpace.get(row.space_id) ?? 0) + 1);
+  }
+
   const pendingRequestPageIds = getUserPendingRequestPageIds(userId);
 
   res.json({
@@ -47,7 +68,7 @@ router.get('/bootstrap', authMiddleware, (req, res) => {
       oauthId: req.user!.oauthId,
       isPlatformAdmin: isPlatformAdmin(req.user!.id),
     },
-    spaces,
+    spaces: spaces.map((s) => ({ ...s, pageCount: countBySpace.get(s.id) ?? 0 })),
     pages: [],
     grantedPageIds,
     pendingRequestPageIds,
