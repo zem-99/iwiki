@@ -245,7 +245,6 @@ export const api = {
       authors: { id: string; name: string }[];
     }>(`/pages/search${qs ? `?${qs}` : ''}`);
   },
-  },
 
   getHotPages() {
     return request<{ pages: import('@/stores/wiki').WikiPage[] }>('/pages/hot');
