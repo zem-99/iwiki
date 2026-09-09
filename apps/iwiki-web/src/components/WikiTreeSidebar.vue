@@ -31,6 +31,11 @@ const {
   showRenameSpace,
   renameSpaceName,
   submitRenameSpace,
+  showMoveSpace,
+  moveSpaceName,
+  moveTargetSpaceId,
+  movableSpaces,
+  submitMoveSpace,
   showRenamePage,
   renamePageTitle,
   submitRenamePage,
@@ -145,10 +150,24 @@ const headSub = computed(() => {
   return scopedRoot.value?.description || '';
 });
 
-/** 首页知识库列表 */
+/** 首页知识库列表：根空间（不含个人私密空间——它在「我的文档」里） */
 const knowledgeBases = computed(() =>
   wiki
     .getRootSharedSpaces()
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+);
+
+/** 我创建/拥有的个人知识库（多根空间：普通用户也能建私有根空间） */
+const myKnowledgeBases = computed(() =>
+  wiki.spaces
+    .filter(
+      (s) =>
+        !s.isPersonal &&
+        (s.isRoot ?? !s.parentId) &&
+        s.ownerId === wiki.currentUser.id &&
+        wiki.canViewSpace(s)
+    )
     .slice()
     .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
 );
@@ -349,6 +368,56 @@ function onNodeContextMenu(node: BranchNode, e: MouseEvent) {
   openMenu(e, nodeToTarget(node));
 }
 
+/** 拖拽放置：拖出成根空间 / 移动到目标空间之下 */
+async function onDrop(dragged: BranchNode, target: BranchNode | null) {
+  if (dragged.kind !== 'space' || !dragged.spaceId) return;
+  const space = wiki.getSpace(dragged.spaceId);
+  if (!space || !wiki.canManageSpace(space)) {
+    return;
+  }
+
+  // 拖到根层放置区（target=null）：迁移成独立根知识库
+  if (!target) {
+    if (!space.parentId && space.isRoot !== false) {
+      return; // 已经是顶级根空间，无需迁移
+    }
+    if (!confirm(`把「${space.name}」（含其子空间与文档）迁移为独立知识库？`)) return;
+    try {
+      await wiki.makeSpaceRoot(space.id);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '迁移失败');
+    }
+    return;
+  }
+
+  // 拖到另一个空间上：移动为其子空间
+  if (!target.spaceId || target.spaceId === dragged.spaceId) return;
+  // 防环：目标不能是拖动空间自己的后代（前端先挡一层，后端仍会校验）
+  const descendantIds = wiki
+    .getChildSpaces(dragged.spaceId)
+    .flatMap((c) => wiki.collectDescendantSpaceIds(c.id));
+  if (descendantIds.includes(target.spaceId)) {
+    window.alert('不能移动到自己的子空间下');
+    return;
+  }
+  const targetSpace = wiki.getSpace(target.spaceId);
+  if (!targetSpace || !wiki.canManageSpace(targetSpace)) {
+    window.alert('无权管理目标空间');
+    return;
+  }
+  if (
+    !confirm(
+      `把「${space.name}」移动到「${targetSpace.name}」之下？（其子空间与文档一并迁移）`
+    )
+  )
+    return;
+  try {
+    await wiki.moveSpace(dragged.spaceId, target.spaceId);
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '移动失败');
+  }
+}
+
 function onRootContextMenu(e: MouseEvent) {
   e.preventDefault();
   e.stopPropagation();
@@ -385,7 +454,7 @@ function onRootContextMenu(e: MouseEvent) {
           <span class="wiki-tree__head-sub">{{ headSub }}</span>
         </div>
         <button
-          v-if="isHome && wiki.isPlatformAdmin"
+          v-if="isHome && (wiki.isPlatformAdmin || !myKnowledgeBases.length)"
           type="button"
           class="wiki-tree__head-btn"
           title="新建知识库"
@@ -430,8 +499,29 @@ function onRootContextMenu(e: MouseEvent) {
               <span class="kb-item__count">{{ s.pageCount ?? 0 }}</span>
             </button>
           </li>
-          <li v-if="!knowledgeBases.length" class="kb-empty">
-            暂无知识库{{ wiki.isPlatformAdmin ? '，点右上角 + 新建' : '' }}
+          <template v-if="myKnowledgeBases.length">
+            <li class="kb-section">我的知识库</li>
+            <li v-for="s in myKnowledgeBases" :key="s.id">
+              <button
+                type="button"
+                class="kb-item"
+                :class="{ 'kb-item--active': activeSpaceId === s.id }"
+                :title="s.name"
+                @click="openKnowledgeBase(s.id)"
+              >
+                <span class="kb-item__icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                  </svg>
+                </span>
+                <span class="kb-item__label">{{ s.name }}</span>
+                <span class="kb-item__count">{{ s.pageCount ?? 0 }}</span>
+              </button>
+            </li>
+          </template>
+          <li v-if="!knowledgeBases.length && !myKnowledgeBases.length" class="kb-empty">
+            暂无知识库，点右上角 + 新建
           </li>
         </ul>
 
@@ -446,6 +536,7 @@ function onRootContextMenu(e: MouseEvent) {
             @toggle="toggle"
             @select="onSelect"
             @contextmenu="onNodeContextMenu"
+            @drop="onDrop"
           />
           <p v-else class="wiki-tree__empty">此知识库暂无内容</p>
         </template>
@@ -485,6 +576,21 @@ function onRootContextMenu(e: MouseEvent) {
       <template #footer>
         <SlButton variant="secondary" @click="showRenameSpace = false">取消</SlButton>
         <SlButton :disabled="!renameSpaceName.trim()" @click="submitRenameSpace">保存</SlButton>
+      </template>
+    </SlModal>
+
+    <SlModal v-model="showMoveSpace" title="迁移至空间" width="420px">
+      <p class="wiki-tree__subspace-hint">
+        将「{{ moveSpaceName }}」连同其子空间与文档一起迁移到所选空间之下。
+      </p>
+      <label class="wiki-tree__publish-label">目标空间</label>
+      <select v-model="moveTargetSpaceId" class="wiki-tree__publish-select">
+        <option v-if="!movableSpaces.length" value="" disabled>暂无可选空间</option>
+        <option v-for="s in movableSpaces" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </select>
+      <template #footer>
+        <SlButton variant="secondary" @click="showMoveSpace = false">取消</SlButton>
+        <SlButton :disabled="!moveTargetSpaceId" @click="submitMoveSpace">迁移</SlButton>
       </template>
     </SlModal>
 
@@ -665,6 +771,14 @@ function onRootContextMenu(e: MouseEvent) {
   flex-shrink: 0;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
+  color: var(--iwiki-muted-fg);
+}
+.kb-section {
+  margin: 0.5rem 0 0.125rem;
+  padding: 0 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   color: var(--iwiki-muted-fg);
 }
 .kb-empty {

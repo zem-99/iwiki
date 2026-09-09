@@ -17,6 +17,9 @@ const {
   isNew,
   ready,
   hasDraft,
+  hasLocalDraft,
+  localDraftSavedAt,
+  formatLocalDraftTime,
   draftSavedAt,
   formatDraftTime,
   published,
@@ -43,15 +46,18 @@ const savingDraft = ref(false);
 async function saveDraft() {
   savingDraft.value = true;
   try {
-    const { updatedAt } = await wiki.saveDraft(
+    // 「暂存」= 云草稿：写服务端，跨设备可恢复（自动保存走的是本地草稿）
+    await wiki.saveDraft(
       page.value?.id || pageId.value,
       title.value,
       content.value,
       visibility.value,
       viewerMembers.value.map((u) => u.id)
     );
-    draftSavedAt.value = updatedAt;
+    draftSavedAt.value = new Date().toISOString();
     hasDraft.value = true;
+    // 已暂存到云端，本地草稿使命完成
+    hasLocalDraft.value = false;
   } catch (e) {
     window.alert(e instanceof Error ? e.message : '暂存失败');
   } finally {
@@ -82,7 +88,8 @@ async function discardEmptyPage() {
   const titleChanged = (title.value || '').trim() !== '' &&
     title.value.trim() !== '未命名文档' &&
     title.value.trim() !== '未命名页面';
-  if (!hasContent && !titleChanged && !hasDraft.value && !published.value) {
+  // 本地草稿也算「有内容」：有本地草稿说明用户真的输入过，不能静默删除
+  if (!hasContent && !titleChanged && !hasDraft.value && !hasLocalDraft.value && !published.value) {
     try {
       await wiki.deletePage(page.value.id);
       return true;
@@ -173,8 +180,11 @@ async function uploadFile(file: File) {
         <button type="button" class="doc-edit__back" @click="goBackOrDeleteEmpty">← 返回</button>
         <span v-if="space" class="doc-edit__space">{{ space.name }}</span>
         <span v-if="published" class="doc-edit__tag doc-edit__tag--ok">已发布</span>
-        <span v-else-if="hasDraft" class="doc-edit__tag">暂存 {{ formatDraftTime(draftSavedAt) }}</span>
-        <span v-else-if="isNew" class="doc-edit__tag doc-edit__tag--new">新建</span>
+        <span v-else-if="hasDraft" class="doc-edit__tag">已暂存 {{ formatDraftTime(draftSavedAt) }}</span>
+        <span v-else-if="hasLocalDraft" class="doc-edit__tag" title="自动保存在本浏览器，点「暂存」可同步到云端">
+          本地草稿 {{ formatLocalDraftTime(localDraftSavedAt ?? '') }}
+        </span>
+        <span v-else-if="isNew" class="doc-edit__tag doc-edit__tag--new">未发布</span>
       </div>
       <div class="doc-edit__actions">
         <span
@@ -212,7 +222,6 @@ async function uploadFile(file: File) {
               class="doc-edit__templates-item"
               @click="content = t.content"
             >
-              <div class="doc-edit__templates-icon">{{ t.icon }}</div>
               <div class="doc-edit__templates-info">
                 <div class="doc-edit__templates-name">{{ t.name }}</div>
                 <div class="doc-edit__templates-desc">{{ t.desc }}</div>
@@ -236,7 +245,6 @@ async function uploadFile(file: File) {
                 class="doc-edit__templates-item doc-edit__templates-item--team"
                 @click="applyTeamTemplate(t)"
               >
-                <div class="doc-edit__templates-icon">▧</div>
                 <div class="doc-edit__templates-info">
                   <div class="doc-edit__templates-name">{{ t.name }}</div>
                   <div class="doc-edit__templates-desc">{{ t.description || '团队自定义模板' }}</div>
@@ -495,16 +503,6 @@ async function uploadFile(file: File) {
 
 .doc-edit__templates-item--team {
   border-style: dashed;
-}
-
-.doc-edit__templates-icon {
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  margin-right: 12px;
 }
 
 .doc-edit__templates-info {

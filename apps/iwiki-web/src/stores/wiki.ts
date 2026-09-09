@@ -40,6 +40,8 @@ export interface WikiPage {
   locked?: boolean;
   /** 目录元数据：是否有子文档（懒加载时未必已拉取子级） */
   hasChildren?: boolean;
+  /** 0=未发布草稿（仅创建者/编辑者可见），1=已发布。旧数据缺省视为已发布 */
+  published?: boolean;
   /** rich=所见即所得；markdown=源码双栏 */
   editorMode?: EditorMode;
 }
@@ -56,6 +58,8 @@ export interface WikiSpace {
   canEdit?: boolean;
   ownerId?: string;
   isPersonal?: boolean;
+  /** 根知识库：出现在知识库列表/首页；子空间只在其父树内出现 */
+  isRoot?: boolean;
   /** 当前用户可见文档数（空间列表接口返回，避免前端拉整树统计） */
   pageCount?: number;
   parentId?: string | null;
@@ -367,8 +371,9 @@ export const useWikiStore = defineStore('wiki', () => {
     return spaces.value.filter((s) => !isPersonalSpace(s) && wikiCanViewSpace(s));
   }
 
+  /** 根知识库：显式 isRoot 标记优先，兼容旧数据回退到「无父空间」 */
   function getRootSharedSpaces() {
-    return getSharedSpaces().filter((s) => !s.parentId);
+    return getSharedSpaces().filter((s) => s.isRoot ?? !s.parentId);
   }
 
   function getChildSpaces(parentId: string) {
@@ -768,9 +773,15 @@ export const useWikiStore = defineStore('wiki', () => {
     return newRevNo;
   }
 
-  async function createSpace(name: string, description = '', parentId?: string | null) {
-    const { space } = await api.createSpace({ name, description, parentId: parentId ?? undefined });
-    spaces.value.push(space);
+  async function createSpace(name: string, description = '', parentId?: string | null, opts?: { visibility?: PageVisibility; isRoot?: boolean }) {
+    const { space } = await api.createSpace({
+      name,
+      description,
+      parentId: parentId ?? undefined,
+      visibility: opts?.visibility,
+      isRoot: opts?.isRoot,
+    });
+    upsertSpace(space);
     if (parentId) {
       const key = catalogKey(parentId, null);
       const next = new Set(catalogLoaded.value);
@@ -780,7 +791,21 @@ export const useWikiStore = defineStore('wiki', () => {
     return space.id;
   }
 
-  async function updateSpace(spaceId: string, data: { name?: string; description?: string }) {
+  /** 迁移成根空间：脱离父级成为独立根知识库（子树随迁） */
+  async function makeSpaceRoot(spaceId: string) {
+    const { space } = await api.makeSpaceRoot(spaceId);
+    upsertSpace(space);
+    return space;
+  }
+
+  /** 迁移至空间：整棵子树移动到目标空间之下（null=提为顶级空间） */
+  async function moveSpace(spaceId: string, targetSpaceId: string | null) {
+    const { space } = await api.moveSpace(spaceId, targetSpaceId);
+    upsertSpace(space);
+    return space;
+  }
+
+  async function updateSpace(spaceId: string, data: { name?: string; description?: string; isRoot?: boolean }) {
     const { space } = await api.updateSpace(spaceId, data);
     upsertSpace(space);
     return space;
@@ -789,10 +814,13 @@ export const useWikiStore = defineStore('wiki', () => {
   async function deleteSpace(spaceId: string) {
     const space = getSpace(spaceId);
     await api.deleteSpace(spaceId);
-    spaces.value = spaces.value.filter((s) => s.id !== spaceId);
+    // 级联删除已发生后端完成；前端把整棵子树的空间与文档缓存清掉
+    const doomed = new Set(collectDescendantSpaceIds(spaceId));
+    spaces.value = spaces.value.filter((s) => !doomed.has(s.id));
     for (const p of getAllPages()) {
-      if (p.spaceId === spaceId) pages.value.delete(p.id);
+      if (doomed.has(p.spaceId)) pages.value.delete(p.id);
     }
+    // 父空间目录缓存失效，子空间条目随下次加载消失
     if (space?.parentId) {
       const key = catalogKey(space.parentId, null);
       const next = new Set(catalogLoaded.value);
@@ -930,6 +958,7 @@ export const useWikiStore = defineStore('wiki', () => {
     getSharedSpaces,
     getRootSharedSpaces,
     getChildSpaces,
+    collectDescendantSpaceIds,
     canCreateSubSpace,
     canManageSpace,
     canDeleteSpace,
@@ -994,6 +1023,8 @@ export const useWikiStore = defineStore('wiki', () => {
     resolveWikiConflict,
     createPage,
     createSpace,
+    makeSpaceRoot,
+    moveSpace,
     updateSpace,
     deleteSpace,
     renamePage,

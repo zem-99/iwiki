@@ -85,7 +85,8 @@ export function initSchema() {
       visibility TEXT NOT NULL DEFAULT 'public',
       editor_id TEXT NOT NULL REFERENCES users(id),
       view_count INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      published INTEGER NOT NULL DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS page_allowed_users (
@@ -154,9 +155,11 @@ export function initSchema() {
   ensurePlatformAdminsTable();
   ensurePlatformSettingsTable();
   ensureSpacePersonalColumns();
+  ensureSpaceIsRootColumn();
   ensureTeamAccessTables();
   ensureSpaceParentColumn();
   backfillPersonalSubSpaces();
+  backfillRootSpaces();
   ensurePageEditorsTable();
   ensurePageEditorModeColumn();
   ensurePageRagChunksTable();
@@ -202,6 +205,11 @@ function ensurePageEditorModeColumn() {
   const cols = db.prepare('PRAGMA table_info(pages)').all() as { name: string }[];
   if (!cols.some((c) => c.name === 'editor_mode')) {
     db.exec(`ALTER TABLE pages ADD COLUMN editor_mode TEXT NOT NULL DEFAULT 'rich'`);
+  }
+  // 草稿态：0=未发布（仅创建者可见的草稿），1=已发布。
+  // 旧数据全部视为已发布，避免存量文档突然消失。
+  if (!cols.some((c) => c.name === 'published')) {
+    db.exec(`ALTER TABLE pages ADD COLUMN published INTEGER NOT NULL DEFAULT 1`);
   }
 }
 
@@ -481,6 +489,35 @@ function ensureSpacePersonalColumns() {
   if (!names.has('is_personal')) {
     db.exec(`ALTER TABLE spaces ADD COLUMN is_personal INTEGER NOT NULL DEFAULT 0`);
   }
+}
+
+/** 多根空间：1=根知识库（出现在左侧知识库列表/首页），0=挂在某根下的子空间。旧数据缺省时由 backfill 修正。 */
+function ensureSpaceIsRootColumn() {
+  const cols = db.prepare('PRAGMA table_info(spaces)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'is_root')) {
+    db.exec(`ALTER TABLE spaces ADD COLUMN is_root INTEGER NOT NULL DEFAULT 0`);
+  }
+}
+
+/**
+ * 兼容旧模式回填根空间标记：
+ * - 旧模式只有顶级空间这一层概念，parent_id 为空的全部视为根空间；
+ * - 已有标记但与层级矛盾的（有 parent 却标了根）按层级为准修正。
+ */
+function backfillRootSpaces() {
+  db.exec(`
+    UPDATE spaces SET is_root = 1
+    WHERE parent_id IS NULL AND is_root = 0
+      AND id NOT IN (SELECT parent_id FROM spaces WHERE parent_id IS NOT NULL)
+  `);
+  db.exec(`
+    UPDATE spaces SET is_root = 0
+    WHERE parent_id IS NOT NULL AND is_root = 1
+      AND id IN (
+        SELECT s.id FROM spaces s JOIN spaces p ON p.id = s.parent_id
+        WHERE p.is_root = 1
+      )
+  `);
 }
 
 /** 旧版本创建个人子空间时没有继承个人空间标记，启动时自动修正整棵子树。 */

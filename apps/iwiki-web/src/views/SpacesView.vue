@@ -157,20 +157,16 @@ async function newDocument() {
           </span>
         </button>
 
-        <button
-          v-if="wiki.isPlatformAdmin"
-          type="button"
-          class="quick-card"
-          @click="openModal"
-        >
+        <!-- 多根空间：所有用户都可创建自己的私密知识库；管理员额外可建共享知识库 -->
+        <button type="button" class="quick-card" @click="openModal">
           <span class="quick-card__icon" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
           </span>
           <span class="quick-card__copy">
-            <span class="quick-card__title">新建知识库</span>
-            <span class="quick-card__desc">为团队创建一个根空间</span>
+            <span class="quick-card__title">{{ wiki.isPlatformAdmin ? '新建知识库' : '新建我的知识库' }}</span>
+            <span class="quick-card__desc">{{ wiki.isPlatformAdmin ? '为团队创建一个根空间' : '创建私有的个人知识库' }}</span>
           </span>
         </button>
       </section>
@@ -244,7 +240,10 @@ async function newDocument() {
       </section>
     </div>
 
-    <SlModal v-model="showCreate" title="新建知识库" width="440px">
+    <SlModal v-model="showCreate" :title="wiki.isPlatformAdmin ? '新建知识库' : '新建我的知识库'" width="440px">
+      <p v-if="!wiki.isPlatformAdmin" class="home__create-hint">
+        个人知识库默认仅自己可见，可在创建后添加协作者。
+      </p>
       <SlInput v-model="newName" label="知识库名称" placeholder="例如：研发知识库" />
       <template #footer>
         <SlButton variant="secondary" @click="closeModal">取消</SlButton>
@@ -329,6 +328,12 @@ async function newDocument() {
 .home__ai {
   padding: 1.25rem 1.25rem 1rem;
   border-radius: var(--iwiki-radius-xl);
+}
+.home__create-hint {
+  margin: 0 0 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--iwiki-muted-fg);
 }
 .home__ai :deep(.ai-panel--inline-compact) {
   background: transparent;

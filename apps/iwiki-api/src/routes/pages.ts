@@ -22,6 +22,7 @@ import { isPlatformAdmin } from '../services/platform-admin.js';
 import type { Visibility } from '../types.js';
 import { deleteOwnPage, publishPageToSpace } from '../services/page-publish.js';
 import { indexPageAsync } from '../services/rag-index.js';
+import { setPublished } from '../services/page-state.js';
 import {
   normalizeMarkdownContent,
   parseEditorMode,
@@ -583,9 +584,11 @@ router.post('/', authMiddleware, (req, res) => {
   const mode = resolveCreateEditorMode(editorMode, normalizedContent);
   const id = `page-${nanoid(8)}`;
   const now = new Date().toISOString().slice(0, 10);
+  // 新建即落库，但 published=0：这是创建者的「未发布草稿」，他人不可见；
+  // 首次保存/发布时才置 published=1。带正文创建（模板/导入）同样按草稿处理。
   db.prepare(`
-    INSERT INTO pages (id, space_id, parent_id, title, content, visibility, editor_id, view_count, updated_at, editor_mode)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+    INSERT INTO pages (id, space_id, parent_id, title, content, visibility, editor_id, view_count, updated_at, editor_mode, published)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0)
   `).run(
     id,
     spaceId,
@@ -648,8 +651,9 @@ router.put('/:pageId', authMiddleware, (req, res) => {
       ? normalizeMarkdownContent(typeof content === 'string' ? content : '')
       : page.content;
   const mode = parseEditorMode(editorMode) ?? page.editorMode ?? 'rich';
+  // PUT 是「正式保存」：无论之前是不是未发布草稿，保存即发布（published=1）
   db.prepare(`
-    UPDATE pages SET title = ?, content = ?, visibility = ?, updated_at = ?, editor_mode = ?
+    UPDATE pages SET title = ?, content = ?, visibility = ?, updated_at = ?, editor_mode = ?, published = 1
     WHERE id = ?
   `).run(
     title ?? page.title,
@@ -702,6 +706,8 @@ router.post('/:pageId/publish-to-space', authMiddleware, (req, res) => {
       visibility,
       allowedUserIds
     );
+    // 发布到空间 = 正式发布：未发布草稿同时转为已发布
+    setPublished(req.params.pageId, true);
     res.json({ page });
   } catch (e) {
     const message = e instanceof Error ? e.message : '发布失败';

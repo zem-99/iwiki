@@ -344,6 +344,7 @@ export const api = {
     allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     teamId?: string;
     parentId?: string | null;
+    isRoot?: boolean;
   }) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>('/spaces', {
       method: 'POST',
@@ -382,7 +383,7 @@ export const api = {
 
   updateSpace(
     spaceId: string,
-    data: { name?: string; description?: string; visibility?: string; allowedUserIds?: string[]; allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[] }
+    data: { name?: string; description?: string; visibility?: string; allowedUserIds?: string[]; allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[]; isRoot?: boolean }
   ) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>(
       `/spaces/${encodeURIComponent(spaceId)}`,
@@ -394,9 +395,25 @@ export const api = {
   },
 
   deleteSpace(spaceId: string) {
-    return request<{ ok: boolean }>(`/spaces/${encodeURIComponent(spaceId)}`, {
+    return request<{ ok: boolean; deletedSpaces?: number; deletedPages?: number }>(`/spaces/${encodeURIComponent(spaceId)}`, {
       method: 'DELETE',
     });
+  },
+
+  /** 迁移成根空间：空间脱离父级，成为独立根知识库（子树随迁） */
+  makeSpaceRoot(spaceId: string) {
+    return request<{ space: import('@/stores/wiki').WikiSpace; detachedFrom?: string | null }>(
+      `/spaces/${encodeURIComponent(spaceId)}/make-root`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+  },
+
+  /** 迁移至空间：整棵子树（子空间+文档）移动到目标空间之下；targetSpaceId 为空表示提为顶级 */
+  moveSpace(spaceId: string, targetSpaceId: string | null) {
+    return request<{ space: import('@/stores/wiki').WikiSpace; wasRoot?: boolean }>(
+      `/spaces/${encodeURIComponent(spaceId)}/move`,
+      { method: 'POST', body: JSON.stringify({ targetSpaceId }) }
+    );
   },
 
   createPage(body: {
