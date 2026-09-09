@@ -190,7 +190,9 @@ export function updateCustomEndpoint(
     throw new Error('自定义 AI 配置不存在');
   }
   const existing = list[index]!;
-  const normalized = normalizeInput(input, existing.apiKey);
+  // 未提交新 Key 时沿用原明文（不能把库中密文当明文再加密一次）
+  const existingPlainKey = decryptSecret(existing.apiKey) ?? '';
+  const normalized = normalizeInput(input, existingPlainKey);
   const next: StoredAiCustomEndpoint = {
     id: existing.id,
     label: normalized.label,
