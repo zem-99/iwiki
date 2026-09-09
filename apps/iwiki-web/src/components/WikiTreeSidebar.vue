@@ -182,21 +182,43 @@ function rootSpaceIds(): string[] {
 watch(
   () => wiki.spaces.map((s) => s.id).join(','),
   () => {
+    // 首页只列知识库，不预拉各根空间目录；进入具体 wiki 时再由 scopedRoot 整树加载
+    if (isHome.value) return;
     const roots = rootSpaceIds();
     for (const id of roots) expanded.value.add(id);
-    // 只拉每个根空间的「第一层」，展开某节点时再拉它的子级（飞书式懒加载）
-    void Promise.all(roots.map((id) => ensureLevel(id, null)));
   },
   { immediate: true }
 );
 
-// 进入某个 wiki：确保该根空间的根层目录存在并自动展开
+// 进入某个 wiki：加载整棵目录树（文档页刷新时也能拿全，不再残缺）
 watch(
   [scopedRootId, isHome],
-  ([id, home]) => {
+  async ([id, home]) => {
     if (home || !id) return;
+    await wiki.loadSpaceTree(id);
     expanded.value = new Set([...expanded.value, id]);
-    void ensureLevel(id, null);
+  },
+  { immediate: true }
+);
+
+/**
+ * 展开到当前文档：把它的整条祖先路径打开，保证选中项在侧栏可见。
+ * 依赖 pages 版本号，等祖先链数据到位后再展开（刷新时 usePageReader 异步补链）。
+ */
+watch(
+  [activePageId, () => wiki.pagesVersion],
+  ([pageId]) => {
+    if (!pageId) return;
+    const ancestors = wiki.getPageAncestorsFromCache(pageId);
+    if (!ancestors?.length) return;
+    const next = new Set(expanded.value);
+    for (const a of ancestors) {
+      next.add(`page-${a.id}`);
+      next.add(a.spaceId);
+    }
+    const rootId = scopedRootId.value;
+    if (rootId) next.add(rootId);
+    expanded.value = next;
   },
   { immediate: true }
 );

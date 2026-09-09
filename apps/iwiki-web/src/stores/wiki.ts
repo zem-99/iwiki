@@ -174,6 +174,10 @@ export const useWikiStore = defineStore('wiki', () => {
   const catalogLoadedCount = ref<Record<string, number>>({});
   /** 目录的服务端总条数（用于「共 N 篇」） */
   const catalogTotal = ref<Record<string, number>>({});
+  /** 已拉取过整棵树的根空间 id（区别于按层懒加载的 catalogLoaded） */
+  const treeLoaded = ref<Set<string>>(new Set());
+  /** 文档 Map 的版本号：Map 原地写入不会触发依赖，供 watch 感知数据到位 */
+  const pagesVersion = ref(0);
   /** 已发起/已完成的正文预取集合，避免并发重复请求 */
   const prefetched = new Set<string>();
 
@@ -233,6 +237,8 @@ export const useWikiStore = defineStore('wiki', () => {
     catalogLoading.value = new Set();
     catalogLoadedCount.value = {};
     catalogTotal.value = {};
+    treeLoaded.value = new Set();
+    pagesVersion.value++;
     prefetched.clear();
     accessRequestStore.reset();
     recentReadStore.reset();
@@ -464,6 +470,7 @@ export const useWikiStore = defineStore('wiki', () => {
 
   function upsertPage(page: WikiPage) {
     pages.value.set(page.id, page);
+    pagesVersion.value++;
     if (page.content) {
       void import('@/services/page-content-cache').then(({ putCachedPageContent }) =>
         putCachedPageContent({
@@ -568,6 +575,88 @@ export const useWikiStore = defineStore('wiki', () => {
     if (catalogLoaded.value.has(catalogKey(spaceId, parentPageId))) return true;
     await loadSpaceCatalog(spaceId, { parentPageId });
     return true;
+  }
+
+  /**
+   * 一次性加载某根空间下的整棵目录树（含全部后代子空间与文档元数据）。
+   * 用于「在某个文档页直接刷新」的场景：只补祖先链会导致侧栏目录残缺，
+   * 这里用后端 /spaces/:id/tree 一次拉全，并把所有层级标记为已加载。
+   */
+  async function loadSpaceTree(spaceId: string, opts?: { force?: boolean }) {
+    if (!spaceId) return false;
+    if (!opts?.force && treeLoaded.value.has(spaceId)) return true;
+    if (catalogLoading.value.has(catalogKey(spaceId, null))) return false;
+
+    const key = catalogKey(spaceId, null);
+    catalogLoading.value = new Set(catalogLoading.value).add(key);
+    try {
+      const res = await api.getSpaceTree(spaceId);
+      upsertSpace(res.space);
+      for (const s of res.childSpaces) upsertSpace(s);
+
+      // 按 parentId 分组，逐层写入并标记该层已加载
+      const pagesByParent = new Map<string, WikiPage[]>();
+      for (const p of res.pages) {
+        const parentKey = p.parentId ?? '';
+        const list = pagesByParent.get(parentKey);
+        if (list) list.push(p);
+        else pagesByParent.set(parentKey, [p]);
+      }
+      const spacesByParent = new Map<string, WikiSpace[]>();
+      for (const s of res.childSpaces) {
+        const parentKey = s.parentId ?? '';
+        const list = spacesByParent.get(parentKey);
+        if (list) list.push(s);
+        else spacesByParent.set(parentKey, [s]);
+      }
+
+      // 需要标记已加载的「层」：每个空间根层 + 每个文档的子层
+      const nextLoaded = new Set(catalogLoaded.value);
+      const nextHasMore = { ...catalogHasMore.value };
+      const nextTotal = { ...catalogTotal.value };
+      const nextCount = { ...catalogLoadedCount.value };
+
+      for (const p of res.pages) {
+        const existing = getPage(p.id);
+        const hasChildren = (pagesByParent.get(p.id)?.length ?? 0) > 0;
+        upsertPage({
+          ...(existing?.content ? { ...p, content: existing.content } : p),
+          hasChildren,
+        });
+      }
+
+      const markLayer = (spaceId2: string, parentPageId: string | null, count: number) => {
+        const k = catalogKey(spaceId2, parentPageId);
+        nextLoaded.add(k);
+        nextHasMore[k] = false;
+        nextTotal[k] = count;
+        nextCount[k] = count;
+      };
+
+      // 每个空间的根层：子空间数 + 该空间根层文档数
+      const allSpaces = [res.space, ...res.childSpaces];
+      for (const s of allSpaces) {
+        const subSpaceCount = (spacesByParent.get(s.id) ?? []).length;
+        const rootPageCount = (pagesByParent.get('') ?? []).filter((p) => p.spaceId === s.id).length;
+        markLayer(s.id, null, subSpaceCount + rootPageCount);
+      }
+      // 每个文档的子层
+      for (const p of res.pages) {
+        const childCount = (pagesByParent.get(p.id) ?? []).length;
+        if (childCount > 0) markLayer(p.spaceId, p.id, childCount);
+      }
+
+      catalogLoaded.value = nextLoaded;
+      catalogHasMore.value = nextHasMore;
+      catalogTotal.value = nextTotal;
+      catalogLoadedCount.value = nextCount;
+      treeLoaded.value = new Set(treeLoaded.value).add(spaceId);
+      return true;
+    } finally {
+      const next = new Set(catalogLoading.value);
+      next.delete(key);
+      catalogLoading.value = next;
+    }
   }
 
   function isCatalogLoaded(spaceId: string, parentPageId: string | null = null) {
@@ -1017,12 +1106,14 @@ export const useWikiStore = defineStore('wiki', () => {
     loadSpaceCatalog,
     loadMoreSpaceCatalog,
     ensureCatalog,
+    loadSpaceTree,
     isCatalogLoaded,
     catalogHasMoreEntries,
     catalogTotalOf,
     isCatalogLoading,
     upsertPage,
     upsertSpace,
+    pagesVersion,
     getTree,
     getPageAncestorsFromCache,
     canViewSpace,
