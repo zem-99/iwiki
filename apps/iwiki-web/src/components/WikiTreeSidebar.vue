@@ -44,7 +44,15 @@ const {
   publishVisibility,
   sharedSpaces,
   submitPublish,
-} = useWikiTreeContextMenu();
+} = useWikiTreeContextMenu({
+  onPageCreated: (spaceId, _pageId, parentId) => {
+    const next = new Set(expanded.value);
+    next.add(spaceId);
+    if (parentId) next.add(`page-${parentId}`);
+    expanded.value = next;
+    void wiki.ensureCatalog(spaceId, parentId);
+  },
+});
 
 const EXPANDED_STORAGE_KEY = 'iwiki.tree.expanded';
 const COLLAPSED_STORAGE_KEY = 'iwiki.tree.collapsed';
@@ -258,6 +266,7 @@ function toPageNode(
     label: p.title,
     spaceId,
     pageId: p.id,
+    parentId: p.parentId ?? null,
     editorId: p.editorId,
     isPersonal,
     hasChildren,
@@ -293,6 +302,7 @@ function buildSpaceNode(space: ReturnType<typeof wiki.getSpace>): BranchNode | n
     id: space.id,
     label: space.name,
     spaceId: space.id,
+    parentId: space.parentId ?? null,
     isPersonal: space.isPersonal,
     children: children.length ? children : undefined,
   };
@@ -404,11 +414,15 @@ function onNodeContextMenu(node: BranchNode, e: MouseEvent) {
 async function onDrop(dragged: BranchNode, target: BranchNode) {
   if (!target) return;
 
-  // ---- 空间节点拖拽：只能放到另一个空间下（迁移成根空间走管理员右键菜单）----
+  // ---- 空间节点拖拽：只能放到另一个空间下（迁移成独立根空间走右键菜单）----
   if (dragged.kind === 'space') {
-    if (!dragged.spaceId || !target.spaceId || target.spaceId === dragged.spaceId) return;
+    if (!dragged.spaceId || target.kind !== 'space' || !target.spaceId) return;
+    if (target.spaceId === dragged.spaceId) return;
     const space = wiki.getSpace(dragged.spaceId);
     if (!space || !wiki.canManageSpace(space)) return;
+
+    // 已经是目标空间的子级：无变化，不弹确认也不发请求
+    if (space.parentId === target.spaceId) return;
 
     // 防环：目标不能是拖动空间自己的后代（前端先挡一层，后端仍会校验）
     const descendantIds = wiki
@@ -491,15 +505,37 @@ async function onDrop(dragged: BranchNode, target: BranchNode) {
   }
 }
 
-/** 文档拖到树顶层空白处 = 移到当前根空间的根层 */
+/**
+ * 拖到树根层空白处：
+ * - 空间 → 上提到当前知识库根层（成为根空间的直接子空间）
+ * - 文档 → 移到当前根空间的最外层
+ */
 async function onDropRoot(dragged: BranchNode) {
+  const root = scopedRoot.value;
+  if (!root) return;
+  const rootSpaceId = root.id;
+
+  if (dragged.kind === 'space') {
+    if (!dragged.spaceId || dragged.spaceId === rootSpaceId) return;
+    const space = wiki.getSpace(dragged.spaceId);
+    if (!space || !wiki.canManageSpace(space)) return;
+    // 已经是根层的直接子级：无变化
+    if (space.parentId === rootSpaceId) return;
+    if (!confirm(`把「${space.name}」移动到「${root.name}」根层？`)) return;
+    try {
+      await wiki.moveSpace(dragged.spaceId, rootSpaceId);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '移动失败');
+    }
+    return;
+  }
+
   if (dragged.kind !== 'folder' && dragged.kind !== 'file') return;
-  if (!dragged.pageId || !scopedRoot.value) return;
+  if (!dragged.pageId) return;
   const page = wiki.getPage(dragged.pageId);
   if (!page) return;
-  const rootSpaceId = scopedRoot.value.id;
   if (page.spaceId === rootSpaceId && (page.parentId ?? null) === null) return;
-  if (!confirm(`把「${page.title}」移动到「${scopedRoot.value.name}」的根层？`)) return;
+  if (!confirm(`把「${page.title}」移动到「${root.name}」的根层？`)) return;
   try {
     await wiki.movePage(page.id, { targetSpaceId: rootSpaceId, targetParentPageId: null });
   } catch (e) {
@@ -507,10 +543,35 @@ async function onDropRoot(dragged: BranchNode) {
   }
 }
 
+/** 根空间右键目标：首页=新建知识库；wiki 内=在该根空间内新建文档/子空间 */
+function rootContextTarget(): TreeContextTarget {
+  const space = isHome.value ? undefined : scopedRoot.value;
+  return { kind: 'root', spaceId: space?.id, label: space?.name };
+}
+
 function onRootContextMenu(e: MouseEvent) {
   e.preventDefault();
   e.stopPropagation();
-  openMenu(e, { kind: 'root' });
+  openMenu(e, rootContextTarget());
+}
+
+/** 首页知识库列表项右键：按空间处理（新建文档/子空间、重命名、迁移、删除） */
+function onKnowledgeBaseContextMenu(spaceId: string, e: MouseEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+  openMenu(e, { kind: 'space', spaceId, label: wiki.getSpace(spaceId)?.name });
+}
+
+/** 侧栏头部「+」：首页=新建知识库；wiki 内=在根空间新建 */
+const showHeadAdd = computed(() => {
+  if (isHome.value) return wiki.isPlatformAdmin || !myKnowledgeBases.value.length;
+  const space = scopedRoot.value;
+  if (!space) return false;
+  return wiki.canCreateSubSpace(space) || wiki.canCreatePageInSpace(space);
+});
+
+function onHeadAdd(e: MouseEvent) {
+  openMenu(e, rootContextTarget());
 }
 </script>
 
@@ -537,18 +598,18 @@ function onRootContextMenu(e: MouseEvent) {
     </button>
 
     <template v-else>
-      <header class="wiki-tree__head">
+      <header class="wiki-tree__head" @contextmenu="onRootContextMenu">
         <div class="wiki-tree__head-text">
           <span class="wiki-tree__head-title">{{ headTitle }}</span>
           <span class="wiki-tree__head-sub">{{ headSub }}</span>
         </div>
         <button
-          v-if="isHome && (wiki.isPlatformAdmin || !myKnowledgeBases.length)"
+          v-if="showHeadAdd"
           type="button"
           class="wiki-tree__head-btn"
-          title="新建知识库"
-          aria-label="新建知识库"
-          @click="openMenu($event, { kind: 'root' })"
+          :title="isHome ? '新建知识库' : '新建文档 / 子空间'"
+          :aria-label="isHome ? '新建知识库' : '新建文档 / 子空间'"
+          @click="onHeadAdd"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 5v14M5 12h14" />
@@ -567,7 +628,7 @@ function onRootContextMenu(e: MouseEvent) {
         </button>
       </header>
 
-      <nav class="wiki-tree__nav" aria-label="文档目录">
+      <nav class="wiki-tree__nav" aria-label="文档目录" @contextmenu="onRootContextMenu">
         <!-- 首页：知识库列表（不展示任何文件内容/目录树） -->
         <ul v-if="isHome" class="kb-list">
           <li v-for="s in knowledgeBases" :key="s.id">
@@ -577,6 +638,7 @@ function onRootContextMenu(e: MouseEvent) {
               :class="{ 'kb-item--active': activeSpaceId === s.id }"
               :title="s.name"
               @click="openKnowledgeBase(s.id)"
+              @contextmenu="onKnowledgeBaseContextMenu(s.id, $event)"
             >
               <span class="kb-item__icon" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -601,6 +663,7 @@ function onRootContextMenu(e: MouseEvent) {
                 :class="{ 'kb-item--active': activeSpaceId === s.id }"
                 :title="s.name"
                 @click="openKnowledgeBase(s.id)"
+                @contextmenu="onKnowledgeBaseContextMenu(s.id, $event)"
               >
                 <span class="kb-item__icon" aria-hidden="true">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -630,6 +693,7 @@ function onRootContextMenu(e: MouseEvent) {
             :expanded="expanded"
             :active-page-id="activePageId"
             :active-space-id="activeSpaceId"
+            :root-space-id="scopedRoot?.id"
             @toggle="toggle"
             @select="onSelect"
             @contextmenu="onNodeContextMenu"

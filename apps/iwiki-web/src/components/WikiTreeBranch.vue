@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import {
+  ROOT_DROP_ID,
+  beginTreeDrag,
+  clearTreeDrag,
+  draggedNode,
+  treeDropTargetId,
+} from '@/composables/wiki/tree-drag';
 
 export interface BranchNode {
   id: string;
@@ -9,6 +15,8 @@ export interface BranchNode {
   pageId?: string;
   /** more 节点专用：它要续拉的父层（null=空间根层） */
   parentPageId?: string | null;
+  /** 当前父级：空间=父空间 id；文档=父文档 id（用于判断是否已在根层） */
+  parentId?: string | null;
   editorId?: string;
   isPersonal?: boolean;
   locked?: boolean;
@@ -22,6 +30,8 @@ const props = defineProps<{
   expanded: Set<string>;
   activePageId?: string;
   activeSpaceId?: string;
+  /** 当前知识库根空间 id：用于判断拖拽节点是否已在根层（已在根层则根层空白区不接受） */
+  rootSpaceId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -30,81 +40,91 @@ const emit = defineEmits<{
   contextmenu: [node: BranchNode, event: MouseEvent];
   /** 拖拽放置：dragged（空间或文档）被放到 target（空间或文档）上 */
   drop: [dragged: BranchNode, target: BranchNode];
-  /** 拖拽放置到顶层空白处：dragged 文档移回空间根层（仅 depth=0 渲染） */
+  /** 拖拽放置到根层空白处：dragged 上提到当前知识库根层 */
   dropRoot: [dragged: BranchNode];
 }>();
 
 const depth = props.depth ?? 0;
-
-/** 当前拖拽悬停的放置目标 id（'__root__'=顶层空白处），用于高亮 */
-const dropTargetId = ref<string | null>(null);
-
-/** 拖拽状态：本组件树内共享（HTML5 DnD 的 dataTransfer 在 dragover 时读不到数据） */
-let dragPayload: BranchNode | null = null;
 
 /** 可拖拽节点：空间、文件夹、文件（more 节点除外） */
 function isDraggable(node: BranchNode) {
   return node.kind === 'space' || node.kind === 'folder' || node.kind === 'file';
 }
 
-/** 可作为放置目标的节点：空间、文件夹、文件（more 除外） */
+/**
+ * 可作为放置目标的节点：
+ * - 空间只能放进空间下（文档不能有空间子级）
+ * - 文档可放进空间（落到该空间根层）或文档（成为其子文档）
+ */
 function isDropTarget(node: BranchNode) {
+  const dragged = draggedNode.value;
+  if (!dragged || node.kind === 'more') return false;
+  if (dragged.kind === 'space') return node.kind === 'space';
   return node.kind === 'space' || node.kind === 'folder' || node.kind === 'file';
 }
 
 function onDragStart(e: DragEvent, node: BranchNode) {
   if (!isDraggable(node)) return;
-  dragPayload = node;
+  beginTreeDrag(node);
   e.dataTransfer?.setData('text/plain', node.id);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
 }
 
 function onDragOver(e: DragEvent, node: BranchNode) {
-  if (!dragPayload || !isDropTarget(node)) return;
-  if (node.id === dragPayload.id) return;
-  // 文档不能拖到「加载更多」这类占位节点（isDropTarget 已排除）
+  if (!isDropTarget(node)) return;
+  if (node.id === draggedNode.value?.id) return;
   e.preventDefault();
+  // 阻止冒泡：否则外层「根层空白区」的 dragover 会覆盖行高亮，drop 时还会重复触发
+  e.stopPropagation();
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-  dropTargetId.value = node.id;
+  treeDropTargetId.value = node.id;
 }
 
 function onDragLeave(node: BranchNode) {
-  if (dropTargetId.value === node.id) dropTargetId.value = null;
+  if (treeDropTargetId.value === node.id) treeDropTargetId.value = null;
 }
 
 function onDrop(e: DragEvent, node: BranchNode) {
-  const dragged = dragPayload;
-  dragPayload = null;
-  dropTargetId.value = null;
+  const dragged = draggedNode.value;
   if (!dragged || !isDropTarget(node)) return;
   if (node.id === dragged.id) return;
   e.preventDefault();
+  e.stopPropagation();
+  clearTreeDrag();
   emit('drop', dragged, node);
 }
 
-/** 顶层空白处放置：文档拖回空间根层 */
+/** 拖到根层是否会产生变化（已在根层的节点不再接受，避免误导性高亮与空操作） */
+function canDropToRoot(node: BranchNode) {
+  if (!props.rootSpaceId) return true;
+  if (node.kind === 'space') return node.parentId !== props.rootSpaceId;
+  return !(node.spaceId === props.rootSpaceId && !node.parentId);
+}
+
+/** 根层空白处放置：空间上提到根层，文档移回根空间最外层（仅最外层实例处理） */
 function onDropRoot(e: DragEvent) {
-  const dragged = dragPayload;
-  dragPayload = null;
-  dropTargetId.value = null;
-  if (!dragged) return;
-  if (dragged.kind !== 'folder' && dragged.kind !== 'file') return;
+  if (depth !== 0) return;
+  const dragged = draggedNode.value;
+  if (!dragged || !isDraggable(dragged) || !canDropToRoot(dragged)) return;
   e.preventDefault();
+  clearTreeDrag();
   emit('dropRoot', dragged);
 }
 
-/** 顶层空白处悬停（仅文档可拖到根层） */
+/** 根层空白处悬停（仅最外层实例处理） */
 function onDragOverRoot(e: DragEvent) {
-  if (!dragPayload || (dragPayload.kind !== 'folder' && dragPayload.kind !== 'file')) return;
+  if (depth !== 0) return;
+  const dragged = draggedNode.value;
+  if (!dragged || !isDraggable(dragged) || !canDropToRoot(dragged)) return;
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-  dropTargetId.value = '__root__';
+  treeDropTargetId.value = ROOT_DROP_ID;
 }
 
 function onDragLeaveRoot(e: DragEvent) {
   // 只在真正离开容器（而非进入子元素）时清除高亮
   if (e.relatedTarget && (e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
-  if (dropTargetId.value === '__root__') dropTargetId.value = null;
+  if (treeDropTargetId.value === ROOT_DROP_ID) treeDropTargetId.value = null;
 }
 
 function isOpen(id: string) {
@@ -148,15 +168,14 @@ function onContextMenu(e: MouseEvent, node: BranchNode) {
   emit('contextmenu', node, e);
 }
 function onDropEnd() {
-  dragPayload = null;
-  dropTargetId.value = null;
+  clearTreeDrag();
 }
 </script>
 
 <template>
   <div
     class="tree-branch__wrap"
-    :class="{ 'tree-branch__wrap--droppable': dropTargetId === '__root__' }"
+    :class="{ 'tree-branch__wrap--droppable': depth === 0 && treeDropTargetId === ROOT_DROP_ID }"
     @dragover="onDragOverRoot"
     @dragleave="onDragLeaveRoot"
     @drop="onDropRoot"
@@ -169,7 +188,7 @@ function onDropEnd() {
           'tree-branch__row--active': isActive(node),
           'tree-branch__row--folder': node.kind !== 'file',
           'tree-branch__row--space': node.kind === 'space',
-          'tree-branch__row--droppable': dropTargetId === node.id,
+          'tree-branch__row--droppable': treeDropTargetId === node.id,
         }"
         :draggable="isDraggable(node)"
         @dragstart="onDragStart($event, node)"
@@ -250,6 +269,7 @@ function onDropEnd() {
         :expanded="expanded"
         :active-page-id="activePageId"
         :active-space-id="activeSpaceId"
+        :root-space-id="rootSpaceId"
         @toggle="emit('toggle', $event)"
         @select="emit('select', $event)"
         @contextmenu="(n, ev) => emit('contextmenu', n, ev)"

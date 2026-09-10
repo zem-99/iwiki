@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 import ResourceNotFound from '@/components/ResourceNotFound.vue';
+import WikiTreeContextMenu from '@/components/WikiTreeContextMenu.vue';
+import type { TreeContextMenuItem } from '@/composables/wiki/tree-context-types';
 
 const route = useRoute();
 const router = useRouter();
@@ -107,6 +109,101 @@ async function createPage() {
     window.alert(e instanceof Error ? e.message : '创建文档失败');
   }
 }
+
+/* ---- 内容区右键：对标资源管理器主窗格的「新建」 ---- */
+const ctxOpen = ref(false);
+const ctxX = ref(0);
+const ctxY = ref(0);
+const ctxItems = ref<TreeContextMenuItem[]>([]);
+
+function buildCtxItems(): TreeContextMenuItem[] {
+  const s = space.value;
+  if (!s) return [];
+  const items: TreeContextMenuItem[] = [];
+  if (wiki.canCreatePageInSpace(s)) {
+    items.push({ id: 'create-page-rich', label: '新建富文本文档' });
+    items.push({ id: 'create-page-md', label: '新建 Markdown 文档' });
+  }
+  if (wiki.canCreateSubSpace(s)) {
+    items.push({ id: 'create-sub-space', label: '新建子空间', dividerBefore: items.length > 0 });
+  }
+  if (!s.isPersonal && s.visibility === 'team' && s.teamId) {
+    items.push({ id: 'open-templates', label: '打开模板库', dividerBefore: items.length > 0 });
+  }
+  return items;
+}
+
+function onContentContextMenu(e: MouseEvent) {
+  // 文档/子空间条目有自己的操作，不覆盖
+  if ((e.target as HTMLElement).closest('.space-view__item')) return;
+  const items = buildCtxItems();
+  if (!items.length) return;
+  e.preventDefault();
+  ctxItems.value = items;
+  ctxX.value = e.clientX;
+  ctxY.value = e.clientY;
+  ctxOpen.value = true;
+}
+
+function closeCtx() {
+  ctxOpen.value = false;
+}
+
+const showSubSpace = ref(false);
+const subSpaceName = ref('');
+
+async function handleCtxSelect(id: string) {
+  closeCtx();
+  if (id === 'create-page-rich' || id === 'create-page-md') {
+    await createPageOfMode(id === 'create-page-md' ? 'markdown' : 'rich');
+    return;
+  }
+  if (id === 'create-sub-space') {
+    subSpaceName.value = '';
+    showSubSpace.value = true;
+    return;
+  }
+  if (id === 'open-templates') {
+    openTemplateLibrary();
+  }
+}
+
+async function createPageOfMode(mode: 'rich' | 'markdown') {
+  try {
+    const id = await wiki.createPage(
+      spaceId.value,
+      '未命名文档',
+      null,
+      undefined,
+      [],
+      '',
+      [],
+      mode
+    );
+    router.push({
+      name: 'page-edit',
+      params: { spaceId: spaceId.value, pageId: id },
+      query: { new: '1', mode },
+    });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '创建文档失败');
+  }
+}
+
+async function submitSubSpace() {
+  const name = subSpaceName.value.trim();
+  const s = space.value;
+  if (!name || !s || !wiki.canCreateSubSpace(s)) return;
+  try {
+    await wiki.createSpace(name, '', spaceId.value);
+    showSubSpace.value = false;
+    subSpaceName.value = '';
+    // 与资源管理器一致：留在当前空间，新子空间即刻出现在列表中
+    await wiki.ensureCatalog(spaceId.value, null);
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '创建子空间失败');
+  }
+}
 </script>
 
 <template>
@@ -118,7 +215,7 @@ async function createPage() {
       <SlButton @click="goSpaces">返回知识库</SlButton>
     </ResourceNotFound>
   </div>
-  <div v-else-if="space" class="space-view">
+  <div v-else-if="space" class="space-view" @contextmenu="onContentContextMenu">
     <div class="space-view__inner">
       <header class="space-view__header">
         <div class="space-view__heading">
@@ -224,6 +321,24 @@ async function createPage() {
       <SlButton @click="goSpaces">返回知识库</SlButton>
     </ResourceNotFound>
   </div>
+
+  <WikiTreeContextMenu
+    v-if="ctxOpen"
+    :x="ctxX"
+    :y="ctxY"
+    :items="ctxItems"
+    @select="handleCtxSelect"
+    @close="closeCtx"
+  />
+
+  <SlModal v-model="showSubSpace" title="新建子空间" width="400px">
+    <p class="space-view__modal-hint">将在「{{ space?.name }}」下创建子空间。</p>
+    <SlInput v-model="subSpaceName" label="子空间名称" placeholder="例如：需求文档" />
+    <template #footer>
+      <SlButton variant="secondary" @click="showSubSpace = false">取消</SlButton>
+      <SlButton :disabled="!subSpaceName.trim()" @click="submitSubSpace">创建</SlButton>
+    </template>
+  </SlModal>
 </template>
 
 <style scoped>
@@ -349,6 +464,12 @@ async function createPage() {
   display: grid;
   place-items: center;
   color: var(--iwiki-muted-fg);
+}
+.space-view__modal-hint {
+  margin: 0 0 0.875rem;
+  font-size: 0.8125rem;
+  color: var(--iwiki-muted-fg);
+  line-height: 1.5;
 }
 @media (max-width: 560px) {
   .space-view__inner { padding: 1.5rem 1rem 2rem; }
