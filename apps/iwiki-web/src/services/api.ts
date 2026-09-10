@@ -60,13 +60,44 @@ export type WikiConflictItem = {
 };
 
 export type TeamRole = 'owner' | 'admin' | 'member';
+/** open=免审批直接加入；approval=需管理员审批；closed=仅管理员添加 */
+export type TeamJoinMode = 'open' | 'approval' | 'closed';
 export type WikiTeam = {
   id: string; name: string; description: string; myRole?: TeamRole;
   memberCount: number; spaceCount: number;
+  /** 加入模式 */
+  joinMode?: TeamJoinMode;
+  /** 管理端：待审批入组申请数 */
+  pendingCount?: number;
+};
+/** 可自助加入的用户组（发现列表） */
+export type JoinableTeam = {
+  id: string; name: string; description: string;
+  joinMode: TeamJoinMode; memberCount: number;
+  requestStatus: 'pending' | null;
 };
 export type TeamMember = {
   id: string; name: string; email?: string; avatarUrl?: string;
   role: TeamRole; joinedAt: string;
+};
+/** 入组申请 */
+export type TeamJoinRequest = {
+  id: string; teamId: string; teamName?: string;
+  userId: string; userName?: string; userEmail?: string; userAvatarUrl?: string;
+  message: string; status: 'pending' | 'approved' | 'rejected';
+  createdAt: string; decidedAt?: string | null; decidedBy?: string | null;
+};
+/** 邀请码 */
+export type TeamInvite = {
+  code: string; teamId: string; teamName?: string;
+  role: TeamRole; createdBy: string; createdByName?: string; createdAt: string;
+  expiresAt?: string | null; maxUses?: number | null; usedCount: number;
+  revoked: boolean; expired?: boolean;
+};
+/** 邀请码预览 */
+export type TeamInvitePreview = {
+  code: string; teamId: string; teamName?: string;
+  role: TeamRole; roleLabel: string; expired: boolean; alreadyMember: boolean;
 };
 
 async function wikiCollabFetch<T>(path: string, options: RequestInit = {}): Promise<{
@@ -273,7 +304,7 @@ export const api = {
     return request<{ team: WikiTeam }>(`/teams/${encodeURIComponent(teamId)}`);
   },
 
-  updateTeam(teamId: string, body: { name?: string; description?: string }) {
+  updateTeam(teamId: string, body: { name?: string; description?: string; joinMode?: TeamJoinMode }) {
     return request<{ team: WikiTeam }>(`/teams/${encodeURIComponent(teamId)}`, { method: 'PUT', body: JSON.stringify(body) });
   },
 
@@ -299,6 +330,78 @@ export const api = {
 
   removeTeamMember(teamId: string, userId: string) {
     return request<{ ok: boolean }>(`/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+  },
+
+  // ---- 团队加入机制 ----
+
+  /** 可自助加入的用户组 */
+  discoverTeams(q = '') {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : '';
+    return request<{ teams: JoinableTeam[] }>(`/teams/discover${qs}`);
+  },
+
+  /** 我发起的入组申请 */
+  listMyTeamJoinRequests() {
+    return request<{ requests: TeamJoinRequest[] }>(`/teams/me/join-requests`);
+  },
+
+  /** 自助加入：open 直接入组，approval 生成待审批申请 */
+  joinTeam(teamId: string, message = '') {
+    return request<{ status: 'joined' | 'pending'; teamId: string; joinMode: TeamJoinMode; request?: TeamJoinRequest }>(
+      `/teams/${encodeURIComponent(teamId)}/join`,
+      { method: 'POST', body: JSON.stringify({ message }) }
+    );
+  },
+
+  /** 管理端：入组申请列表（默认仅待审批） */
+  listTeamJoinRequests(teamId: string, status: 'pending' | 'all' = 'pending') {
+    return request<{ requests: TeamJoinRequest[] }>(
+      `/teams/${encodeURIComponent(teamId)}/join-requests?status=${status}`
+    );
+  },
+
+  decideTeamJoinRequest(teamId: string, requestId: string, action: 'approve' | 'reject') {
+    return request<{ request: TeamJoinRequest }>(
+      `/teams/${encodeURIComponent(teamId)}/join-requests/${encodeURIComponent(requestId)}/${action}`,
+      { method: 'POST' }
+    );
+  },
+
+  listTeamInvites(teamId: string) {
+    return request<{ invites: TeamInvite[] }>(`/teams/${encodeURIComponent(teamId)}/invites`);
+  },
+
+  createTeamInvite(teamId: string, body: { role?: TeamRole; expiresInDays?: number | null; maxUses?: number | null }) {
+    return request<{ invite: TeamInvite }>(`/teams/${encodeURIComponent(teamId)}/invites`, {
+      method: 'POST', body: JSON.stringify(body),
+    });
+  },
+
+  revokeTeamInvite(teamId: string, code: string) {
+    return request<{ ok: boolean }>(
+      `/teams/${encodeURIComponent(teamId)}/invites/${encodeURIComponent(code)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  /** 邀请码预览（登录后） */
+  getTeamInvite(code: string) {
+    return request<{ invite: TeamInvitePreview }>(`/teams/invites/${encodeURIComponent(code)}`);
+  },
+
+  /** 接受邀请码加入 */
+  acceptTeamInvite(code: string) {
+    return request<{ outcome: 'joined' | 'already-member'; teamId: string; teamName: string }>(
+      `/teams/invites/${encodeURIComponent(code)}/accept`,
+      { method: 'POST' }
+    );
+  },
+
+  /** 团队空间列表 */
+  listTeamSpaces(teamId: string) {
+    return request<{ spaces: import('@/stores/wiki').WikiSpace[] }>(
+      `/teams/${encodeURIComponent(teamId)}/spaces`
+    );
   },
 
   getTeamTemplates(teamId: string) {
@@ -345,6 +448,7 @@ export const api = {
     teamId?: string;
     parentId?: string | null;
     isRoot?: boolean;
+    memberAccess?: 'viewer' | 'editor';
   }) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>('/spaces', {
       method: 'POST',
@@ -383,7 +487,7 @@ export const api = {
 
   updateSpace(
     spaceId: string,
-    data: { name?: string; description?: string; visibility?: string; allowedUserIds?: string[]; allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[]; isRoot?: boolean }
+    data: { name?: string; description?: string; visibility?: string; allowedUserIds?: string[]; allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[]; isRoot?: boolean; memberAccess?: 'viewer' | 'editor' }
   ) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>(
       `/spaces/${encodeURIComponent(spaceId)}`,
