@@ -3,6 +3,7 @@ import { computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useWikiUiStore } from '@/stores/wiki-ui';
 import AppRail from '@/components/AppRail.vue';
+import MobileTabBar from '@/components/MobileTabBar.vue';
 import WikiHeader from '@/components/WikiHeader.vue';
 import WikiTreeSidebar from '@/components/WikiTreeSidebar.vue';
 import WikiInlineSearch from '@/components/WikiInlineSearch.vue';
@@ -28,10 +29,21 @@ const showSidebar = computed(() =>
 );
 
 const isDocPage = computed(() => route.name === 'page' || route.name === 'page-edit');
+
+/**
+ * 移动端底部标签栏：只在「浏览型」页面出现。
+ * 阅读/编辑文档时让位给正文（沉浸阅读，对齐飞书文档手机版），
+ * 此时靠顶栏的返回键回到上一级。
+ */
+const showMobileTabBar = computed(
+  () =>
+    !ui.searchOpen &&
+    !['page', 'page-edit', 'page-conflict'].includes(String(route.name))
+);
 </script>
 
 <template>
-  <div class="iwiki-app">
+  <div class="iwiki-app" :class="{ 'iwiki-app--tabbar': showMobileTabBar }">
     <div class="iwiki-shell">
       <AppRail />
       <WikiTreeSidebar v-if="showSidebar" />
@@ -49,6 +61,7 @@ const isDocPage = computed(() => route.name === 'page' || route.name === 'page-e
             'iwiki-main--doc': isDocPage,
             'iwiki-main--with-sidebar': showSidebar,
             'iwiki-main--search': ui.searchOpen,
+            'iwiki-main--tabbar': showMobileTabBar,
           }"
         >
           <WikiInlineSearch v-if="ui.searchOpen" />
@@ -60,6 +73,7 @@ const isDocPage = computed(() => route.name === 'page' || route.name === 'page-e
     </div>
 
     <AiChatPanel v-if="ui.aiFloating" placement="float" />
+    <MobileTabBar v-if="showMobileTabBar" />
   </div>
 </template>
 
@@ -112,6 +126,18 @@ const isDocPage = computed(() => route.name === 'page' || route.name === 'page-e
     inset: 0;
     z-index: 45;
     background: rgba(31, 35, 41, 0.4);
+  }
+
+  /* 移动浏览器地址栏伸缩会改变 100vh，用 dvh 保证能滚到底部 */
+  .iwiki-app,
+  .iwiki-shell,
+  .iwiki-column {
+    min-height: 100dvh;
+  }
+
+  /* 给固定底部标签栏让出高度，避免最后一项被遮住（含 iOS 安全区） */
+  .iwiki-main--tabbar {
+    padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px));
   }
 }
 </style>

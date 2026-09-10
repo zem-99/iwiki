@@ -415,4 +415,43 @@ onBeforeUnmount(() => {
   border-radius: 0.35rem;
   border: 1px solid #e8eef5;
 }
+
+/* ---------------------------------------------------------------- 移动端
+ * 对标飞书文档手机版：正文放大到 16px、行距放宽、留白收紧；
+ * 宽表格/代码块由自身容器横向滚动，不把整篇文档变成横向滚动区域。 */
+@media (max-width: 900px) {
+  .sl-markdown {
+    font-size: 16px;
+    line-height: 1.8;
+    letter-spacing: 0;
+  }
+  .sl-markdown :deep(h1.sl-md-h) { font-size: 1.5rem; margin-bottom: 0.875rem; }
+  .sl-markdown :deep(h2.sl-md-h) { font-size: 1.25rem; margin: 1.75rem 0 0.625rem; }
+  .sl-markdown :deep(h3.sl-md-h) { font-size: 1.0625rem; margin: 1.35rem 0 0.5rem; }
+  .sl-markdown :deep(h4.sl-md-h) { font-size: 1rem; }
+  .sl-markdown :deep(p) { margin-bottom: 0.9rem; }
+  .sl-markdown :deep(ul),
+  .sl-markdown :deep(ol) { padding-left: 1.15rem; }
+  .sl-markdown :deep(blockquote) { padding: 0.625rem 0.75rem; }
+
+  /* 触摸惯性滚动，并保证容器不会撑宽父级 */
+  .sl-markdown :deep(.sl-md-table-wrap),
+  .sl-markdown :deep(pre),
+  .sl-markdown :deep(.sl-mermaid) {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+  .sl-markdown :deep(.sl-md-table) { font-size: 0.8125rem; }
+  .sl-markdown :deep(.sl-md-table th),
+  .sl-markdown :deep(.sl-md-table td) { padding: 0.5rem 0.625rem; }
+
+  /* 长链接 / 长英文串不撑破屏幕（中文本身可换行，无需处理） */
+  .sl-markdown :deep(p),
+  .sl-markdown :deep(li),
+  .sl-markdown :deep(td),
+  .sl-markdown :deep(a),
+  .sl-markdown :deep(code) {
+    overflow-wrap: anywhere;
+  }
+}
 </style>

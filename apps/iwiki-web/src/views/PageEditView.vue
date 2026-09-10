@@ -336,6 +336,7 @@ async function uploadFile(file: File, onProgress?: (percent: number) => void) {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
 }
 
 .doc-edit__top {
@@ -557,6 +558,7 @@ async function uploadFile(file: File, onProgress?: (percent: number) => void) {
   align-items: center;
   justify-content: center;
   height: 100vh;
+  height: 100dvh;
   background: var(--sl-color-bg);
 }
 

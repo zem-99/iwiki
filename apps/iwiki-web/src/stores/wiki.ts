@@ -719,7 +719,12 @@ export const useWikiStore = defineStore('wiki', () => {
     } catch (e) {
       const { ApiError } = await import('@/services/api');
       if (e instanceof ApiError && e.status === 404) return null;
-      return existing ?? null;
+      // 非 404（网络中断、超时、5xx）不能伪装成「页面不存在」：
+      // 手机端在 WiFi/4G 之间切换时请求极易失败，一旦被当成 404，
+      // 真实存在的文档就会永久显示「页面不存在」且没有任何重试入口。
+      // 有本地缓存正文则先用缓存兜底，否则向上抛出，由调用方渲染「加载失败 + 重试」。
+      if (existing?.content) return existing;
+      throw e;
     }
   }
 
