@@ -212,6 +212,8 @@ export function usePageEditor() {
       clearTimeout(draftTimer);
       draftTimer = null;
     }
+    // 云草稿清理兜底：后端发布时已 DELETE，此处覆盖「暂存 PUT 在途」与删除并发的窗口（幂等）
+    void wiki.deleteDraft(pageId.value).catch(() => {});
     return 'ok';
   }
 
