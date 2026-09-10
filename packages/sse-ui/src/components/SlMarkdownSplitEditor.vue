@@ -27,6 +27,23 @@ const uploadPercent = ref(0);
 let failedUploadTask: { file: File; kind: 'image' | 'file' } | null = null;
 let applying = false;
 
+/**
+ * 窄屏（≤860px）时改为上下堆叠。
+ * 必须由 JS 判定：分栏比例是内联 grid-template-columns，内联样式优先级高于样式表的
+ * @media 规则，只靠 CSS 覆盖不了，窄屏会被强行压成左右两栏。
+ */
+const narrow = ref(false);
+let mql: MediaQueryList | null = null;
+function onNarrowChange(e: MediaQueryListEvent) {
+  narrow.value = e.matches;
+}
+/** 宽屏按拖拽比例分栏（中间 6px 分隔条）；窄屏单列堆叠，由 CSS 决定行高 */
+const panesStyle = computed(() =>
+  narrow.value
+    ? {}
+    : { gridTemplateColumns: `${splitRatio.value}fr 6px ${1 - splitRatio.value}fr` }
+);
+
 function toggleFullscreen() {
   fullscreen.value = !fullscreen.value;
 }
@@ -71,8 +88,14 @@ function onSplitterDown(e: PointerEvent) {
 onMounted(() => {
   initRatio();
   window.addEventListener('keydown', onWindowKeydown);
+  mql = window.matchMedia('(max-width: 860px)');
+  narrow.value = mql.matches;
+  mql.addEventListener('change', onNarrowChange);
 });
-onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onWindowKeydown);
+  mql?.removeEventListener('change', onNarrowChange);
+});
 
 watch(
   () => props.modelValue,
@@ -392,7 +415,7 @@ function onKeydown(e: KeyboardEvent) {
       <button v-if="failedUploadTask" type="button" class="sl-md-split__retry" @click="retryFailedUpload">重试</button>
     </p>
     <input ref="fileInputRef" type="file" multiple class="sl-md-split__file" @change="onFilePicked" />
-    <div class="sl-md-split__panes" ref="panesRef" :style="{ gridTemplateColumns: `${splitRatio}fr 6px ${1 - splitRatio}fr` }">
+    <div class="sl-md-split__panes" ref="panesRef" :style="panesStyle">
       <div class="sl-md-split__pane sl-md-split__pane--src">
         <textarea
           ref="textareaRef"
@@ -594,6 +617,10 @@ function onKeydown(e: KeyboardEvent) {
 @media (max-width: 860px) {
   .sl-md-split__panes {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* 单列堆叠时不需要竖向分隔条（宽屏才由 JS 注入内联分栏比例） */
+  .sl-md-split__splitter {
+    display: none;
   }
   .sl-md-split__pane--src {
     border-right: 0;
