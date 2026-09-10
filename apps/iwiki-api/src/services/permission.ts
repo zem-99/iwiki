@@ -69,6 +69,7 @@ export function getSpaceRow(id: string) {
         is_personal?: number | null;
         parent_id?: string | null;
         is_root?: number | null;
+        member_access?: string | null;
       }
     | undefined;
 }
@@ -97,6 +98,7 @@ export function mapSpace(row: NonNullable<ReturnType<typeof getSpaceRow>>): Spac
     // 严格读列：is_root 由迁移回填 + 管理员/创建者手动配置决定，不做运行时兜底，
     // 否则「从知识库列表移除根标记」会被这里的兜底覆盖掉。
     isRoot: Boolean(row.is_root),
+    memberAccess: row.member_access === 'viewer' ? 'viewer' : 'editor',
   };
 }
 
@@ -225,6 +227,8 @@ export function canCreateInSpace(space: Space, userId: string, _userRole?: strin
   const role = getTeamMemberRole(space.teamId, userId);
   if (role === 'owner' || role === 'admin') return true;
   if (getExtraTeamAccess(space, userId) === 'editor') return true;
+  // 团队成员（role=member）的写权限由空间自己决定（member_access，缺省 editor）
+  if (role === 'member' && space.memberAccess !== 'viewer') return true;
   // 公开空间（如「代码仓库 Wiki」）允许任意登录用户创建文档
   if (space.visibility === 'public') return true;
   return false;

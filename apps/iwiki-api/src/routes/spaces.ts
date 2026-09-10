@@ -29,7 +29,7 @@ import {
   invalidateCatalogAfterMove,
   rootOfSpace,
 } from '../services/space-tree.js';
-import type { Visibility } from '../types.js';
+import type { SpaceMemberAccess, Visibility } from '../types.js';
 
 const router = Router();
 const DEFAULT_CATALOG_LIMIT = 12;
@@ -228,6 +228,7 @@ router.post('/', authMiddleware, (req, res) => {
     teamId: requestedTeamId,
     parentId = null,
     isRoot,
+    memberAccess,
   } = req.body as {
     name?: string;
     description?: string;
@@ -237,6 +238,7 @@ router.post('/', authMiddleware, (req, res) => {
     teamId?: string;
     parentId?: string | null;
     isRoot?: boolean;
+    memberAccess?: SpaceMemberAccess;
   };
 
   if (!name?.trim()) {
@@ -306,10 +308,11 @@ router.post('/', authMiddleware, (req, res) => {
   }
   const id = `space-${nanoid(8)}`;
   const now = new Date().toISOString().slice(0, 10);
+  const effectiveMemberAccess: SpaceMemberAccess = memberAccess === 'viewer' ? 'viewer' : 'editor';
   db.prepare(
     `INSERT INTO spaces
-       (id, team_id, name, description, visibility, updated_at, parent_id, owner_id, is_personal, is_root)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (id, team_id, name, description, visibility, updated_at, parent_id, owner_id, is_personal, is_root, member_access)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     teamId,
@@ -320,7 +323,8 @@ router.post('/', authMiddleware, (req, res) => {
     parent_id,
     ownerId,
     isPersonal,
-    isRootFlag && !parent_id ? 1 : 0
+    isRootFlag && !parent_id ? 1 : 0,
+    effectiveMemberAccess
   );
 
   const allowed =
@@ -347,13 +351,14 @@ router.put('/:spaceId', authMiddleware, (req, res) => {
     return;
   }
 
-  const { name, description, visibility, allowedUserIds, allowedTeams, isRoot } = req.body as {
+  const { name, description, visibility, allowedUserIds, allowedTeams, isRoot, memberAccess } = req.body as {
     name?: string;
     description?: string;
     visibility?: Visibility;
     allowedUserIds?: string[];
     allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     isRoot?: boolean;
+    memberAccess?: SpaceMemberAccess;
   };
   if (
     !name?.trim() &&
@@ -361,7 +366,8 @@ router.put('/:spaceId', authMiddleware, (req, res) => {
     visibility === undefined &&
     allowedUserIds === undefined &&
     allowedTeams === undefined &&
-    isRoot === undefined
+    isRoot === undefined &&
+    memberAccess === undefined
   ) {
     res.status(400).json({ error: '缺少要更新的字段' });
     return;
@@ -391,6 +397,13 @@ router.put('/:spaceId', authMiddleware, (req, res) => {
       return;
     }
     db.prepare('UPDATE spaces SET is_root = ? WHERE id = ?').run(isRoot ? 1 : 0, space.id);
+  }
+  if (memberAccess !== undefined) {
+    // 团队成员写权限：editor=可编辑 / viewer=只读
+    db.prepare('UPDATE spaces SET member_access = ? WHERE id = ?').run(
+      memberAccess === 'viewer' ? 'viewer' : 'editor',
+      space.id
+    );
   }
   db.prepare('UPDATE spaces SET updated_at = ? WHERE id = ?').run(
     new Date().toISOString().slice(0, 10),

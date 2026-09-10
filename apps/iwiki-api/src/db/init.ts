@@ -169,6 +169,56 @@ export function initSchema() {
   ensureCodeWikiTables();
   ensureCodeWikiQuotaRequestTable();
   ensureCodeWikiProUsageTable();
+  ensureTeamJoinTables();
+}
+
+/**
+ * 团队加入机制：
+ * - teams.join_mode：open=免审批直接加入 / approval=需管理员审批 / closed=仅管理员添加
+ * - team_invites：邀请码（可指定角色、有效期、使用次数）
+ * - team_join_requests：自助申请入组记录
+ * - spaces.member_access：团队成员（role=member）在该空间的写权限：editor=可编辑 / viewer=只读
+ */
+function ensureTeamJoinTables() {
+  const teamCols = db.prepare('PRAGMA table_info(teams)').all() as { name: string }[];
+  if (!teamCols.some((c) => c.name === 'join_mode')) {
+    // 默认「需审批」：存量团队保持保守策略，由管理员显式开放
+    db.exec(`ALTER TABLE teams ADD COLUMN join_mode TEXT NOT NULL DEFAULT 'approval'`);
+  }
+
+  const spaceCols = db.prepare('PRAGMA table_info(spaces)').all() as { name: string }[];
+  if (!spaceCols.some((c) => c.name === 'member_access')) {
+    // 默认「可编辑」：团队空间面向协作，成员进来就能写（原先硬性只读不符合直觉）
+    db.exec(`ALTER TABLE spaces ADD COLUMN member_access TEXT NOT NULL DEFAULT 'editor'`);
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS team_invites (
+      code TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member')),
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      expires_at TEXT,
+      max_uses INTEGER,
+      used_count INTEGER NOT NULL DEFAULT 0,
+      revoked INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_team_invites_team ON team_invites(team_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS team_join_requests (
+      id TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      message TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+      created_at TEXT NOT NULL,
+      decided_at TEXT,
+      decided_by TEXT REFERENCES users(id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_team_join_requests_team ON team_join_requests(team_id, status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_team_join_requests_user ON team_join_requests(user_id, created_at DESC);
+  `);
 }
 
 function ensureTeamAccessTables() {
@@ -597,6 +647,11 @@ export function resetDatabase() {
     'user_posts',
     'platform_admins',
     'platform_settings',
+    'team_join_requests',
+    'team_invites',
+    'team_members',
+    'document_templates',
+    'space_allowed_teams',
     'teams',
     'users',
   ];

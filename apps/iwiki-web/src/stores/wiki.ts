@@ -63,6 +63,8 @@ export interface WikiSpace {
   /** 当前用户可见文档数（空间列表接口返回，避免前端拉整树统计） */
   pageCount?: number;
   parentId?: string | null;
+  /** 团队成员（role=member）在该空间的写权限；缺省 editor */
+  memberAccess?: 'viewer' | 'editor';
   /** @deprecated 内部字段 */
   teamId?: string;
 }
