@@ -17,10 +17,23 @@ const {
   canView,
   resolving,
   notFound,
+  loadError,
   staleUpdate,
   reloadForUpdate,
+  retryLoad,
   goSpaces,
 } = usePageReader();
+
+const retrying = ref(false);
+async function onRetryLoad() {
+  if (retrying.value) return;
+  retrying.value = true;
+  try {
+    await retryLoad();
+  } finally {
+    retrying.value = false;
+  }
+}
 
 const router = useRouter();
 const staleDismissed = ref(false);
@@ -271,6 +284,20 @@ function formatReadTime(readAt: string): string {
       <SlButton @click="goSpaces">返回文档首页</SlButton>
     </ResourceNotFound>
   </div>
+  <!-- 加载失败优先于 page 分支：侧栏目录树会把文档骨架写进 store（有标题、无正文），
+       若先命中 page 分支，正文会静默渲染成空白，且用户看不到任何错误与重试入口。 -->
+  <div v-else-if="loadError" class="doc-page__empty">
+    <ResourceNotFound
+      title="文档加载失败"
+      :description="loadError"
+      :code="null"
+    >
+      <SlButton :disabled="retrying" @click="onRetryLoad">
+        {{ retrying ? '重试中…' : '重试' }}
+      </SlButton>
+      <SlButton variant="secondary" @click="goSpaces">返回文档首页</SlButton>
+    </ResourceNotFound>
+  </div>
   <div v-else-if="page" class="doc-page">
     <div class="doc-page__scroll">
       <PermissionGate v-if="!canView" :page="page" />
@@ -350,6 +377,19 @@ function formatReadTime(readAt: string): string {
           </button>
         </section>
       </article>
+      <!-- 页面已取回但空间信息缺失（极端竞态兜底）：给出可重试提示，避免整屏空白 -->
+      <div v-else class="doc-page__empty">
+        <ResourceNotFound
+          title="未能打开文档"
+          description="文档信息不完整，可能是网络波动导致。请重试；若反复失败，请返回文档首页。"
+          :code="null"
+        >
+          <SlButton :disabled="retrying" @click="onRetryLoad">
+            {{ retrying ? '重试中…' : '重试' }}
+          </SlButton>
+          <SlButton variant="secondary" @click="goSpaces">返回文档首页</SlButton>
+        </ResourceNotFound>
+      </div>
     </div>
 
     <SlModal v-model="editorsModalOpen" title="文档编辑人" width="420px">
@@ -403,10 +443,12 @@ function formatReadTime(readAt: string): string {
 .doc-page {
   position: relative;
   min-height: calc(100vh - var(--iwiki-header-h));
+  min-height: calc(100dvh - var(--iwiki-header-h));
   background: var(--iwiki-card);
 }
 .doc-page__scroll {
   min-height: calc(100vh - var(--iwiki-header-h));
+  min-height: calc(100dvh - var(--iwiki-header-h));
   padding: 2rem 2rem 6rem;
   display: flex;
   justify-content: center;
@@ -709,13 +751,19 @@ function formatReadTime(readAt: string): string {
   color: var(--iwiki-muted-fg);
 }
 @media (max-width: 900px) {
-  .doc-page__scroll { padding: 1.75rem 1.25rem 5rem; }
+  .doc-page__scroll { padding: 1.5rem 1.125rem 5rem; }
   .doc-article__title { font-size: 1.5rem; }
   .doc-article { min-width: 0; }
-  .doc-article__body { overflow-x: auto; }
+  /* 不要把整篇正文变成横向滚动容器：否则手机上一横向滑动，
+     整篇文档跟着位移（表格/代码块已在各自容器内横滚）。
+     之前这里是 overflow-x: auto，是"滑动不了/滑错方向"的直接原因。 */
+  .doc-article__body { overflow-x: visible; }
 }
 @media (max-width: 640px) {
-  .doc-page__scroll { padding: 1.25rem 1rem 4rem; }
+  .doc-page__scroll { padding: 1.25rem 0.875rem 4rem; }
   .doc-article__title { font-size: 1.375rem; }
+  .doc-article__header { margin-bottom: 1.25rem; padding-bottom: 1rem; }
+  /* 元信息在窄屏过长时换行更自然 */
+  .doc-article__meta { gap: 0.375rem 0.5rem; }
 }
 </style>

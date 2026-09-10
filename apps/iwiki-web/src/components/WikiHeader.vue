@@ -137,6 +137,56 @@ function goProfile() {
   router.push({ name: 'profile' });
 }
 
+/**
+ * 移动端返回目标（对齐飞书文档：编辑页返回阅读页，文档返回父文档/空间）。
+ * 面包屑在窄屏被隐藏，若没有返回键，手机上将无法回到上一级。
+ */
+const backTarget = computed(() => {
+  const name = String(route.name);
+  const p = page.value;
+  // 编辑/冲突页 → 回到该文档的阅读页
+  if (p && (name === 'page-edit' || name === 'page-conflict')) {
+    return { name: 'page', params: { spaceId: p.spaceId, pageId: p.id } };
+  }
+  // 文档 → 父文档，否则所在空间
+  if (p) {
+    if (p.parentId) {
+      const parent = wiki.getPage(p.parentId);
+      if (parent) return { name: 'page', params: { spaceId: parent.spaceId, pageId: parent.id } };
+    }
+    return { name: 'space', params: { spaceId: p.spaceId } };
+  }
+  const s = space.value;
+  // 空间页 → 父空间，顶级空间则回空间列表（不能指向自身，否则点击无反应）
+  if (s && (name === 'space' || name === 'space-catalog')) {
+    const parent = s.parentId ? wiki.getSpace(s.parentId) : undefined;
+    return parent
+      ? { name: 'space', params: { spaceId: parent.id } }
+      : { name: 'spaces' };
+  }
+  if (s) return { name: 'space', params: { spaceId: s.id } };
+  return { name: 'spaces' };
+});
+
+/** 移动端顶栏需要返回键的场景：文档/编辑/冲突/空间目录 */
+const showBack = computed(() =>
+  ['page', 'page-edit', 'page-conflict', 'space', 'space-catalog'].includes(String(route.name))
+);
+
+function goBack() {
+  router.push(backTarget.value);
+}
+
+/** 移动端把面包屑替换为当前文档标题，避免窄屏没有任何位置信息 */
+const mobileTitle = computed(() => {
+  const name = String(route.name);
+  if (name === 'page-edit') return page.value ? `编辑：${page.value.title}` : '编辑文档';
+  if (name === 'page-conflict') return '解决编辑冲突';
+  if (page.value) return page.value.title;
+  if (space.value) return space.value.name;
+  return plainTitle.value;
+});
+
 function logout() {
   userMenuOpen.value = false;
   auth.logout();
@@ -158,6 +208,22 @@ function logout() {
           <path d="M4 6h16M4 12h16M4 18h16" />
         </svg>
       </button>
+
+      <!-- 移动端返回键：窄屏隐藏了面包屑，必须给出回到上一级的入口 -->
+      <button
+        v-if="showBack"
+        type="button"
+        class="wiki-header__icon-btn wiki-header__back"
+        aria-label="返回上一级"
+        @click="goBack"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+      </button>
+
+      <!-- 移动端标题：替代桌面端面包屑 -->
+      <h1 v-if="showBack" class="wiki-header__mobile-title" :title="mobileTitle">{{ mobileTitle }}</h1>
 
       <!-- 面包屑：空间段用书本图标、文档段用文档图标，避免同名空间/文档混淆 -->
       <nav v-if="showCrumbs" class="wiki-header__crumbs" aria-label="位置">
@@ -249,7 +315,7 @@ function logout() {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
           </svg>
-          编辑
+          <span class="wiki-header__btn-label">编辑</span>
         </button>
         <EditRequestButton v-else-if="page" :page="page" />
 
@@ -428,6 +494,24 @@ function logout() {
 }
 .wiki-header__icon-btn:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
 .wiki-header__sidebar-btn { display: none; }
+/* 返回键与移动端标题：仅窄屏出现 */
+.wiki-header__back { display: none; }
+.wiki-header__mobile-title {
+  display: none;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--iwiki-font-display);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  font-style: italic;
+  font-synthesis: style;
+  letter-spacing: -0.015em;
+  color: var(--iwiki-fg);
+}
 
 .wiki-header__actions {
   display: flex;
@@ -609,6 +693,15 @@ function logout() {
 @media (max-width: 900px) {
   .wiki-header__sidebar-btn { display: flex; }
   .wiki-header__crumbs { display: none; }
+
+  /* 窄屏：面包屑让位给「返回 + 标题」，保证任何页面都有位置信息 */
+  .wiki-header__back { display: flex; }
+  .wiki-header__mobile-title { display: block; }
+  .wiki-header__inner { gap: 0.375rem; }
+
+  /* 顶栏按钮太多会挤掉标题：编辑按钮收成图标 */
+  .wiki-header__btn-label { display: none; }
+  .wiki-header__edit { padding: 0 0.5rem; }
 }
 @media (max-width: 768px) {
   .wiki-header__search { display: none; }

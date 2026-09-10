@@ -51,6 +51,8 @@
   --iwiki-prose-width: 60rem;
   --iwiki-sidebar-w: 16rem;
   --iwiki-content-max: 60rem;
+  /* 移动端底部标签栏占位高度（无标签栏时为 0，由 .iwiki-app--tabbar 覆盖） */
+  --iwiki-tabbar-h: 0px;
   /* 列表型页面（首页 / 管理后台）：铺满可用宽度，避免两侧大片留白 */
   --iwiki-content-wide: 84rem;
 
@@ -177,6 +179,14 @@ html, body {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* 移动端底部标签栏可见时，给浮层/正文让出高度。
+ * 自定义属性会被子树继承，因此 AiChatPanel 等子组件也能读到。 */
+@media (max-width: 900px) {
+  .iwiki-app--tabbar {
+    --iwiki-tabbar-h: calc(3rem + env(safe-area-inset-bottom, 0px));
   }
 }
 

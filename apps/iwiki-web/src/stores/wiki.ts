@@ -250,6 +250,9 @@ export const useWikiStore = defineStore('wiki', () => {
   async function bootstrap() {
     if (!getToken()) {
       initialized.value = false;
+      // 不要静默返回：否则 App 会落到 RouterView 分支，渲染出一个
+      // “没有知识库、用户名为空” 的残缺界面，用户不知道发生了什么。
+      error.value = '登录状态已失效，请重新登录后重试';
       return;
     }
     // 并发调用（App 启动 + 页面 onMounted）复用同一个请求，避免重复拉取
@@ -294,7 +297,11 @@ export const useWikiStore = defineStore('wiki', () => {
       await recentReadStore.refreshRecentRead();
       await accessRequestStore.loadMyAccessRequests();
     } catch (e) {
-      error.value = e instanceof Error ? e.message : '加载失败';
+      const raw = e instanceof Error ? e.message : '加载失败';
+      // 技术措辞（如「无法连接后端 API」）对用户无意义，统一换成可读文案
+      error.value = /无法连接后端|Failed to fetch|NetworkError|network|timeout|超时/i.test(raw)
+        ? '网络连接失败，请检查网络后重试'
+        : raw;
       throw e;
     } finally {
       loading.value = false;
@@ -465,7 +472,16 @@ export const useWikiStore = defineStore('wiki', () => {
     try {
       const { viewCount } = await api.recordView(pageId);
       page.viewCount = viewCount;
-      await recentReadStore.refreshRecentRead();
+      // 本地前插更新时间即可；原先这里整表重拉 /pages/recent（~200KB/次），
+      // 而阅读页每次打开都会走到这里，手机端代价很高。
+      const space = getSpace(page.spaceId);
+      if (space) {
+        recentReadStore.markRead({
+          record: { pageId: page.id, spaceId: page.spaceId, readAt: new Date().toISOString() },
+          page,
+          space,
+        });
+      }
     } catch {
       /* ignore */
     }
@@ -719,7 +735,12 @@ export const useWikiStore = defineStore('wiki', () => {
     } catch (e) {
       const { ApiError } = await import('@/services/api');
       if (e instanceof ApiError && e.status === 404) return null;
-      return existing ?? null;
+      // 非 404（网络中断、超时、5xx）不能伪装成「页面不存在」：
+      // 手机端在 WiFi/4G 之间切换时请求极易失败，一旦被当成 404，
+      // 真实存在的文档就会永久显示「页面不存在」且没有任何重试入口。
+      // 有本地缓存正文则先用缓存兜底，否则向上抛出，由调用方渲染「加载失败 + 重试」。
+      if (existing?.content) return existing;
+      throw e;
     }
   }
 

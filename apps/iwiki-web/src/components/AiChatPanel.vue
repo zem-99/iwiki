@@ -2180,11 +2180,27 @@ onUnmounted(() => {
   }
   .ai-float-trigger {
     right: 1rem;
-    bottom: 1rem;
+    /* 底部标签栏可见时上移，避免被遮住 */
+    bottom: calc(var(--iwiki-tabbar-h, 0px) + 1rem);
     padding: 0.75rem 1rem 0.75rem 0.875rem;
   }
   .ai-panel__mount-value {
     max-width: 9rem;
+  }
+}
+
+/* 手机/窄屏：浮层铺满宽度并整体上移到标签栏之上 */
+@media (max-width: 900px) {
+  .ai-panel--float {
+    left: 0.75rem;
+    right: 0.75rem;
+    width: auto;
+    max-width: none;
+    bottom: calc(var(--iwiki-tabbar-h, 0px) + 0.75rem);
+    max-height: calc(100dvh - var(--iwiki-tabbar-h, 0px) - 2rem);
+  }
+  .ai-panel--float.ai-panel--chatting {
+    height: calc(100dvh - var(--iwiki-tabbar-h, 0px) - 2rem);
   }
 }
 </style>

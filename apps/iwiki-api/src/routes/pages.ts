@@ -327,6 +327,11 @@ router.get('/recent', authMiddleware, (req, res) => {
         | undefined;
       if (!row) return null;
       const page = mapPage(row);
+      // 「最近阅读」列表只用于展示标题/时间/摘要（摘要取前 ~96 个纯文本字符），
+      // 返回整篇正文会让这个接口撑到 200KB 量级，手机端每次进站都要白拉一遍。
+      if (page.content && page.content.length > 800) {
+        page.content = page.content.slice(0, 800);
+      }
       const spaceRow = getSpaceRow(page.spaceId);
       if (!spaceRow) return null;
       const space = mapSpace(spaceRow);
