@@ -92,8 +92,13 @@ export function usePageReader() {
   async function checkVersion() {
     const id = pageId.value;
     if (!id || resolving.value || notFound.value) return;
-    const result = await wiki.checkPageVersion(id);
-    if (result.stale) staleUpdate.value = true;
+    // 版本探测是后台轮询：失败（网络抖动）不应冒泡成未处理的 Promise 异常
+    try {
+      const result = await wiki.checkPageVersion(id);
+      if (result.stale) staleUpdate.value = true;
+    } catch {
+      /* 忽略：下一轮轮询会重试 */
+    }
   }
 
   watch(

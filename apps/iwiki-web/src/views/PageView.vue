@@ -284,6 +284,20 @@ function formatReadTime(readAt: string): string {
       <SlButton @click="goSpaces">返回文档首页</SlButton>
     </ResourceNotFound>
   </div>
+  <!-- 加载失败优先于 page 分支：侧栏目录树会把文档骨架写进 store（有标题、无正文），
+       若先命中 page 分支，正文会静默渲染成空白，且用户看不到任何错误与重试入口。 -->
+  <div v-else-if="loadError" class="doc-page__empty">
+    <ResourceNotFound
+      title="文档加载失败"
+      :description="loadError"
+      :code="null"
+    >
+      <SlButton :disabled="retrying" @click="onRetryLoad">
+        {{ retrying ? '重试中…' : '重试' }}
+      </SlButton>
+      <SlButton variant="secondary" @click="goSpaces">返回文档首页</SlButton>
+    </ResourceNotFound>
+  </div>
   <div v-else-if="page" class="doc-page">
     <div class="doc-page__scroll">
       <PermissionGate v-if="!canView" :page="page" />
@@ -414,18 +428,6 @@ function formatReadTime(readAt: string): string {
         </ul>
       </div>
     </SlModal>
-  </div>
-  <div v-else-if="loadError" class="doc-page__empty">
-    <ResourceNotFound
-      title="文档加载失败"
-      :description="loadError"
-      :code="null"
-    >
-      <SlButton :disabled="retrying" @click="onRetryLoad">
-        {{ retrying ? '重试中…' : '重试' }}
-      </SlButton>
-      <SlButton variant="secondary" @click="goSpaces">返回文档首页</SlButton>
-    </ResourceNotFound>
   </div>
   <div v-else-if="resolving" class="doc-page__empty">
     <p class="doc-page__loading">正在加载文档…</p>
