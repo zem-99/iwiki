@@ -294,7 +294,11 @@ export const useWikiStore = defineStore('wiki', () => {
       await recentReadStore.refreshRecentRead();
       await accessRequestStore.loadMyAccessRequests();
     } catch (e) {
-      error.value = e instanceof Error ? e.message : '加载失败';
+      const raw = e instanceof Error ? e.message : '加载失败';
+      // 技术措辞（如「无法连接后端 API」）对用户无意义，统一换成可读文案
+      error.value = /无法连接后端|Failed to fetch|NetworkError|network|timeout|超时/i.test(raw)
+        ? '网络连接失败，请检查网络后重试'
+        : raw;
       throw e;
     } finally {
       loading.value = false;
