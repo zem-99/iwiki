@@ -14,8 +14,8 @@ import {
 const props = defineProps<{
   modelValue?: string;
   placeholder?: string;
-  uploadImage?: (file: File) => Promise<{ url: string; alt?: string }>;
-  uploadFile?: (file: File) => Promise<{ url: string; filename: string; name: string; type: string }>;
+  uploadImage?: (file: File, onProgress?: (percent: number) => void) => Promise<{ url: string; alt?: string }>;
+  uploadFile?: (file: File, onProgress?: (percent: number) => void) => Promise<{ url: string; filename: string; name: string; type: string }>;
 }>();
 
 const emit = defineEmits<{
@@ -25,6 +25,9 @@ const emit = defineEmits<{
 const editorEl = ref<HTMLElement | null>(null);
 const uploading = ref(false);
 const uploadError = ref('');
+const uploadPercent = ref(0);
+/** 最近一次失败的上传任务，供「重试」按钮使用 */
+let failedUploadTask: { file: File; kind: 'image' | 'file' } | null = null;
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const fullscreen = ref(false);
 
@@ -385,44 +388,76 @@ async function handleFiles(files: FileList | File[]) {
     uploadError.value = '当前未配置上传功能';
     return;
   }
-  
   const imgs = Array.from(files).filter((f) => f.type.startsWith('image/'));
   const otherFiles = Array.from(files).filter((f) => !f.type.startsWith('image/'));
-  
-  // 处理图片上传
-  if (imgs.length && props.uploadImage) {
-    uploading.value = true;
-    uploadError.value = '';
-    try {
-      for (const file of imgs) {
-        const res = await props.uploadImage(file);
-        insertImageHtml(res.url, res.alt || file.name);
-      }
-    } catch (e) {
-      uploadError.value = e instanceof Error ? e.message : '图片上传失败';
-    } finally {
-      uploading.value = false;
+  uploadError.value = '';
+  uploadPercent.value = 0;
+  failedUploadTask = null;
+  uploading.value = true;
+  try {
+    // 每张图/每个文件独立处理失败：单个失败不中断后续文件
+    for (const file of imgs) {
+      await uploadOne(file, 'image');
+    }
+    for (const file of otherFiles) {
+      await uploadOne(file, 'file');
+    }
+  } finally {
+    uploading.value = false;
+  }
+}
+
+/** 上传单个文件：带进度回调；失败记录到 failedUploadTask 供重试 */
+async function uploadOne(file: File, kind: 'image' | 'file') {
+  uploadPercent.value = 0;
+  try {
+    if (kind === 'image') {
+      if (!props.uploadImage) return;
+      const res = await props.uploadImage(file, (p) => {
+        uploadPercent.value = p;
+      });
+      uploadPercent.value = 100;
+      insertImageHtml(res.url, res.alt || file.name);
+    } else {
+      if (!props.uploadFile) return;
+      const res = await props.uploadFile(file, (p) => {
+        uploadPercent.value = p;
+      });
+      uploadPercent.value = 100;
+      // 插入文件链接
+      const html = `<p><a href="${escapeAttr(res.url)}" download="${escapeAttr(res.filename)}">${escapeAttr(res.name)}</a> (${res.type})</p><p><br></p>`;
+      insertHtmlAtCaret(html);
+      emitFromDom();
+    }
+  } catch (e) {
+    // 只保留首个失败：多文件中后续文件的成败不应覆盖最早的错误提示与重试入口
+    if (!failedUploadTask) {
+      failedUploadTask = { file, kind };
+      uploadError.value = e instanceof Error ? e.message : kind === 'image' ? '图片上传失败' : '文件上传失败';
     }
   }
-  
-  // 处理文件上传
-  if (otherFiles.length && props.uploadFile) {
-    uploading.value = true;
-    uploadError.value = '';
-    try {
-      for (const file of otherFiles) {
-        const res = await props.uploadFile(file);
-        // 插入文件链接
-        const html = `<p><a href="${escapeAttr(res.url)}" download="${escapeAttr(res.filename)}">${escapeAttr(res.name)}</a> (${res.type})</p><p><br></p>`;
-        insertHtmlAtCaret(html);
-        emitFromDom();
-      }
-    } catch (e) {
-      uploadError.value = e instanceof Error ? e.message : '文件上传失败';
-    } finally {
-      uploading.value = false;
-    }
+}
+
+/** 重试最近一次失败的上传 */
+async function retryFailedUpload() {
+  const task = failedUploadTask;
+  if (!task) return;
+  failedUploadTask = null;
+  uploadError.value = '';
+  uploading.value = true;
+  try {
+    await uploadOne(task.file, task.kind);
+  } finally {
+    uploading.value = false;
   }
+}
+
+/** 拖拽文件到编辑器区域上传 */
+function onDrop(e: DragEvent) {
+  const files = e.dataTransfer?.files;
+  if (!files?.length) return;
+  if (!props.uploadImage && !props.uploadFile) return;
+  void handleFiles(files);
 }
 
 function openPicker() {
@@ -810,7 +845,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
 </script>
 
 <template>
-  <div class="sl-live" :class="{ 'sl-live--fullscreen': fullscreen }">
+  <div class="sl-live" :class="{ 'sl-live--fullscreen': fullscreen }" @dragover.prevent @drop.prevent="onDrop">
     <div class="sl-live__chrome" @mousedown="keepFocus">
       <div class="sl-live__bar" role="toolbar" aria-label="格式工具">
         <button type="button" class="sl-live__tool" title="H1 · Ctrl+Alt+1" @click="formatHeading(1)">
@@ -893,7 +928,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
           </svg>
         </button>
       </div>
-      <p v-if="uploadError" class="sl-live__error">{{ uploadError }}</p>
+      <p v-if="uploading" class="sl-live__uploading" role="progressbar" aria-live="polite" :aria-valuenow="uploadPercent" aria-valuemin="0" aria-valuemax="100">
+        <span class="sl-live__upload-bar"><i :style="{ width: uploadPercent + '%' }"></i></span>
+        <span class="sl-live__upload-pct">{{ uploadPercent }}%</span>
+      </p>
+      <p v-if="uploadError" class="sl-live__error">
+        {{ uploadError }}
+        <button v-if="failedUploadTask" type="button" class="sl-live__retry" @click="retryFailedUpload">重试</button>
+      </p>
     </div>
 
     <input
@@ -984,6 +1026,48 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown));
   padding: 0.35rem 1.5rem 0.55rem;
   font-size: 0.75rem;
   color: #b91c1c;
+}
+
+.sl-live__uploading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.3rem 1.5rem 0.4rem;
+  font-size: 0.75rem;
+  color: #475569;
+}
+.sl-live__upload-bar {
+  flex: 1;
+  height: 0.3rem;
+  max-width: 12rem;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+.sl-live__upload-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #3b82f6;
+  transition: width 0.15s ease;
+}
+.sl-live__upload-pct {
+  min-width: 2.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.sl-live__retry {
+  margin-left: 0.5rem;
+  border: 1px solid #fca5a5;
+  background: #fff;
+  color: #b91c1c;
+  font-size: 0.72rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.35rem;
+  cursor: pointer;
+}
+.sl-live__retry:hover {
+  background: #fef2f2;
 }
 
 .sl-live__file {

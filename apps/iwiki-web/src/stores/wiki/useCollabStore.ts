@@ -32,6 +32,10 @@ export const useCollabStore = defineStore('collab', () => {
     return draft;
   }
 
+  async function deleteDraft(pageId: string) {
+    return api.deleteDraft(pageId);
+  }
+
   async function publishPage(
     pageId: string,
     title: string,
@@ -107,6 +111,7 @@ export const useCollabStore = defineStore('collab', () => {
     getWikiConflictDraft,
     saveDraft,
     loadDraft,
+    deleteDraft,
     publishPage,
     saveWikiPageCollab,
     resolveWikiConflict,
