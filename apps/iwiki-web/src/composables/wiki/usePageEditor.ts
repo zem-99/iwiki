@@ -34,6 +34,8 @@ export function usePageEditor() {
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
   let editorReady = false;
+  /** 草稿写入代际：发布成功或重新加载时递增，使在途的自动暂存写草稿作废，防止过期草稿复活 */
+  let draftEpoch = 0;
   /** 正文/元数据加载完成后才为 true —— 编辑区据此延迟挂载，避免先以默认模式渲染再切换造成正文丢失 */
   const ready = ref(false);
 
@@ -66,6 +68,8 @@ export function usePageEditor() {
   async function loadEditor() {
     editorReady = false;
     ready.value = false;
+    // 重新加载即进入新的草稿代际：让上一页在途的自动暂存写草稿作废
+    draftEpoch++;
     if (!pageId.value) return;
     if (!wiki.getPage(pageId.value)) {
       await wiki.ensurePage(pageId.value);
@@ -176,12 +180,19 @@ export function usePageEditor() {
     baseRevNo.value = result.newRevNo;
     hasDraft.value = false;
     draftSavedAt.value = new Date().toISOString();
+    // 发布成功：进入新代际并清除待触发的自动暂存，防止发布后旧快照草稿复活
+    draftEpoch++;
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
     return 'ok';
   }
 
   async function persistDraft() {
     // 正文为空时不落草稿：空草稿没有任何恢复价值，却会在下次打开时覆盖正式正文。
     if (!content.value.trim()) return { updatedAt: draftSavedAt.value ?? new Date().toISOString() };
+    const myEpoch = draftEpoch;
     const { updatedAt } = await wiki.saveDraft(
       pageId.value,
       title.value,
@@ -189,6 +200,12 @@ export function usePageEditor() {
       visibility.value,
       parseAllowedIds()
     );
+    // 发布/重新加载已发生：本次在途写入作废。请求可能已落库，主动清理后端过期草稿，
+    // 避免下次打开时 loadDraft 用旧草稿覆盖新正文。清理失败不阻塞（幂等、可容忍）。
+    if (myEpoch !== draftEpoch) {
+      void wiki.deleteDraft(pageId.value).catch(() => {});
+      return { updatedAt: draftSavedAt.value ?? new Date().toISOString() };
+    }
     draftSavedAt.value = updatedAt;
     hasDraft.value = true;
     return { updatedAt };

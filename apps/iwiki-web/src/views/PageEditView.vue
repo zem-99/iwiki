@@ -157,12 +157,12 @@ watch(
   { immediate: true }
 );
 
-async function uploadImage(file: File) {
-  return api.uploadImage(file);
+async function uploadImage(file: File, onProgress?: (percent: number) => void) {
+  return api.uploadImage(file, onProgress);
 }
 
-async function uploadFile(file: File) {
-  return api.uploadFile(file);
+async function uploadFile(file: File, onProgress?: (percent: number) => void) {
+  return api.uploadFile(file, onProgress);
 }
 </script>
 
