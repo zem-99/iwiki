@@ -68,6 +68,7 @@ export function getSpaceRow(id: string) {
         owner_id?: string | null;
         is_personal?: number | null;
         parent_id?: string | null;
+        is_root?: number | null;
       }
     | undefined;
 }
@@ -93,6 +94,9 @@ export function mapSpace(row: NonNullable<ReturnType<typeof getSpaceRow>>): Spac
     ownerId: row.owner_id ?? ownerFromId ?? undefined,
     isPersonal,
     parentId: row.parent_id ?? null,
+    // 严格读列：is_root 由迁移回填 + 管理员/创建者手动配置决定，不做运行时兜底，
+    // 否则「从知识库列表移除根标记」会被这里的兜底覆盖掉。
+    isRoot: Boolean(row.is_root),
   };
 }
 
@@ -107,6 +111,7 @@ export function mapPage(row: {
   view_count: number;
   updated_at: string;
   editor_mode?: string | null;
+  published?: number | null;
 }): Page {
   const editor = getUserById(row.editor_id);
   const editorUserIds = getPageEditorIds(row.id);
@@ -126,6 +131,7 @@ export function mapPage(row: {
     editorUserIds,
     editors: getPageEditorsForDisplay(row.editor_id, row.id),
     editorMode,
+    published: row.published === undefined || row.published === null ? true : Boolean(row.published),
   };
 }
 
@@ -140,6 +146,7 @@ export function mapPageTreeMeta(
     visibility: Visibility;
     updated_at: string;
     editor_mode?: string | null;
+    published?: number | null;
   },
   allowedUserIds: string[]
 ): Page {
@@ -158,6 +165,8 @@ export function mapPageTreeMeta(
     editors: [],
     viewCount: 0,
     editorMode: row.editor_mode === 'markdown' ? 'markdown' : 'rich',
+    published:
+      row.published === undefined || row.published === null ? true : Boolean(row.published),
   };
 }
 
@@ -261,6 +270,12 @@ export function canViewPage(
   grantedIds: string[],
   _userRole?: string
 ): boolean {
+  // 未发布草稿：仅创建者 / 协同编辑者可见（平台管理员也看不到别人的草稿，除非被加为编辑者）
+  if (page.published === false) {
+    const isDraftOwner =
+      page.editorId === userId || Boolean(page.editorUserIds?.includes(userId));
+    if (!isDraftOwner) return false;
+  }
   // 文档级授权：访问申请审批通过后写入 access_grants，
   // 被授权用户可越过空间/页面可见性限制查看该文档（不含编辑权）
   const granted = grantedIds.includes(page.id);
@@ -268,6 +283,7 @@ export function canViewPage(
   if (!granted && !canViewSpace(space, userId)) return false;
   if (isPlatformAdmin(userId)) return true;
   if (page.editorId === userId) return true;
+  if (page.editorUserIds?.includes(userId)) return true;
   if (granted) return true;
   if (page.visibility === 'public') return true;
   if (page.visibility === 'private') return page.allowedUserIds.includes(userId);

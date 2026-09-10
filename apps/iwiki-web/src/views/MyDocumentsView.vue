@@ -61,14 +61,11 @@ onMounted(async () => {
     <div class="my-docs__inner">
       <header class="my-docs__head">
         <div>
-          <p class="my-docs__eyebrow">个人空间</p>
-          <h1 class="my-docs__title">我的文档</h1>
+          <p class="iwiki-eyebrow">个人空间</p>
+          <h1 class="iwiki-page-title">我的文档</h1>
           <p class="my-docs__subtitle">这里只显示你的私人文档，不会混入团队空间内容。</p>
         </div>
         <div class="my-docs__actions">
-          <SlButton variant="secondary" size="sm" :disabled="starting" @click="createDocument('markdown')">
-            新建 Markdown
-          </SlButton>
           <SlButton size="sm" :disabled="starting" @click="createDocument('rich')">
             + 新建文档
           </SlButton>
@@ -147,13 +144,13 @@ onMounted(async () => {
 .my-docs {
   flex: 1;
   min-height: calc(100vh - var(--iwiki-header-h));
-  border-left: 1px solid var(--iwiki-border-subtle);
-  background: var(--iwiki-bg);
+  background: var(--iwiki-card);
 }
 .my-docs__inner {
-  max-width: 68rem;
+  width: 100%;
+  max-width: var(--iwiki-content-wide);
   margin: 0 auto;
-  padding: 1.5rem;
+  padding: 1.5rem 1.75rem 2.5rem;
 }
 .my-docs__head {
   display: flex;
@@ -161,17 +158,6 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 1rem;
   margin-bottom: 1.5rem;
-}
-.my-docs__eyebrow {
-  margin: 0 0 0.25rem;
-  font-size: 0.7rem;
-  color: var(--iwiki-muted-fg);
-  letter-spacing: 0.06em;
-}
-.my-docs__title {
-  margin: 0;
-  font-size: 1.65rem;
-  color: var(--iwiki-fg);
 }
 .my-docs__subtitle {
   margin: 0.45rem 0 0;

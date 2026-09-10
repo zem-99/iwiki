@@ -24,6 +24,12 @@ export function useWikiTreeContextMenu() {
   const renameSpaceId = ref('');
   const renameSpaceName = ref('');
 
+  /** 迁移至空间 */
+  const showMoveSpace = ref(false);
+  const moveSpaceId = ref('');
+  const moveSpaceName = ref('');
+  const moveTargetSpaceId = ref('');
+
   const showRenamePage = ref(false);
   const renamePageId = ref('');
   const renamePageTitle = ref('');
@@ -35,6 +41,11 @@ export function useWikiTreeContextMenu() {
   const publishVisibility = ref<PageVisibility>('public');
 
   const sharedSpaces = computed(() => wiki.getSharedSpaces());
+
+  /** 「迁移至空间」的目标候选：我能管理的空间（排除自己） */
+  const movableSpaces = computed(() =>
+    wiki.getSharedSpaces().filter((s) => wiki.canManageSpace(s))
+  );
 
   const createSpaceParentLabel = computed(() => {
     if (createSpaceAsRoot.value) return '';
@@ -48,6 +59,8 @@ export function useWikiTreeContextMenu() {
     if (t.kind === 'root') {
       if (wiki.isPlatformAdmin) {
         items.push({ id: 'create-root-space', label: '新建共享空间' });
+      } else {
+        items.push({ id: 'create-root-space', label: '新建我的知识库' });
       }
       return items;
     }
@@ -67,10 +80,22 @@ export function useWikiTreeContextMenu() {
 
       if (wiki.canManageSpace(space)) {
         items.push({ id: 'rename-space', label: '重命名' });
+        // 臃肿根空间的拆分动作只给管理员：整棵子空间树随迁，成为独立知识库
+        if (wiki.isPlatformAdmin && space.parentId) {
+          items.push({ id: 'make-root-space', label: '迁移成根空间' });
+        }
+        items.push({ id: 'move-space', label: '迁移至空间…' });
+        // 管理员/创建者可手动配置是否作为根空间展示（仅顶级空间可配）
+        if (!space.parentId) {
+          items.push({
+            id: 'toggle-root-flag',
+            label: space.isRoot === false ? '设为根空间' : '从知识库列表移除根标记',
+          });
+        }
       }
 
       if (wiki.canDeleteSpace(space)) {
-        items.push({ id: 'delete-space', label: '删除空间', danger: true });
+        items.push({ id: 'delete-space', label: '删除空间（含全部内容）', danger: true });
       }
       return items;
     }
@@ -163,6 +188,43 @@ export function useWikiTreeContextMenu() {
       return;
     }
 
+    if (id === 'make-root-space' && t?.spaceId) {
+      const space = wiki.getSpace(t.spaceId);
+      if (!wiki.isPlatformAdmin || !space || !wiki.canManageSpace(space) || !space.parentId) return;
+      closeMenu();
+      if (!confirm(`把「${space.name}」（含其子空间与文档）迁移为独立知识库？`)) return;
+      try {
+        await wiki.makeSpaceRoot(space.id);
+      } catch (e) {
+        window.alert(e instanceof Error ? e.message : '迁移失败');
+      }
+      return;
+    }
+
+    if (id === 'move-space' && t?.spaceId) {
+      const space = wiki.getSpace(t.spaceId);
+      if (!space || !wiki.canManageSpace(space)) return;
+      moveSpaceId.value = space.id;
+      moveSpaceName.value = space.name;
+      // 默认目标：第一个可选的其他空间
+      moveTargetSpaceId.value = movableSpaces.value.find((s) => s.id !== space.id)?.id ?? '';
+      closeMenu();
+      showMoveSpace.value = true;
+      return;
+    }
+
+    if (id === 'toggle-root-flag' && t?.spaceId) {
+      const space = wiki.getSpace(t.spaceId);
+      if (!space || !wiki.canManageSpace(space) || space.parentId) return;
+      closeMenu();
+      try {
+        await wiki.updateSpace(space.id, { isRoot: space.isRoot === false });
+      } catch (e) {
+        window.alert(e instanceof Error ? e.message : '操作失败');
+      }
+      return;
+    }
+
     if (id === 'rename-page' && t?.pageId) {
       const page = wiki.getPage(t.pageId);
       if (!page || !wiki.canEditPage(page)) return;
@@ -215,7 +277,12 @@ export function useWikiTreeContextMenu() {
     if (id === 'delete-space' && t.spaceId) {
       const space = wiki.getSpace(t.spaceId);
       if (!space || !wiki.canDeleteSpace(space)) return;
-      if (!confirm(`确定删除空间「${space.name}」？需先清空其下子空间与文档。`)) return;
+      if (
+        !confirm(
+          `确定删除空间「${space.name}」？\n其下全部子空间与文档（含子文档）将一并删除，不可恢复。`
+        )
+      )
+        return;
       try {
         await wiki.deleteSpace(t.spaceId);
       } catch (e) {
@@ -223,7 +290,7 @@ export function useWikiTreeContextMenu() {
         return;
       }
       const route = router.currentRoute.value;
-      if (route.params.spaceId === t.spaceId) {
+      if (route.params.spaceId === t.spaceId || insideDeletedSpace(t.spaceId)) {
         await router.push({ name: 'spaces' });
       }
       return;
@@ -252,13 +319,23 @@ export function useWikiTreeContextMenu() {
     return route.params.spaceId === spaceId && route.params.pageId === pageId;
   }
 
+  /** 当前路由是否在被删空间的子树内（删除后需要离开该区域） */
+  function insideDeletedSpace(spaceId: string): boolean {
+    const route = router.currentRoute.value;
+    const currentSpaceId = route.params.spaceId as string | undefined;
+    if (!currentSpaceId) return false;
+    const subtree = wiki.collectDescendantSpaceIds(spaceId);
+    return subtree.includes(currentSpaceId);
+  }
+
   async function submitCreateSpace() {
     const name = newSpaceName.value.trim();
     if (!name) return;
 
     if (createSpaceAsRoot.value) {
-      if (!wiki.isPlatformAdmin) return;
-      await wiki.createSpace(name, '');
+      // 管理员建共享根空间；普通用户建私密个人知识库
+      const visibility = wiki.isPlatformAdmin ? 'public' : 'private';
+      await wiki.createSpace(name, '', null, { visibility, isRoot: true });
     } else {
       if (!createSpaceParentId.value) return;
       const parent = wiki.getSpace(createSpaceParentId.value);
@@ -282,6 +359,20 @@ export function useWikiTreeContextMenu() {
       renameSpaceName.value = '';
     } catch (e) {
       window.alert(e instanceof Error ? e.message : '重命名失败');
+    }
+  }
+
+  async function submitMoveSpace() {
+    if (!moveSpaceId.value || !moveTargetSpaceId.value) return;
+    if (moveTargetSpaceId.value === moveSpaceId.value) return;
+    try {
+      await wiki.moveSpace(moveSpaceId.value, moveTargetSpaceId.value);
+      showMoveSpace.value = false;
+      moveSpaceId.value = '';
+      moveSpaceName.value = '';
+      moveTargetSpaceId.value = '';
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '迁移失败');
     }
   }
 
@@ -332,6 +423,11 @@ export function useWikiTreeContextMenu() {
     showRenameSpace,
     renameSpaceName,
     submitRenameSpace,
+    showMoveSpace,
+    moveSpaceName,
+    moveTargetSpaceId,
+    movableSpaces,
+    submitMoveSpace,
     showRenamePage,
     renamePageTitle,
     submitRenamePage,

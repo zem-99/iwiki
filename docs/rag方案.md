@@ -1,6 +1,6 @@
 # sse-iwiki RAG 方案
 
-AI 问答使用 **检索增强生成（RAG）**：先从用户有权限的文档中召回相关片段，再交给 DeepSeek / MiMo 生成回答。
+AI 问答使用 **检索增强生成（RAG）**：先从用户有权限的文档中召回相关片段，再交给 DeepSeek 生成回答。
 
 ## 检索链路
 
@@ -50,7 +50,7 @@ AI 问答使用 **检索增强生成（RAG）**：先从用户有权限的文档
 | Embedding 模型 | `RAG_EMBEDDING_MODEL` | 同上（可改） |
 | Rerank 模型 | `RAG_RERANK_MODEL` | 同上（可改） |
 
-`.env` 中已设置 Key 时，后台不可覆盖（与 DeepSeek / MiMo 一致）。
+密钥统一在「平台管理 → RAG 配置」保存，密文入库（与 DeepSeek 一致）。
 
 ## 索引
 

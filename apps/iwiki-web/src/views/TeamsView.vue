@@ -134,7 +134,7 @@ onMounted(() => loadTeams());
 </script>
 
 <template>
-  <div class="iwiki-container teams-page iwiki-animate-in">
+  <div class="iwiki-container iwiki-container--wide teams-page iwiki-animate-in">
     <header class="teams-head">
       <div><h1>团队与用户组</h1><p>按班级、社团或项目组管理成员和知识空间。</p></div>
     </header>

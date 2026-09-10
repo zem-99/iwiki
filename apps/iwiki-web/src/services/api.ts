@@ -204,6 +204,7 @@ export const api = {
     return request<{
       space: import('@/stores/wiki').WikiSpace | null;
       ancestors: { id: string; title: string; spaceId: string }[];
+      spaceAncestors?: import('@/stores/wiki').WikiSpace[];
     }>(`/pages/${encodeURIComponent(pageId)}/path`);
   },
 
@@ -343,6 +344,7 @@ export const api = {
     allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     teamId?: string;
     parentId?: string | null;
+    isRoot?: boolean;
   }) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>('/spaces', {
       method: 'POST',
@@ -381,7 +383,7 @@ export const api = {
 
   updateSpace(
     spaceId: string,
-    data: { name?: string; description?: string; visibility?: string; allowedUserIds?: string[]; allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[] }
+    data: { name?: string; description?: string; visibility?: string; allowedUserIds?: string[]; allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[]; isRoot?: boolean }
   ) {
     return request<{ space: import('@/stores/wiki').WikiSpace }>(
       `/spaces/${encodeURIComponent(spaceId)}`,
@@ -393,9 +395,25 @@ export const api = {
   },
 
   deleteSpace(spaceId: string) {
-    return request<{ ok: boolean }>(`/spaces/${encodeURIComponent(spaceId)}`, {
+    return request<{ ok: boolean; deletedSpaces?: number; deletedPages?: number }>(`/spaces/${encodeURIComponent(spaceId)}`, {
       method: 'DELETE',
     });
+  },
+
+  /** 迁移成根空间：空间脱离父级，成为独立根知识库（子树随迁） */
+  makeSpaceRoot(spaceId: string) {
+    return request<{ space: import('@/stores/wiki').WikiSpace; detachedFrom?: string | null }>(
+      `/spaces/${encodeURIComponent(spaceId)}/make-root`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+  },
+
+  /** 迁移至空间：整棵子树（子空间+文档）移动到目标空间之下；targetSpaceId 为空表示提为顶级 */
+  moveSpace(spaceId: string, targetSpaceId: string | null) {
+    return request<{ space: import('@/stores/wiki').WikiSpace; wasRoot?: boolean }>(
+      `/spaces/${encodeURIComponent(spaceId)}/move`,
+      { method: 'POST', body: JSON.stringify({ targetSpaceId }) }
+    );
   },
 
   createPage(body: {
@@ -426,6 +444,14 @@ export const api = {
   ) {
     return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}`, {
       method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  },
+
+  /** 移动文档（目录树拖拽）：改父文档 / 跨空间移动 */
+  movePage(pageId: string, body: { targetSpaceId?: string | null; targetParentPageId?: string | null }) {
+    return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}/move`, {
+      method: 'PATCH',
       body: JSON.stringify(body),
     });
   },
@@ -865,6 +891,12 @@ export const api = {
     return request<AiSettingsStatus>('/admin/settings/ai');
   },
 
+  getAdminCryptoPublicKey() {
+    return request<{ algorithm: string; cipherMode: number; publicKey: string; configured: boolean }>(
+      '/admin/crypto/public-key'
+    );
+  },
+
   saveAdminAiSettings(apiKey: string, provider: AiProviderId = 'deepseek') {
     return request<AiSettingsStatus>('/admin/settings/ai', {
       method: 'PUT',
@@ -1268,16 +1300,15 @@ export async function askAiStream(
   }
 }
 
-export type AiProviderId = 'deepseek' | 'mimo';
+export type AiProviderId = 'deepseek';
 export type AiModelProviderId = AiProviderId | 'custom';
 export type AiApiFormat = 'openai' | 'vllm';
 
 export type AiProviderSettings = {
   configured: boolean;
-  source: 'env' | 'database' | null;
+  source: 'database' | null;
   maskedKey: string | null;
-  envLocked: boolean;
-  baseUrl?: string;
+  encrypted: boolean;
 };
 
 export type AiCustomEndpointStatus = {
@@ -1289,6 +1320,7 @@ export type AiCustomEndpointStatus = {
   configured: boolean;
   hasApiKey: boolean;
   maskedKey: string | null;
+  encrypted: boolean;
 };
 
 export type AiCustomEndpointInput = {
@@ -1316,9 +1348,9 @@ export type AiSettingsStatus = {
 
 export type RagSettingsStatus = {
   configured: boolean;
-  source: 'env' | 'database' | null;
+  source: 'database' | null;
   maskedKey: string | null;
-  envLocked: boolean;
+  encrypted: boolean;
   embeddingModel: string;
   rerankModel: string;
   apiBaseUrl: string;
@@ -1342,10 +1374,10 @@ export type CodeWikiProgressStep = {
 export type CodeWikiGitCredentialStatus = {
   host: 'gitee';
   configured: boolean;
-  source: 'env' | 'database' | null;
+  source: 'database' | null;
   username: string | null;
   maskedSecret: string | null;
-  envLocked: boolean;
+  encrypted: boolean;
 };
 
 export type CodeWikiUserQuota = {

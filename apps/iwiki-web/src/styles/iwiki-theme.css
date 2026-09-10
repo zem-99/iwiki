@@ -1,19 +1,20 @@
 /* =============================================================================
- * iWiki — 企业级文档工作台主题（对标飞书云文档）
+ * iWiki — 企业级文档工作台主题
  * -----------------------------------------------------------------------------
- * 设计基准：
- *   - 左侧极窄图标导航栏（rail）+ 目录侧栏 + 内容区 三栏结构
- *   - 主色 #3370FF，中性灰阶 #1F2329 / #646A73 / #8F959E
- *   - 大面积留白、弱边框、几乎无阴影；圆角 6/8px
- *   - 系统字体栈（与飞书一致，不加载外部字体）
+ * 设计基准：飞书云文档的「克制、留白、层级清晰」
+ *   - 三栏结构：极窄图标导航（rail）+ 上下文侧栏 + 内容区
+ *   - 主色 #3370FF；中性灰阶 #1F2329 / #646A73 / #8F959E
+ *   - 字体：Inter（拉丁/数字）+ Noto Sans SC（中文），标题用 Plus Jakarta Sans
+ *     并带轻微斜体（italic）强调，兼顾工业化质感与辨识度
+ *   - 大面积留白、弱边框、阴影仅用于浮层
  * ========================================================================== */
 
 :root {
   /* 圆角 */
   --iwiki-radius-sm: 4px;
   --iwiki-radius: 6px;
-  --iwiki-radius-lg: 8px;
-  --iwiki-radius-xl: 12px;
+  --iwiki-radius-lg: 10px;
+  --iwiki-radius-xl: 14px;
 
   /* 中性色阶 */
   --iwiki-bg: #f5f6f7;
@@ -32,8 +33,8 @@
   --iwiki-primary: #3370ff;
   --iwiki-primary-hover: #245bdb;
   --iwiki-primary-active: #1a4bc4;
-  --iwiki-primary-soft: #e1eaff;
-  --iwiki-primary-soft-hover: #d4e1ff;
+  --iwiki-primary-soft: #eef3ff;
+  --iwiki-primary-soft-hover: #e1eaff;
   --iwiki-primary-fg: #ffffff;
   --iwiki-ring: rgba(51, 112, 255, 0.18);
   --iwiki-primary-border: rgba(51, 112, 255, 0.24);
@@ -46,22 +47,47 @@
 
   /* 尺寸 */
   --iwiki-rail-w: 3.5rem;
-  --iwiki-header-h: 3rem;
-  --iwiki-prose-width: 46rem;
-  --iwiki-sidebar-w: 15rem;
+  --iwiki-header-h: 3.25rem;
+  --iwiki-prose-width: 60rem;
+  --iwiki-sidebar-w: 16rem;
   --iwiki-content-max: 60rem;
+  /* 列表型页面（首页 / 管理后台）：铺满可用宽度，避免两侧大片留白 */
+  --iwiki-content-wide: 84rem;
 
   /* 兼容旧引用 */
   --iwiki-surface: var(--iwiki-card);
   --iwiki-text-muted: var(--iwiki-muted-fg);
   --iwiki-bg-hover: var(--iwiki-muted);
 
-  /* 字体：与飞书一致的系统字体栈 */
-  --iwiki-font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  /* 字体：Inter（拉丁/数字，自托管）+ 系统中文字体；标题用 Plus Jakarta Sans */
+  --iwiki-font: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --iwiki-font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont,
+    'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   --iwiki-font-sidebar: var(--iwiki-font);
-  --iwiki-mono: 'SFMono-Regular', 'JetBrains Mono', Consolas, 'Liberation Mono', Menlo, monospace;
+  --iwiki-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+}
 
+/* ---- 用户字体偏好（个人主页可选，挂 html[data-font-pref]）----
+ * 只替换正文字体栈；标题仍走 display 栈，保持品牌一致性。
+ * 楷体/宋体档 latin 一并切换为对应中文字体内置字形，避免中西混排突兀。 */
+html[data-font-pref='yahei'] {
+  --iwiki-font: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', 'Inter', sans-serif;
+}
+html[data-font-pref='kai'] {
+  --iwiki-font: 'Kaiti SC', 'STKaiti', KaiTi, '楷体', 'Noto Serif CJK SC', 'Inter', serif;
+  --iwiki-font-sidebar: var(--iwiki-font);
+}
+html[data-font-pref='song'] {
+  --iwiki-font: 'Songti SC', 'STSong', SimSun, '宋体', 'Noto Serif CJK SC', Georgia, serif;
+  --iwiki-font-sidebar: var(--iwiki-font);
+}
+html[data-font-pref='hei'] {
+  --iwiki-font: 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei',
+    'Inter', sans-serif;
+}
+
+:root {
   /* 阴影：仅用于浮层 */
   --iwiki-shadow-xs: 0 1px 2px rgba(31, 35, 41, 0.04);
   --iwiki-shadow-sm: 0 2px 8px rgba(31, 35, 41, 0.08);
@@ -114,6 +140,7 @@ html, body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  font-feature-settings: 'cv05' 1, 'ss01' 1;
 }
 
 ::selection {
@@ -163,6 +190,12 @@ html, body {
 
 .iwiki-container--narrow { max-width: 40rem; }
 
+/* 宽屏容器：列表/管理类页面铺满可用宽度（对标飞书表格的横向利用率） */
+.iwiki-container--wide {
+  max-width: var(--iwiki-content-wide);
+  padding: 0 1.75rem;
+}
+
 .iwiki-animate-in { animation: iwiki-fade-up 0.24s var(--iwiki-ease) forwards; }
 
 /* --------------------------------------------------------------- surfaces */
@@ -179,6 +212,31 @@ html, body {
   text-transform: none;
   color: var(--iwiki-fg);
   margin: 0 0 0.625rem;
+}
+
+/* 页面标题（工业化改造：Plus Jakarta Sans + 轻微斜体）
+ * font-synthesis: style —— 允许浏览器为中文合成斜体（中文字体无真斜体字面，
+ * 想让中文标题也倾斜必须开合成）；仍禁止合成粗体，标题自身就是 700。 */
+.iwiki-page-title {
+  font-family: var(--iwiki-font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-style: italic;
+  font-synthesis: style;
+  letter-spacing: -0.025em;
+  color: var(--iwiki-fg);
+  margin: 0;
+}
+
+.iwiki-eyebrow {
+  margin: 0 0 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  font-style: italic;
+  font-synthesis: style;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--iwiki-muted-fg);
 }
 
 /* ------------------------------------------------------------ search bar */
@@ -288,15 +346,20 @@ html, body {
 }
 
 .iwiki-prose :deep(h1) {
+  font-family: var(--iwiki-font-display);
   font-size: 1.625rem;
-  font-weight: 600;
+  font-weight: 700;
+  font-style: italic;
   margin: 0 0 1rem;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   color: var(--iwiki-fg);
   line-height: 1.35;
 }
 
 .iwiki-prose :deep(h2) {
+  font-family: var(--iwiki-font-display);
+  font-style: italic;
+  font-synthesis: style;
   font-size: 1.25rem;
   font-weight: 600;
   margin: 2rem 0 0.75rem;

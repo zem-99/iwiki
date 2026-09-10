@@ -47,6 +47,8 @@ export interface Space {
   ownerId?: string;
   isPersonal?: boolean;
   parentId?: string | null;
+  /** 根知识库：出现在知识库列表/首页；子空间不直接出现在根列表 */
+  isRoot?: boolean;
   /** 当前用户可见的文档数（仅空间列表接口返回，避免前端拉整棵树统计） */
   pageCount?: number;
 }
@@ -67,6 +69,8 @@ export interface Page {
   editorUserIds?: string[];
   editors?: { id: string; name: string }[];
   viewCount: number;
+  /** 0=草稿（仅创建者/可编辑者可见），1=已发布。旧数据默认已发布 */
+  published?: boolean;
   /** rich=所见即所得；markdown=源码双栏 */
   editorMode?: EditorMode;
 }
