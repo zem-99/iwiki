@@ -423,6 +423,9 @@ function onKeydown(e: KeyboardEvent) {
 .sl-md-split {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
   min-height: 28rem;
   height: 100%;
   border: 1px solid var(--sl-border-subtle, #e8eef5);
@@ -516,9 +519,10 @@ function onKeydown(e: KeyboardEvent) {
 }
 .sl-md-split__panes {
   display: grid;
-  grid-template-columns: 1fr 6px 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
 .sl-md-split__splitter {
   cursor: col-resize;
@@ -543,6 +547,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 .sl-md-split__pane {
   min-height: 24rem;
+  min-width: 0;
   overflow: auto;
 }
 .sl-md-split__pane--src {
@@ -588,11 +593,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 @media (max-width: 860px) {
   .sl-md-split__panes {
-    /* 移动端降级为上下堆叠：display 覆盖内联 grid 三列（内联样式无法被媒体查询的列宽覆盖） */
-    display: block;
-  }
-  .sl-md-split__splitter {
-    display: none;
+    grid-template-columns: minmax(0, 1fr);
   }
   .sl-md-split__pane--src {
     border-right: 0;

@@ -259,13 +259,11 @@ async function uploadFile(file: File, onProgress?: (percent: number) => void) {
         </section>
       </div>
 
-      <div class="doc-edit__editor" :class="{ 'doc-edit__editor--split': editorMode === 'markdown' }">
+      <div class="doc-edit__editor">
         <template v-if="ready">
           <SlMarkdownSplitEditor
             v-if="editorMode === 'markdown'"
             v-model="content"
-            :upload-image="uploadImage"
-            :upload-file="uploadFile"
             placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
           />
           <SlMarkdownEditor
@@ -523,16 +521,22 @@ async function uploadFile(file: File, onProgress?: (percent: number) => void) {
   color: var(--sl-color-text-secondary);
 }
 
+/* 编辑器区域：自身即 flex 列容器，子组件（富文本 / Markdown 分栏）撑满可用空间。
+   注意：Markdown 的左右分栏由 SlMarkdownSplitEditor 内部实现，
+   这里不要再加 grid 分列，否则单个子组件只会占左半栏。 */
 .doc-edit__editor {
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 
-.doc-edit__editor--split {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.doc-edit__editor > * {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
 }
 
 .doc-edit__editor-loading {
