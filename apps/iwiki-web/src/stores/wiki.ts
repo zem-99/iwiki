@@ -250,6 +250,9 @@ export const useWikiStore = defineStore('wiki', () => {
   async function bootstrap() {
     if (!getToken()) {
       initialized.value = false;
+      // 不要静默返回：否则 App 会落到 RouterView 分支，渲染出一个
+      // “没有知识库、用户名为空” 的残缺界面，用户不知道发生了什么。
+      error.value = '登录状态已失效，请重新登录后重试';
       return;
     }
     // 并发调用（App 启动 + 页面 onMounted）复用同一个请求，避免重复拉取
