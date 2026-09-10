@@ -264,8 +264,6 @@ async function uploadFile(file: File) {
           <SlMarkdownSplitEditor
             v-if="editorMode === 'markdown'"
             v-model="content"
-            :upload-image="uploadImage"
-            :upload-file="uploadFile"
             placeholder="输入 Markdown… 支持 # 标题、表格、```mermaid 流程图"
           />
           <SlMarkdownEditor
