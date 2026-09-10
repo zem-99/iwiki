@@ -335,8 +335,10 @@ async function uploadFile(file: File, onProgress?: (percent: number) => void) {
 .doc-edit {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
+  /* 顶栏与编辑器同处一列，需扣掉顶栏高度，否则页面比视口高一个 header，
+     手机上会出现「外层页面滚动 + 内层编辑区滚动」的双滚动 */
+  height: calc(100vh - var(--iwiki-header-h, 3.25rem));
+  height: calc(100dvh - var(--iwiki-header-h, 3.25rem));
 }
 
 .doc-edit__top {
@@ -557,8 +559,10 @@ async function uploadFile(file: File, onProgress?: (percent: number) => void) {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 100vh;
-  height: 100dvh;
+  /* 顶栏与编辑器同处一列，需扣掉顶栏高度，否则页面比视口高一个 header，
+     手机上会出现「外层页面滚动 + 内层编辑区滚动」的双滚动 */
+  height: calc(100vh - var(--iwiki-header-h, 3.25rem));
+  height: calc(100dvh - var(--iwiki-header-h, 3.25rem));
   background: var(--sl-color-bg);
 }
 
