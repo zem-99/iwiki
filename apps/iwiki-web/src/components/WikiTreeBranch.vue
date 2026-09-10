@@ -15,6 +15,8 @@ export interface BranchNode {
   pageId?: string;
   /** more 节点专用：它要续拉的父层（null=空间根层） */
   parentPageId?: string | null;
+  /** 当前父级：空间=父空间 id；文档=父文档 id（用于判断是否已在根层） */
+  parentId?: string | null;
   editorId?: string;
   isPersonal?: boolean;
   locked?: boolean;
@@ -28,6 +30,8 @@ const props = defineProps<{
   expanded: Set<string>;
   activePageId?: string;
   activeSpaceId?: string;
+  /** 当前知识库根空间 id：用于判断拖拽节点是否已在根层（已在根层则根层空白区不接受） */
+  rootSpaceId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -90,11 +94,18 @@ function onDrop(e: DragEvent, node: BranchNode) {
   emit('drop', dragged, node);
 }
 
+/** 拖到根层是否会产生变化（已在根层的节点不再接受，避免误导性高亮与空操作） */
+function canDropToRoot(node: BranchNode) {
+  if (!props.rootSpaceId) return true;
+  if (node.kind === 'space') return node.parentId !== props.rootSpaceId;
+  return !(node.spaceId === props.rootSpaceId && !node.parentId);
+}
+
 /** 根层空白处放置：空间上提到根层，文档移回根空间最外层（仅最外层实例处理） */
 function onDropRoot(e: DragEvent) {
   if (depth !== 0) return;
   const dragged = draggedNode.value;
-  if (!dragged || !isDraggable(dragged)) return;
+  if (!dragged || !isDraggable(dragged) || !canDropToRoot(dragged)) return;
   e.preventDefault();
   clearTreeDrag();
   emit('dropRoot', dragged);
@@ -104,7 +115,7 @@ function onDropRoot(e: DragEvent) {
 function onDragOverRoot(e: DragEvent) {
   if (depth !== 0) return;
   const dragged = draggedNode.value;
-  if (!dragged || !isDraggable(dragged)) return;
+  if (!dragged || !isDraggable(dragged) || !canDropToRoot(dragged)) return;
   e.preventDefault();
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
   treeDropTargetId.value = ROOT_DROP_ID;
@@ -258,6 +269,7 @@ function onDropEnd() {
         :expanded="expanded"
         :active-page-id="activePageId"
         :active-space-id="activeSpaceId"
+        :root-space-id="rootSpaceId"
         @toggle="emit('toggle', $event)"
         @select="emit('select', $event)"
         @contextmenu="(n, ev) => emit('contextmenu', n, ev)"

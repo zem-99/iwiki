@@ -266,6 +266,7 @@ function toPageNode(
     label: p.title,
     spaceId,
     pageId: p.id,
+    parentId: p.parentId ?? null,
     editorId: p.editorId,
     isPersonal,
     hasChildren,
@@ -301,6 +302,7 @@ function buildSpaceNode(space: ReturnType<typeof wiki.getSpace>): BranchNode | n
     id: space.id,
     label: space.name,
     spaceId: space.id,
+    parentId: space.parentId ?? null,
     isPersonal: space.isPersonal,
     children: children.length ? children : undefined,
   };
@@ -691,6 +693,7 @@ function onHeadAdd(e: MouseEvent) {
             :expanded="expanded"
             :active-page-id="activePageId"
             :active-space-id="activeSpaceId"
+            :root-space-id="scopedRoot?.id"
             @toggle="toggle"
             @select="onSelect"
             @contextmenu="onNodeContextMenu"
