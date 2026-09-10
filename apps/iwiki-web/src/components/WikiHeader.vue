@@ -144,14 +144,26 @@ function goProfile() {
 const backTarget = computed(() => {
   const name = String(route.name);
   const p = page.value;
+  // 编辑/冲突页 → 回到该文档的阅读页
   if (p && (name === 'page-edit' || name === 'page-conflict')) {
     return { name: 'page', params: { spaceId: p.spaceId, pageId: p.id } };
   }
-  if (p?.parentId) {
-    const parent = wiki.getPage(p.parentId);
-    if (parent) return { name: 'page', params: { spaceId: parent.spaceId, pageId: parent.id } };
+  // 文档 → 父文档，否则所在空间
+  if (p) {
+    if (p.parentId) {
+      const parent = wiki.getPage(p.parentId);
+      if (parent) return { name: 'page', params: { spaceId: parent.spaceId, pageId: parent.id } };
+    }
+    return { name: 'space', params: { spaceId: p.spaceId } };
   }
   const s = space.value;
+  // 空间页 → 父空间，顶级空间则回空间列表（不能指向自身，否则点击无反应）
+  if (s && (name === 'space' || name === 'space-catalog')) {
+    const parent = s.parentId ? wiki.getSpace(s.parentId) : undefined;
+    return parent
+      ? { name: 'space', params: { spaceId: parent.id } }
+      : { name: 'spaces' };
+  }
   if (s) return { name: 'space', params: { spaceId: s.id } };
   return { name: 'spaces' };
 });

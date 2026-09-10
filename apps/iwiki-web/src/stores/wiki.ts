@@ -465,7 +465,16 @@ export const useWikiStore = defineStore('wiki', () => {
     try {
       const { viewCount } = await api.recordView(pageId);
       page.viewCount = viewCount;
-      await recentReadStore.refreshRecentRead();
+      // 本地前插更新时间即可；原先这里整表重拉 /pages/recent（~200KB/次），
+      // 而阅读页每次打开都会走到这里，手机端代价很高。
+      const space = getSpace(page.spaceId);
+      if (space) {
+        recentReadStore.markRead({
+          record: { pageId: page.id, spaceId: page.spaceId, readAt: new Date().toISOString() },
+          page,
+          space,
+        });
+      }
     } catch {
       /* ignore */
     }
