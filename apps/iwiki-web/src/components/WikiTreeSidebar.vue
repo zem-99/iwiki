@@ -44,7 +44,15 @@ const {
   publishVisibility,
   sharedSpaces,
   submitPublish,
-} = useWikiTreeContextMenu();
+} = useWikiTreeContextMenu({
+  onPageCreated: (spaceId, _pageId, parentId) => {
+    const next = new Set(expanded.value);
+    next.add(spaceId);
+    if (parentId) next.add(`page-${parentId}`);
+    expanded.value = next;
+    void wiki.ensureCatalog(spaceId, parentId);
+  },
+});
 
 const EXPANDED_STORAGE_KEY = 'iwiki.tree.expanded';
 const COLLAPSED_STORAGE_KEY = 'iwiki.tree.collapsed';
@@ -507,10 +515,35 @@ async function onDropRoot(dragged: BranchNode) {
   }
 }
 
+/** 根空间右键目标：首页=新建知识库；wiki 内=在该根空间内新建文档/子空间 */
+function rootContextTarget(): TreeContextTarget {
+  const space = isHome.value ? undefined : scopedRoot.value;
+  return { kind: 'root', spaceId: space?.id, label: space?.name };
+}
+
 function onRootContextMenu(e: MouseEvent) {
   e.preventDefault();
   e.stopPropagation();
-  openMenu(e, { kind: 'root' });
+  openMenu(e, rootContextTarget());
+}
+
+/** 首页知识库列表项右键：按空间处理（新建文档/子空间、重命名、迁移、删除） */
+function onKnowledgeBaseContextMenu(spaceId: string, e: MouseEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+  openMenu(e, { kind: 'space', spaceId, label: wiki.getSpace(spaceId)?.name });
+}
+
+/** 侧栏头部「+」：首页=新建知识库；wiki 内=在根空间新建 */
+const showHeadAdd = computed(() => {
+  if (isHome.value) return wiki.isPlatformAdmin || !myKnowledgeBases.value.length;
+  const space = scopedRoot.value;
+  if (!space) return false;
+  return wiki.canCreateSubSpace(space) || wiki.canCreatePageInSpace(space);
+});
+
+function onHeadAdd(e: MouseEvent) {
+  openMenu(e, rootContextTarget());
 }
 </script>
 
@@ -537,18 +570,18 @@ function onRootContextMenu(e: MouseEvent) {
     </button>
 
     <template v-else>
-      <header class="wiki-tree__head">
+      <header class="wiki-tree__head" @contextmenu="onRootContextMenu">
         <div class="wiki-tree__head-text">
           <span class="wiki-tree__head-title">{{ headTitle }}</span>
           <span class="wiki-tree__head-sub">{{ headSub }}</span>
         </div>
         <button
-          v-if="isHome && (wiki.isPlatformAdmin || !myKnowledgeBases.length)"
+          v-if="showHeadAdd"
           type="button"
           class="wiki-tree__head-btn"
-          title="新建知识库"
-          aria-label="新建知识库"
-          @click="openMenu($event, { kind: 'root' })"
+          :title="isHome ? '新建知识库' : '新建文档 / 子空间'"
+          :aria-label="isHome ? '新建知识库' : '新建文档 / 子空间'"
+          @click="onHeadAdd"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 5v14M5 12h14" />
@@ -567,7 +600,7 @@ function onRootContextMenu(e: MouseEvent) {
         </button>
       </header>
 
-      <nav class="wiki-tree__nav" aria-label="文档目录">
+      <nav class="wiki-tree__nav" aria-label="文档目录" @contextmenu="onRootContextMenu">
         <!-- 首页：知识库列表（不展示任何文件内容/目录树） -->
         <ul v-if="isHome" class="kb-list">
           <li v-for="s in knowledgeBases" :key="s.id">
@@ -577,6 +610,7 @@ function onRootContextMenu(e: MouseEvent) {
               :class="{ 'kb-item--active': activeSpaceId === s.id }"
               :title="s.name"
               @click="openKnowledgeBase(s.id)"
+              @contextmenu="onKnowledgeBaseContextMenu(s.id, $event)"
             >
               <span class="kb-item__icon" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -601,6 +635,7 @@ function onRootContextMenu(e: MouseEvent) {
                 :class="{ 'kb-item--active': activeSpaceId === s.id }"
                 :title="s.name"
                 @click="openKnowledgeBase(s.id)"
+                @contextmenu="onKnowledgeBaseContextMenu(s.id, $event)"
               >
                 <span class="kb-item__icon" aria-hidden="true">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
