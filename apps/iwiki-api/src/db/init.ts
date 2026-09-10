@@ -643,6 +643,7 @@ export function resetDatabase() {
     'page_allowed_users',
     'pages',
     'space_allowed_users',
+    'space_allowed_teams',
     'spaces',
     'user_posts',
     'platform_admins',
@@ -651,7 +652,6 @@ export function resetDatabase() {
     'team_invites',
     'team_members',
     'document_templates',
-    'space_allowed_teams',
     'teams',
     'users',
   ];

@@ -1156,6 +1156,7 @@ export const useWikiStore = defineStore('wiki', () => {
     publishPage,
     saveDraft: collabStore.saveDraft,
     loadDraft: collabStore.loadDraft,
+    deleteDraft: collabStore.deleteDraft,
     loadWikiEditInfo: collabStore.loadWikiEditInfo,
     saveWikiPageCollab,
     getWikiConflictDraft: collabStore.getWikiConflictDraft,

@@ -24,6 +24,44 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 二进制上传（POST + 进度回调）。
+ * fetch 标准不支持上传进度事件（只有下载流），进度条场景需用 XHR 的 upload.onprogress。
+ */
+function uploadWithProgress(
+  path: string,
+  payload: Blob,
+  headers: Record<string, string>,
+  onProgress?: (percent: number) => void
+): Promise<{ status: number; data: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', apiUrl(path));
+    for (const [k, v] of Object.entries(headers)) {
+      xhr.setRequestHeader(k, v);
+    }
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+        }
+      };
+    }
+    xhr.onload = () => {
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        /* 非 JSON 响应忽略 */
+      }
+      resolve({ status: xhr.status, data });
+    };
+    xhr.onerror = () => reject(new Error('network'));
+    xhr.onabort = () => reject(new Error('aborted'));
+    xhr.send(payload);
+  });
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
@@ -603,6 +641,10 @@ export const api = {
     });
   },
 
+  deleteDraft(pageId: string) {
+    return request<{ ok: boolean }>(`/pages/${pageId}/draft`, { method: 'DELETE' });
+  },
+
   publishDraft(
     pageId: string,
     body: {
@@ -738,7 +780,10 @@ export const api = {
   },
 
   /** 经后端上传图片，返回可写入 Markdown 的本地或图床 URL */
-  async uploadImage(file: File): Promise<{ url: string; filename: string; alt: string }> {
+  async uploadImage(
+    file: File,
+    onProgress?: (percent: number) => void
+  ): Promise<{ url: string; filename: string; alt: string }> {
     const { prepareImageUpload } = await import('@/utils/compress-image');
     const payload = await prepareImageUpload(file);
     const token = getToken();
@@ -748,13 +793,17 @@ export const api = {
     };
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    let res: Response;
+    let status: number;
+    let data: {
+      error?: string;
+      url?: string;
+      filename?: string;
+      alt?: string;
+    };
     try {
-      res = await fetch(apiUrl('/uploads/image'), {
-        method: 'POST',
-        headers,
-        body: payload,
-      });
+      const res = await uploadWithProgress('/uploads/image', payload, headers, onProgress);
+      status = res.status;
+      data = res.data;
     } catch {
       throw new Error(
         import.meta.env.DEV
@@ -762,16 +811,10 @@ export const api = {
           : '无法连接后端 API'
       );
     }
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      url?: string;
-      filename?: string;
-      alt?: string;
-    };
-    if (!res.ok || !data.url) {
+    if (status < 200 || status >= 300 || !data.url) {
       throw new Error(
         data.error ??
-          (res.status === 413 ? '图片过大，请换一张更小的图或截图后再试' : `上传失败 (${res.status})`)
+          (status === 413 ? '图片过大，请换一张更小的图或截图后再试' : `上传失败 (${status})`)
       );
     }
     // 图床返回完整 URL；本地存储返回 /api/...，后者再按当前 API 根地址补全。
@@ -793,7 +836,10 @@ export const api = {
   },
 
   /** 上传任意文件到后端 upload 目录，返回下载链接 */
-  async uploadFile(file: File): Promise<{ url: string; filename: string; name: string; type: string }> {
+  async uploadFile(
+    file: File,
+    onProgress?: (percent: number) => void
+  ): Promise<{ url: string; filename: string; name: string; type: string }> {
     const token = getToken();
     const headers: Record<string, string> = {
       'Content-Type': 'application/octet-stream',
@@ -801,13 +847,18 @@ export const api = {
     };
     if (token) headers.Authorization = `Bearer ${token}`;
 
-    let res: Response;
+    let status: number;
+    let data: {
+      error?: string;
+      url?: string;
+      filename?: string;
+      name?: string;
+      type?: string;
+    };
     try {
-      res = await fetch(apiUrl('/uploads/file'), {
-        method: 'POST',
-        headers,
-        body: file,
-      });
+      const res = await uploadWithProgress('/uploads/file', file, headers, onProgress);
+      status = res.status;
+      data = res.data;
     } catch {
       throw new Error(
         import.meta.env.DEV
@@ -815,16 +866,10 @@ export const api = {
           : '无法连接后端 API'
       );
     }
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: string;
-      url?: string;
-      filename?: string;
-      name?: string;
-      type?: string;
-    };
-    if (!res.ok || !data.url) {
+    if (status < 200 || status >= 300 || !data.url) {
       throw new Error(
-        data.error ?? (res.status === 413 ? '文件过大，请换一个更小的文件或压缩后再试' : `上传失败 (${res.status})`)
+        data.error ??
+          (status === 413 ? '文件过大，请换一个更小的文件或压缩后再试' : `上传失败 (${status})`)
       );
     }
     // 开发代理 / 生产 VITE_API_BASE 统一成可访问地址

@@ -207,11 +207,20 @@ export function usePageEditor() {
     removeLocalDraft(pageId.value, wiki.currentUser.id);
     hasLocalDraft.value = false;
     localDraftSavedAt.value = null;
+    // 清除待触发的自动暂存：防止发布后防抖仍在跳转前把本地草稿写回
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    // 云草稿清理兜底：后端发布时已 DELETE，此处覆盖「暂存 PUT 在途」与删除并发的窗口（幂等）
+    void wiki.deleteDraft(pageId.value).catch(() => {});
     return 'ok';
   }
 
   /** 自动保存：只写本地（localStorage），零请求。点「暂存」才进服务端云草稿 */
   async function persistDraft() {
+    // 正文为空时不落草稿：空草稿没有任何恢复价值，却会在下次打开时覆盖正式正文。
+    if (!content.value.trim()) return { updatedAt: localDraftSavedAt.value ?? new Date().toISOString() };
     const entry = saveLocalDraft(pageId.value, wiki.currentUser.id, {
       title: title.value,
       content: content.value,
