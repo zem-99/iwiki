@@ -12,6 +12,7 @@ import {
   setAllowedUsers,
   withCreatorAllowed,
 } from '../services/permission.js';
+import { setPublished } from '../services/page-state.js';
 import type { Visibility } from '../types.js';
 
 const router = Router({ mergeParams: true });
@@ -144,6 +145,8 @@ router.post('/:pageId/draft/publish', authMiddleware, (req, res) => {
   `).run(title, content, vis, now, req.params.pageId);
   setAllowedUsers('page', req.params.pageId, allowed);
   recordPageEditors(req.params.pageId, check.page!.editorId, req.user!.id);
+  // 云草稿发布 = 正式发布：转为已发布并对允许的用户可见
+  setPublished(req.params.pageId, true);
   db.prepare('DELETE FROM page_drafts WHERE page_id = ? AND user_id = ?').run(
     req.params.pageId,
     req.user!.id

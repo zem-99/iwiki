@@ -107,7 +107,7 @@ const showResults = computed(
 </script>
 
 <template>
-  <div class="iwiki-container search-page">
+  <div class="iwiki-container iwiki-container--wide search-page">
     <h1 class="search-page__title">搜索</h1>
 
     <div class="docs-search">

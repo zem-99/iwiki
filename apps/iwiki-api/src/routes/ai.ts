@@ -46,7 +46,7 @@ function resolveModelForRequest(
   const modelPayload = listModelsPayload(isAdmin);
   if (!modelPayload.configured) {
     return {
-      error: 'AI 服务未配置，请在平台管理或 .env 中设置 DeepSeek / MiMo API Key',
+      error: 'AI 服务未配置，请管理员在「平台管理 → AI 问答」配置模型 API Key',
       status: 503,
     };
   }

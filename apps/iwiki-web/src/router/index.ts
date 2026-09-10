@@ -47,6 +47,11 @@ const router = createRouter({
           component: () => import('@/views/TeamTemplatesView.vue'),
         },
         { path: 'teams', name: 'teams', component: () => import('@/views/TeamsView.vue') },
+        {
+          path: 'join/:code',
+          name: 'team-join',
+          component: () => import('@/views/TeamJoinView.vue'),
+        },
         { path: 'me', name: 'profile', component: () => import('@/views/ProfileView.vue') },
         {
           path: 'notifications',

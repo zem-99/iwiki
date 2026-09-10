@@ -4,6 +4,12 @@ import { useWikiStore, type PageVisibility, type EditorMode } from '@/stores/wik
 import { MARKDOWN_TEMPLATES } from '@/constants/markdown-templates';
 import { formatDraftTime } from '@/utils/format';
 import { saveConflictSession } from '@/utils/conflict-session';
+import {
+  loadLocalDraft,
+  saveLocalDraft,
+  removeLocalDraft,
+  formatLocalDraftTime,
+} from '@/services/local-draft';
 
 const VISIBILITY_OPTIONS: PageVisibility[] = ['public', 'private', 'restricted'];
 
@@ -29,13 +35,14 @@ export function usePageEditor() {
   const draftSavedAt = ref<string | null>(null);
   const published = ref(false);
   const hasDraft = ref(false);
+  /** 本地草稿（localStorage 自动保存）：与云草稿分开计数/展示 */
+  const hasLocalDraft = ref(false);
+  const localDraftSavedAt = ref<string | null>(null);
   const activeTemplateId = ref<string | null>(null);
   const baseRevNo = ref(0);
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
   let editorReady = false;
-  /** 草稿写入代际：发布成功或重新加载时递增，使在途的自动暂存写草稿作废，防止过期草稿复活 */
-  let draftEpoch = 0;
   /** 正文/元数据加载完成后才为 true —— 编辑区据此延迟挂载，避免先以默认模式渲染再切换造成正文丢失 */
   const ready = ref(false);
 
@@ -68,8 +75,6 @@ export function usePageEditor() {
   async function loadEditor() {
     editorReady = false;
     ready.value = false;
-    // 重新加载即进入新的草稿代际：让上一页在途的自动暂存写草稿作废
-    draftEpoch++;
     if (!pageId.value) return;
     if (!wiki.getPage(pageId.value)) {
       await wiki.ensurePage(pageId.value);
@@ -93,6 +98,7 @@ export function usePageEditor() {
     viewerMembers.value = toMembers(p.allowedUserIds.filter((id) => id !== p.editorId));
     editorMembers.value = toMembers([p.editorId, ...(p.editorUserIds ?? [])]);
 
+    // 1) 云草稿（服务端「暂存」）：显式暂存过才存在
     const draft = await wiki.loadDraft(pageId.value);
     // 草稿可能来自历史脏数据（例如组件误挂载时写入的空草稿）：正文为空时直接忽略，
     // 否则会把已经加载好的正式正文清空，表现为「重新进编辑页内容消失」。
@@ -106,6 +112,23 @@ export function usePageEditor() {
     } else {
       hasDraft.value = false;
       draftSavedAt.value = null;
+    }
+
+    // 2) 本地草稿（浏览器自动保存）：比云草稿更新时才覆盖（它是最近一次的输入状态）
+    const local = loadLocalDraft(pageId.value, wiki.currentUser.id);
+    if (local && (local.content ?? '').trim()) {
+      const localNewer = !draft || (local.savedAt ?? '') > (draft.updatedAt ?? '');
+      if (localNewer) {
+        title.value = local.title;
+        content.value = local.content;
+        visibility.value = (local.visibility as PageVisibility) || visibility.value;
+        viewerMembers.value = toMembers(local.allowedUserIds.filter((id) => id !== p.editorId));
+        hasLocalDraft.value = true;
+        localDraftSavedAt.value = local.savedAt;
+      }
+    } else {
+      hasLocalDraft.value = false;
+      localDraftSavedAt.value = null;
     }
 
     try {
@@ -180,8 +203,11 @@ export function usePageEditor() {
     baseRevNo.value = result.newRevNo;
     hasDraft.value = false;
     draftSavedAt.value = new Date().toISOString();
-    // 发布成功：进入新代际并清除待触发的自动暂存，防止发布后旧快照草稿复活
-    draftEpoch++;
+    // 正式保存成功：本地/云草稿使命完成，清掉避免下次打开误恢复旧内容
+    removeLocalDraft(pageId.value, wiki.currentUser.id);
+    hasLocalDraft.value = false;
+    localDraftSavedAt.value = null;
+    // 清除待触发的自动暂存：防止发布后防抖仍在跳转前把本地草稿写回
     if (draftTimer) {
       clearTimeout(draftTimer);
       draftTimer = null;
@@ -189,26 +215,19 @@ export function usePageEditor() {
     return 'ok';
   }
 
+  /** 自动保存：只写本地（localStorage），零请求。点「暂存」才进服务端云草稿 */
   async function persistDraft() {
     // 正文为空时不落草稿：空草稿没有任何恢复价值，却会在下次打开时覆盖正式正文。
-    if (!content.value.trim()) return { updatedAt: draftSavedAt.value ?? new Date().toISOString() };
-    const myEpoch = draftEpoch;
-    const { updatedAt } = await wiki.saveDraft(
-      pageId.value,
-      title.value,
-      content.value,
-      visibility.value,
-      parseAllowedIds()
-    );
-    // 发布/重新加载已发生：本次在途写入作废。请求可能已落库，主动清理后端过期草稿，
-    // 避免下次打开时 loadDraft 用旧草稿覆盖新正文。清理失败不阻塞（幂等、可容忍）。
-    if (myEpoch !== draftEpoch) {
-      void wiki.deleteDraft(pageId.value).catch(() => {});
-      return { updatedAt: draftSavedAt.value ?? new Date().toISOString() };
-    }
-    draftSavedAt.value = updatedAt;
-    hasDraft.value = true;
-    return { updatedAt };
+    if (!content.value.trim()) return { updatedAt: localDraftSavedAt.value ?? new Date().toISOString() };
+    const entry = saveLocalDraft(pageId.value, wiki.currentUser.id, {
+      title: title.value,
+      content: content.value,
+      visibility: visibility.value,
+      allowedUserIds: parseAllowedIds(),
+    });
+    localDraftSavedAt.value = entry.savedAt;
+    hasLocalDraft.value = true;
+    return { updatedAt: entry.savedAt };
   }
 
   /** 暂存：仅保存本地草稿，不提交正文/不改版本号（发布才提交正文） */
@@ -241,6 +260,10 @@ export function usePageEditor() {
     if (status === 'conflict') return;
 
     published.value = true;
+    // 发布成功：本地草稿清掉，阅读页不再提示恢复
+    removeLocalDraft(pageId.value, wiki.currentUser.id);
+    hasLocalDraft.value = false;
+    localDraftSavedAt.value = null;
     if (!route.name?.toString().includes('conflict')) {
       await router.push({ name: 'page', params: { spaceId: spaceId.value, pageId: pageId.value } });
     }
@@ -282,6 +305,9 @@ export function usePageEditor() {
     draftSavedAt,
     published,
     hasDraft,
+    hasLocalDraft,
+    localDraftSavedAt,
+    formatLocalDraftTime,
     baseRevNo,
     activeTemplateId,
     markdownTemplates: MARKDOWN_TEMPLATES,

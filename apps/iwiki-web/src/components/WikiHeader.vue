@@ -4,13 +4,12 @@ import { useRoute, useRouter } from 'vue-router';
 import { useWikiStore } from '@/stores/wiki';
 import { useWikiUiStore } from '@/stores/wiki-ui';
 import { useAuthStore } from '@/stores/auth';
-import AddDocButton from '@/components/AddDocButton.vue';
 import NotificationBell from '@/components/NotificationBell.vue';
-import IWikiBrand from '@/components/IWikiBrand.vue';
+import EditRequestButton from '@/components/EditRequestButton.vue';
 import { useStartNewDocument } from '@/composables/wiki/useStartNewDocument';
 import { useUserAvatar } from '@/composables/useUserAvatar';
 
-defineProps<{ showBrand?: boolean; showSidebarToggle?: boolean }>();
+const props = defineProps<{ showSidebarToggle?: boolean }>();
 
 const route = useRoute();
 const router = useRouter();
@@ -31,6 +30,18 @@ const page = computed(() => {
   return id ? wiki.getPage(id) : undefined;
 });
 
+/** 当前 wiki 的根空间（面包屑第一段用根目录名标识） */
+const rootSpace = computed(() => {
+  let cur = space.value;
+  let guard = 0;
+  while (cur?.parentId && guard++ < 50) {
+    const parent = wiki.getSpace(cur.parentId);
+    if (!parent) break;
+    cur = parent;
+  }
+  return cur;
+});
+
 /** 祖先链（含当前页），已加载则直接从缓存回溯，避免整树加载 */
 const crumbPages = computed(() => {
   const id = route.params.pageId as string | undefined;
@@ -41,19 +52,84 @@ const crumbPages = computed(() => {
   return p ? [p] : [];
 });
 
-/** 层级过深时折叠中间项，保留「前 1 + … + 后 2」，与飞书一致 */
-const visibleCrumbs = computed(() => {
-  const list = crumbPages.value;
-  if (list.length <= 3) return list.map((p) => ({ kind: 'page' as const, page: p }));
-  return [
-    { kind: 'page' as const, page: list[0] },
-    { kind: 'ellipsis' as const },
-    ...list.slice(-2).map((p) => ({ kind: 'page' as const, page: p })),
-  ];
+type Crumb =
+  | { kind: 'space'; id: string; name: string }
+  | { kind: 'page'; id: string; title: string; spaceId: string }
+  | { kind: 'ellipsis' };
+
+/**
+ * 统一面包屑：空间段（根空间 + 当前空间）+ 文档祖先链。
+ * 用真实实体类型区分「空间 / 文档」样式（空间=书本图标，文档=文档图标）。
+ * CodeWiki 生成物常出现「空间名 = 其根文档名」，连续同名时只保留空间段，
+ * 避免同一层级看起来像重复出现两次。
+ */
+const crumbs = computed((): Crumb[] => {
+  const list: Crumb[] = [];
+  const root = rootSpace.value;
+  if (root) list.push({ kind: 'space', id: root.id, name: root.name });
+  const cur = space.value;
+  if (cur && root && cur.id !== root.id) {
+    list.push({ kind: 'space', id: cur.id, name: cur.name });
+  }
+  for (const p of crumbPages.value) {
+    list.push({ kind: 'page', id: p.id, title: p.title, spaceId: p.spaceId });
+  }
+
+  const deduped: Crumb[] = [];
+  for (const item of list) {
+    const prev = deduped[deduped.length - 1];
+    const label = item.kind === 'space' ? item.name : item.kind === 'page' ? item.title : '';
+    const prevLabel =
+      prev?.kind === 'space' ? prev.name : prev?.kind === 'page' ? prev.title : null;
+    // 仅去除「空间段 → 紧邻同名文档段」的重复（保留文档段是不同名的情况）
+    if (item.kind === 'page' && prev?.kind === 'space' && label && label === prevLabel) continue;
+    deduped.push(item);
+  }
+  return deduped;
 });
 
-function isActive(name: string) {
-  return route.name === name;
+/** 层级过深时折叠中间项，保留「前 1 + … + 后 2」，与飞书一致 */
+const visibleCrumbs = computed((): Crumb[] => {
+  const list = crumbs.value;
+  if (list.length <= 3) return list;
+  return [list[0], { kind: 'ellipsis' }, ...list.slice(-2)];
+});
+
+const ROUTE_TITLES: Record<string, string> = {
+  spaces: '知识库',
+  'my-documents': '我的文档',
+  teams: '用户组',
+  profile: '个人设置',
+  notifications: '通知',
+  admin: '平台设置',
+  'team-templates': '团队模板',
+};
+
+const plainTitle = computed(() => ROUTE_TITLES[String(route.name)] ?? 'iWiki');
+
+/** 文档页 / 空间页显示面包屑，其余显示页面标题 */
+const showCrumbs = computed(() => Boolean(space.value));
+
+const canCreateHere = computed(() => {
+  // 文档页顶栏只放「编辑」，避免与正文操作重复；新建只在空间/目录页出现
+  if (route.name === 'page' || route.name === 'page-edit' || route.name === 'page-conflict') {
+    return false;
+  }
+  const s = space.value;
+  if (!s) return false;
+  return wiki.canCreatePageInSpace(s);
+});
+
+/** 文档页的编辑入口收敛到顶栏，正文区不再悬浮第二个「编辑」按钮 */
+const canEditCurrent = computed(() => {
+  const p = page.value;
+  return Boolean(p && wiki.canEditPage(p));
+});
+
+function goEdit() {
+  const p = page.value;
+  if (!p) return;
+  router.push({ name: 'page-edit', params: { spaceId: p.spaceId, pageId: p.id } });
 }
 
 function goProfile() {
@@ -72,7 +148,7 @@ function logout() {
   <header class="wiki-header">
     <div class="wiki-header__inner">
       <button
-        v-if="showSidebarToggle"
+        v-if="props.showSidebarToggle"
         type="button"
         class="wiki-header__icon-btn wiki-header__sidebar-btn"
         aria-label="打开文档目录"
@@ -83,40 +159,70 @@ function logout() {
         </svg>
       </button>
 
-      <!-- 面包屑：文档 / 空间 / … / 当前文档 -->
-      <nav v-if="space" class="wiki-header__crumbs" aria-label="位置">
-        <IWikiBrand class="wiki-header__crumbs-brand" />
-        <span class="wiki-header__crumb-sep">/</span>
-        <button type="button" class="wiki-header__crumb" @click="router.push({ name: 'spaces' })">文档</button>
-        <span class="wiki-header__crumb-sep">/</span>
-        <button
-          type="button"
-          class="wiki-header__crumb"
-          @click="router.push({ name: 'space', params: { spaceId: space.id } })"
-        >
-          {{ space.name }}
-        </button>
+      <!-- 面包屑：空间段用书本图标、文档段用文档图标，避免同名空间/文档混淆 -->
+      <nav v-if="showCrumbs" class="wiki-header__crumbs" aria-label="位置">
         <template v-for="(crumb, idx) in visibleCrumbs" :key="`${crumb.kind}-${idx}`">
-          <span class="wiki-header__crumb-sep">/</span>
+          <span v-if="idx > 0" class="wiki-header__crumb-sep">/</span>
           <span v-if="crumb.kind === 'ellipsis'" class="wiki-header__crumb-ellipsis">…</span>
-          <button
-            v-else-if="crumb.page.id !== page?.id"
-            type="button"
-            class="wiki-header__crumb"
-            :title="crumb.page.title"
-            @click="router.push({ name: 'page', params: { spaceId: crumb.page.spaceId, pageId: crumb.page.id } })"
+          <span
+            v-else-if="crumb.kind === 'space' && idx === visibleCrumbs.length - 1"
+            class="wiki-header__crumb wiki-header__crumb--space wiki-header__crumb--current"
+            :title="crumb.name"
           >
-            {{ crumb.page.title }}
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.name }}</span>
+          </span>
+          <button
+            v-else-if="crumb.kind === 'space'"
+            type="button"
+            class="wiki-header__crumb wiki-header__crumb--space"
+            :title="crumb.name"
+            @click="router.push({ name: 'space', params: { spaceId: crumb.id } })"
+          >
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.name }}</span>
           </button>
-          <span v-else class="wiki-header__crumb wiki-header__crumb--current" :title="crumb.page.title">
-            {{ crumb.page.title }}
+          <button
+            v-else-if="crumb.id !== page?.id"
+            type="button"
+            class="wiki-header__crumb wiki-header__crumb--page"
+            :title="crumb.title"
+            @click="router.push({ name: 'page', params: { spaceId: crumb.spaceId, pageId: crumb.id } })"
+          >
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.title }}</span>
+          </button>
+          <span
+            v-else
+            class="wiki-header__crumb wiki-header__crumb--page wiki-header__crumb--current"
+            :title="crumb.title"
+          >
+            <span class="wiki-header__crumb-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+              </svg>
+            </span>
+            <span class="wiki-header__crumb-text">{{ crumb.title }}</span>
           </span>
         </template>
       </nav>
-      <div v-else class="wiki-header__brand-wrap">
-        <IWikiBrand />
-        <span class="wiki-header__spacer" />
-      </div>
+      <h1 v-else class="wiki-header__plain-title">{{ plainTitle }}</h1>
 
       <div class="wiki-header__actions">
         <!-- 顶部搜索入口（飞书式，点击打开全屏搜索面板） -->
@@ -134,7 +240,31 @@ function logout() {
           <kbd class="wiki-header__kbd">/</kbd>
         </button>
 
-        <AddDocButton v-if="!showBrand" class="wiki-header__add" @click="startNewDocument()" />
+        <button
+          v-if="canEditCurrent"
+          type="button"
+          class="wiki-header__edit"
+          @click="goEdit"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
+          </svg>
+          编辑
+        </button>
+        <EditRequestButton v-else-if="page" :page="page" />
+
+        <button
+          v-if="canCreateHere"
+          type="button"
+          class="wiki-header__new"
+          @click="startNewDocument()"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          新建
+        </button>
+
         <NotificationBell />
 
         <div class="wiki-header__user-wrap">
@@ -200,11 +330,24 @@ function logout() {
   padding: 0 1rem;
 }
 
+.wiki-header__plain-title {
+  margin: 0;
+  font-family: var(--iwiki-font-display);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  font-style: italic;
+  font-synthesis: style;
+  letter-spacing: -0.015em;
+  color: var(--iwiki-fg);
+  flex: 1;
+  min-width: 0;
+}
+
 /* 面包屑 */
 .wiki-header__crumbs {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.125rem;
   min-width: 0;
   flex: 1;
   font-size: 0.8125rem;
@@ -212,7 +355,10 @@ function logout() {
 }
 .wiki-header__crumb {
   /* 飞书面包屑规范：单层级宽度 162px（约 10 个中文字符），超出省略 */
-  max-width: 10.125rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  max-width: 11.5rem;
   padding: 0.25rem 0.375rem;
   border: none;
   background: transparent;
@@ -222,12 +368,27 @@ function logout() {
   color: var(--iwiki-fg-secondary);
   cursor: pointer;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   transition: background var(--iwiki-duration) var(--iwiki-ease),
               color var(--iwiki-duration) var(--iwiki-ease);
 }
+/* 空间：蓝色文件夹图标；文档：灰色文档图标 —— 用真实实体类型区分样式 */
+.wiki-header__crumb-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--iwiki-primary);
+}
+.wiki-header__crumb--page .wiki-header__crumb-icon { color: var(--iwiki-muted-fg); }
+.wiki-header__crumb-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .wiki-header__crumb:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
+/* 空间段：书本图标 + 主色；首段与当前段加粗 */
+.wiki-header__crumb--space { color: var(--iwiki-fg-secondary); }
+.wiki-header__crumb--space .wiki-header__crumb-icon { color: var(--iwiki-primary); }
+.wiki-header__crumbs > .wiki-header__crumb--space:first-child { font-weight: 500; color: var(--iwiki-fg); }
 .wiki-header__crumb--current {
   color: var(--iwiki-fg);
   font-weight: 500;
@@ -238,8 +399,7 @@ function logout() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1rem;
-  height: 1rem;
+  width: 0.875rem;
   flex-shrink: 0;
   color: var(--iwiki-muted-fg);
   font-size: 0.75rem;
@@ -252,15 +412,6 @@ function logout() {
   color: var(--iwiki-muted-fg);
   font-size: 0.8125rem;
 }
-.wiki-header__spacer { flex: 1; }
-.wiki-header__brand-wrap {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex: 1;
-  min-width: 0;
-}
-.wiki-header__crumbs-brand { margin-right: 0.125rem; }
 
 .wiki-header__icon-btn {
   display: flex;
@@ -301,8 +452,7 @@ function logout() {
   font-family: inherit;
   font-size: 0.8125rem;
   cursor: pointer;
-  transition: width var(--iwiki-duration) var(--iwiki-ease),
-              background var(--iwiki-duration) var(--iwiki-ease),
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
               border-color var(--iwiki-duration) var(--iwiki-ease);
 }
 .wiki-header__search:hover { background: var(--iwiki-border-subtle); }
@@ -334,9 +484,48 @@ function logout() {
   color: var(--iwiki-muted-fg);
 }
 
-.wiki-header__add :deep(.add-doc-btn) {
-  width: 1.875rem;
+/* 新建文档：空间/目录页唯一入口 */
+.wiki-header__new {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
   height: 1.875rem;
+  padding: 0 0.6875rem;
+  border: none;
+  border-radius: var(--iwiki-radius);
+  background: var(--iwiki-primary);
+  color: var(--iwiki-primary-fg);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--iwiki-duration) var(--iwiki-ease);
+}
+.wiki-header__new:hover { background: var(--iwiki-primary-hover); }
+
+/* 编辑文档：顶栏次级按钮，与正文区操作去重 */
+.wiki-header__edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: 1.875rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--iwiki-border);
+  border-radius: var(--iwiki-radius);
+  background: var(--iwiki-card);
+  color: var(--iwiki-fg);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              border-color var(--iwiki-duration) var(--iwiki-ease);
+}
+.wiki-header__edit:hover {
+  background: var(--iwiki-muted);
+  border-color: var(--iwiki-border-strong);
 }
 
 /* 用户菜单 */
@@ -427,5 +616,6 @@ function logout() {
 }
 @media (max-width: 640px) {
   .wiki-header__inner { gap: 0.5rem; padding: 0 0.625rem; }
+  .wiki-header__new { padding: 0 0.5rem; }
 }
 </style>

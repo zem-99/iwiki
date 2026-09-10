@@ -31,6 +31,11 @@ const {
   showRenameSpace,
   renameSpaceName,
   submitRenameSpace,
+  showMoveSpace,
+  moveSpaceName,
+  moveTargetSpaceId,
+  movableSpaces,
+  submitMoveSpace,
   showRenamePage,
   renamePageTitle,
   submitRenamePage,
@@ -39,9 +44,18 @@ const {
   publishVisibility,
   sharedSpaces,
   submitPublish,
-} = useWikiTreeContextMenu();
+} = useWikiTreeContextMenu({
+  onPageCreated: (spaceId, _pageId, parentId) => {
+    const next = new Set(expanded.value);
+    next.add(spaceId);
+    if (parentId) next.add(`page-${parentId}`);
+    expanded.value = next;
+    void wiki.ensureCatalog(spaceId, parentId);
+  },
+});
 
 const EXPANDED_STORAGE_KEY = 'iwiki.tree.expanded';
+const COLLAPSED_STORAGE_KEY = 'iwiki.tree.collapsed';
 
 function loadExpanded(): Set<string> {
   try {
@@ -58,9 +72,17 @@ function loadExpanded(): Set<string> {
   return new Set();
 }
 
-const expanded = ref<Set<string>>(loadExpanded());
+function loadCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
-// 展开状态持久化：刷新后保持之前的展开层级
+const expanded = ref<Set<string>>(loadExpanded());
+const collapsed = ref(loadCollapsed());
+
 watch(
   expanded,
   () => {
@@ -73,6 +95,14 @@ watch(
   { deep: true }
 );
 
+watch(collapsed, (value) => {
+  try {
+    localStorage.setItem(COLLAPSED_STORAGE_KEY, value ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+});
+
 const activePageId = computed(() => route.params.pageId as string | undefined);
 const activeSpaceId = computed(() => {
   const fromParams = route.params.spaceId as string | undefined;
@@ -81,7 +111,10 @@ const activeSpaceId = computed(() => {
     ? route.query.spaceId
     : undefined;
 });
-const isSpacesHome = computed(() => route.name === 'spaces');
+
+/** 首页：侧栏退化为「知识库列表」，不展开任何文档树 */
+const isHome = computed(() => route.name === 'spaces');
+/** 个人文档页：侧栏聚焦个人空间 */
 const isMyDocuments = computed(() => {
   if (route.name === 'my-documents') return true;
   const id = activeSpaceId.value;
@@ -89,9 +122,62 @@ const isMyDocuments = computed(() => {
   return Boolean(space?.isPersonal && space.ownerId === wiki.currentUser.id);
 });
 
-/** 空间目录页：侧栏只显示当前空间 */
-const focusSpaceId = computed(() =>
-  route.name === 'space-catalog' ? (route.params.spaceId as string) : null
+/** 沿 parentId 上溯到根空间（用于「以根目录标识当前 wiki」） */
+function resolveRootSpaceId(spaceId: string | undefined): string | null {
+  if (!spaceId) return null;
+  let cur = wiki.getSpace(spaceId);
+  let guard = 0;
+  while (cur?.parentId && guard++ < 50) {
+    const parent = wiki.getSpace(cur.parentId);
+    if (!parent) break;
+    cur = parent;
+  }
+  return cur?.id ?? spaceId;
+}
+
+/** 当前聚焦的根空间：进入 wiki 后侧栏只显示它这一棵树 */
+const scopedRootId = computed(() => {
+  if (isHome.value) return null;
+  if (isMyDocuments.value) return wiki.getPersonalSpace()?.id ?? null;
+  return resolveRootSpaceId(activeSpaceId.value);
+});
+
+const scopedRoot = computed(() => {
+  const id = scopedRootId.value;
+  return id ? wiki.getSpace(id) : undefined;
+});
+
+const headTitle = computed(() => {
+  if (isHome.value) return 'iWiki';
+  if (scopedRoot.value) return scopedRoot.value.name;
+  return '目录';
+});
+
+const headSub = computed(() => {
+  if (isHome.value) return '';
+  return scopedRoot.value?.description || '';
+});
+
+/** 首页知识库列表：根空间（不含个人私密空间——它在「我的文档」里） */
+const knowledgeBases = computed(() =>
+  wiki
+    .getRootSharedSpaces()
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+);
+
+/** 我创建/拥有的个人知识库（多根空间：普通用户也能建私有根空间） */
+const myKnowledgeBases = computed(() =>
+  wiki.spaces
+    .filter(
+      (s) =>
+        !s.isPersonal &&
+        (s.isRoot ?? !s.parentId) &&
+        s.ownerId === wiki.currentUser.id &&
+        wiki.canViewSpace(s)
+    )
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
 );
 
 function rootSpaceIds(): string[] {
@@ -104,36 +190,53 @@ function rootSpaceIds(): string[] {
 watch(
   () => wiki.spaces.map((s) => s.id).join(','),
   () => {
-    if (focusSpaceId.value) {
-      expanded.value = new Set([focusSpaceId.value]);
-      void ensureLevel(focusSpaceId.value, null);
-      return;
-    }
+    // 首页只列知识库，不预拉各根空间目录；进入具体 wiki 时再由 scopedRoot 整树加载
+    if (isHome.value) return;
     const roots = rootSpaceIds();
     for (const id of roots) expanded.value.add(id);
-
-    // 只拉每个根空间的「第一层」，展开某节点时再拉它的子级（飞书式懒加载）
-    void Promise.all(roots.map((id) => ensureLevel(id, null)));
   },
   { immediate: true }
 );
 
-watch(focusSpaceId, (id) => {
-  if (id) {
-    expanded.value = new Set([id]);
-    void ensureLevel(id, null);
-  } else {
-    // 离开空间目录页时恢复根空间展开，避免整棵树被折叠
-    for (const r of rootSpaceIds()) expanded.value.add(r);
-  }
-});
-
-// 进入文档/空间时，只确保当前空间的第一层目录存在；其余层级展开时再拉
+// 进入某个 wiki：加载整棵目录树（文档页刷新时也能拿全，不再残缺）
+// 依赖 initialized：深链场景下侧栏可能在 bootstrap 之前就解析出根空间，
+// bootstrap 会清空 pages/整树缓存，需在初始化完成后再确保整树加载。
 watch(
-  activeSpaceId,
-  (id) => {
-    if (!id) return;
-    void ensureLevel(id, null);
+  [scopedRootId, isHome, () => wiki.initialized],
+  async ([id, home, ready]) => {
+    if (home || !id || !ready) return;
+    await wiki.loadSpaceTree(id);
+    expanded.value = new Set([...expanded.value, id]);
+  },
+  { immediate: true }
+);
+
+/**
+ * 展开到当前文档：把它的整条祖先路径打开，保证选中项在侧栏可见。
+ * 依赖 pages 版本号，等祖先链数据到位后再展开（刷新时 usePageReader 异步补链）。
+ */
+watch(
+  [activePageId, () => wiki.pagesVersion],
+  ([pageId]) => {
+    if (!pageId) return;
+    const ancestors = wiki.getPageAncestorsFromCache(pageId);
+    if (!ancestors?.length) return;
+    const next = new Set(expanded.value);
+    for (const a of ancestors) {
+      // 文档所在空间的根层要先展开（子空间嵌套时逐级打开）
+      next.add(a.spaceId);
+      // 祖先空间链也要展开
+      let space = wiki.getSpace(a.spaceId);
+      let guard = 0;
+      while (space?.parentId && guard++ < 50) {
+        next.add(space.parentId);
+        space = wiki.getSpace(space.parentId);
+      }
+      if (a.id !== pageId) next.add(`page-${a.id}`);
+    }
+    const rootId = scopedRootId.value;
+    if (rootId) next.add(rootId);
+    expanded.value = next;
   },
   { immediate: true }
 );
@@ -163,12 +266,11 @@ function toPageNode(
     label: p.title,
     spaceId,
     pageId: p.id,
+    parentId: p.parentId ?? null,
     editorId: p.editorId,
     isPersonal,
     hasChildren,
-    children: hasChildren
-      ? buildPageNodes(spaceId, isPersonal, p.id)
-      : undefined,
+    children: hasChildren ? buildPageNodes(spaceId, isPersonal, p.id) : undefined,
   };
 }
 
@@ -200,6 +302,7 @@ function buildSpaceNode(space: ReturnType<typeof wiki.getSpace>): BranchNode | n
     id: space.id,
     label: space.name,
     spaceId: space.id,
+    parentId: space.parentId ?? null,
     isPersonal: space.isPersonal,
     children: children.length ? children : undefined,
   };
@@ -221,23 +324,21 @@ function moreNode(spaceId: string, parentPageId: string | null, isPersonal: bool
   };
 }
 
-const personalTreeNodes = computed((): BranchNode[] => {
-  if (focusSpaceId.value) return [];
-  const space = wiki.getPersonalSpace();
-  const node = space ? buildSpaceNode(space) : null;
-  return node ? [node] : [];
-});
-
-const sharedTreeNodes = computed((): BranchNode[] => {
-  if (focusSpaceId.value) {
-    const space = wiki.getSpace(focusSpaceId.value);
-    const node = space ? buildSpaceNode(space) : null;
-    return node ? [node] : [];
-  }
-  return wiki
-    .getRootSharedSpaces()
-    .map((space) => buildSpaceNode(space))
+/**
+ * 当前 wiki 的目录树（只含这一个根空间）。
+ * 根空间本身已由侧栏头部标识，这里直接铺开它的子空间与根层文档，
+ * 避免出现「研发知识库 › 研发知识库」这样的重复层级。
+ */
+const scopedTreeNodes = computed((): BranchNode[] => {
+  const space = scopedRoot.value;
+  if (!space) return [];
+  const childSpaceNodes = wiki
+    .getChildSpaces(space.id)
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+    .map((child) => buildSpaceNode(child))
     .filter((n): n is BranchNode => Boolean(n));
+  const rootPageNodes = buildPageNodes(space.id, Boolean(space.isPersonal), null);
+  return [...childSpaceNodes, ...rootPageNodes];
 });
 
 async function toggle(id: string) {
@@ -281,6 +382,11 @@ async function onSelect(node: BranchNode) {
   }
 }
 
+function openKnowledgeBase(spaceId: string) {
+  ui.closeSidebarMobile();
+  router.push({ name: 'space', params: { spaceId } });
+}
+
 function nodeToTarget(node: BranchNode): TreeContextTarget {
   if (node.kind === 'space' || node.kind === 'more') {
     return {
@@ -304,79 +410,300 @@ function onNodeContextMenu(node: BranchNode, e: MouseEvent) {
   openMenu(e, nodeToTarget(node));
 }
 
+/** 拖拽放置：空间→空间（移动为子空间）；文档→空间/文档（移动目录位置） */
+async function onDrop(dragged: BranchNode, target: BranchNode) {
+  if (!target) return;
+
+  // ---- 空间节点拖拽：只能放到另一个空间下（迁移成独立根空间走右键菜单）----
+  if (dragged.kind === 'space') {
+    if (!dragged.spaceId || target.kind !== 'space' || !target.spaceId) return;
+    if (target.spaceId === dragged.spaceId) return;
+    const space = wiki.getSpace(dragged.spaceId);
+    if (!space || !wiki.canManageSpace(space)) return;
+
+    // 已经是目标空间的子级：无变化，不弹确认也不发请求
+    if (space.parentId === target.spaceId) return;
+
+    // 防环：目标不能是拖动空间自己的后代（前端先挡一层，后端仍会校验）
+    const descendantIds = wiki
+      .getChildSpaces(dragged.spaceId)
+      .flatMap((c) => wiki.collectDescendantSpaceIds(c.id));
+    if (descendantIds.includes(target.spaceId)) {
+      window.alert('不能移动到自己的子空间下');
+      return;
+    }
+    const targetSpace = wiki.getSpace(target.spaceId);
+    if (!targetSpace || !wiki.canManageSpace(targetSpace)) {
+      window.alert('无权管理目标空间');
+      return;
+    }
+    if (
+      !confirm(
+        `把「${space.name}」移动到「${targetSpace.name}」之下？（其子空间与文档一并迁移）`
+      )
+    )
+      return;
+    try {
+      await wiki.moveSpace(dragged.spaceId, target.spaceId);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '移动失败');
+    }
+    return;
+  }
+
+  // ---- 文档节点拖拽（folder/file）：放到空间下 = 移到该空间根层；放到文档下 = 变其子文档 ----
+  if (dragged.kind !== 'folder' && dragged.kind !== 'file') return;
+  if (!dragged.pageId) return;
+  const page = wiki.getPage(dragged.pageId);
+  if (!page) return;
+
+  // 放到自己名下无意义；放回自己所在位置也无意义
+  if (target.pageId && target.pageId === dragged.pageId) return;
+
+  let targetSpaceId: string | null = null;
+  let targetParentPageId: string | null = null;
+  let targetLabel = '';
+
+  if (target.kind === 'space') {
+    if (!target.spaceId) return;
+    targetSpaceId = target.spaceId;
+    targetParentPageId = null;
+    targetLabel = wiki.getSpace(target.spaceId)?.name ?? '目标空间';
+  } else {
+    // folder/file：目标文档所在空间 + 目标文档为父
+    const tid = target.pageId;
+    if (!tid) return;
+    const targetPage = wiki.getPage(tid);
+    if (!targetPage) return;
+    targetSpaceId = targetPage.spaceId;
+    targetParentPageId = targetPage.id;
+    targetLabel = targetPage.title;
+  }
+
+  // 无变化：位置相同
+  if (page.spaceId === targetSpaceId && (page.parentId ?? null) === targetParentPageId) return;
+
+  // 防环：目标文档不能是自己或自己的后代（后端也校验）
+  let cursor = targetParentPageId ? wiki.getPage(targetParentPageId) : null;
+  let guard = 0;
+  while (cursor && guard++ < 100) {
+    if (cursor.id === page.id) {
+      window.alert('不能移动到自己的子文档下');
+      return;
+    }
+    cursor = cursor.parentId ? wiki.getPage(cursor.parentId) : null;
+  }
+
+  if (!confirm(`把「${page.title}」移动到「${targetLabel}」之下？`)) return;
+  try {
+    await wiki.movePage(page.id, {
+      targetSpaceId,
+      targetParentPageId,
+    });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '移动失败');
+  }
+}
+
+/**
+ * 拖到树根层空白处：
+ * - 空间 → 上提到当前知识库根层（成为根空间的直接子空间）
+ * - 文档 → 移到当前根空间的最外层
+ */
+async function onDropRoot(dragged: BranchNode) {
+  const root = scopedRoot.value;
+  if (!root) return;
+  const rootSpaceId = root.id;
+
+  if (dragged.kind === 'space') {
+    if (!dragged.spaceId || dragged.spaceId === rootSpaceId) return;
+    const space = wiki.getSpace(dragged.spaceId);
+    if (!space || !wiki.canManageSpace(space)) return;
+    // 已经是根层的直接子级：无变化
+    if (space.parentId === rootSpaceId) return;
+    if (!confirm(`把「${space.name}」移动到「${root.name}」根层？`)) return;
+    try {
+      await wiki.moveSpace(dragged.spaceId, rootSpaceId);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : '移动失败');
+    }
+    return;
+  }
+
+  if (dragged.kind !== 'folder' && dragged.kind !== 'file') return;
+  if (!dragged.pageId) return;
+  const page = wiki.getPage(dragged.pageId);
+  if (!page) return;
+  if (page.spaceId === rootSpaceId && (page.parentId ?? null) === null) return;
+  if (!confirm(`把「${page.title}」移动到「${root.name}」的根层？`)) return;
+  try {
+    await wiki.movePage(page.id, { targetSpaceId: rootSpaceId, targetParentPageId: null });
+  } catch (e) {
+    window.alert(e instanceof Error ? e.message : '移动失败');
+  }
+}
+
+/** 根空间右键目标：首页=新建知识库；wiki 内=在该根空间内新建文档/子空间 */
+function rootContextTarget(): TreeContextTarget {
+  const space = isHome.value ? undefined : scopedRoot.value;
+  return { kind: 'root', spaceId: space?.id, label: space?.name };
+}
+
 function onRootContextMenu(e: MouseEvent) {
   e.preventDefault();
   e.stopPropagation();
-  openMenu(e, { kind: 'root' });
+  openMenu(e, rootContextTarget());
 }
 
+/** 首页知识库列表项右键：按空间处理（新建文档/子空间、重命名、迁移、删除） */
+function onKnowledgeBaseContextMenu(spaceId: string, e: MouseEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+  openMenu(e, { kind: 'space', spaceId, label: wiki.getSpace(spaceId)?.name });
+}
+
+/** 侧栏头部「+」：首页=新建知识库；wiki 内=在根空间新建 */
+const showHeadAdd = computed(() => {
+  if (isHome.value) return wiki.isPlatformAdmin || !myKnowledgeBases.value.length;
+  const space = scopedRoot.value;
+  if (!space) return false;
+  return wiki.canCreateSubSpace(space) || wiki.canCreatePageInSpace(space);
+});
+
+function onHeadAdd(e: MouseEvent) {
+  openMenu(e, rootContextTarget());
+}
 </script>
 
 <template>
   <aside
     class="wiki-tree"
-    :class="{ 'wiki-tree--resizing': resizing, 'wiki-tree--mobile-open': ui.sidebarMobileOpen }"
+    :class="{
+      'wiki-tree--resizing': resizing,
+      'wiki-tree--mobile-open': ui.sidebarMobileOpen,
+      'wiki-tree--collapsed': collapsed,
+    }"
   >
-    <nav class="wiki-tree__nav" aria-label="文档目录">
-      <button
-        type="button"
-        class="wiki-tree__home"
-        :class="{ 'wiki-tree__home--active': isSpacesHome && !focusSpaceId }"
-        @click="router.push({ name: 'spaces' })"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/>
-        </svg>
-        <span>文档首页</span>
-      </button>
+    <!-- 折叠态：只留一个展开把手 -->
+    <button
+      v-if="collapsed"
+      type="button"
+      class="wiki-tree__expand"
+      aria-label="展开目录"
+      @click="collapsed = false"
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <path d="M9 18l6-6-6-6" />
+      </svg>
+    </button>
 
-      <button
-        type="button"
-        class="wiki-tree__home wiki-tree__home--secondary"
-        :class="{ 'wiki-tree__home--active': isMyDocuments }"
-        @click="router.push({ name: 'my-documents' })"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-          <path d="M14 2v6h6"/>
-        </svg>
-        <span>我的文档</span>
-      </button>
+    <template v-else>
+      <header class="wiki-tree__head" @contextmenu="onRootContextMenu">
+        <div class="wiki-tree__head-text">
+          <span class="wiki-tree__head-title">{{ headTitle }}</span>
+          <span class="wiki-tree__head-sub">{{ headSub }}</span>
+        </div>
+        <button
+          v-if="showHeadAdd"
+          type="button"
+          class="wiki-tree__head-btn"
+          :title="isHome ? '新建知识库' : '新建文档 / 子空间'"
+          :aria-label="isHome ? '新建知识库' : '新建文档 / 子空间'"
+          @click="onHeadAdd"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="wiki-tree__head-btn"
+          title="隐藏目录"
+          aria-label="隐藏目录"
+          @click="collapsed = true"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+      </header>
 
-      <div class="wiki-tree__section" @contextmenu="onRootContextMenu">
-        <span class="wiki-tree__section-label">{{ focusSpaceId ? '空间目录' : '目录' }}</span>
+      <nav class="wiki-tree__nav" aria-label="文档目录" @contextmenu="onRootContextMenu">
+        <!-- 首页：知识库列表（不展示任何文件内容/目录树） -->
+        <ul v-if="isHome" class="kb-list">
+          <li v-for="s in knowledgeBases" :key="s.id">
+            <button
+              type="button"
+              class="kb-item"
+              :class="{ 'kb-item--active': activeSpaceId === s.id }"
+              :title="s.name"
+              @click="openKnowledgeBase(s.id)"
+              @contextmenu="onKnowledgeBaseContextMenu(s.id, $event)"
+            >
+              <span class="kb-item__icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                </svg>
+              </span>
+              <span class="kb-item__label">{{ s.name }}</span>
+              <span class="kb-item__chevron" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <path d="M9 18l6-6-6-6" />
+                </svg>
+              </span>
+            </button>
+          </li>
+          <template v-if="myKnowledgeBases.length">
+            <li class="kb-section">我的知识库</li>
+            <li v-for="s in myKnowledgeBases" :key="s.id">
+              <button
+                type="button"
+                class="kb-item"
+                :class="{ 'kb-item--active': activeSpaceId === s.id }"
+                :title="s.name"
+                @click="openKnowledgeBase(s.id)"
+                @contextmenu="onKnowledgeBaseContextMenu(s.id, $event)"
+              >
+                <span class="kb-item__icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                  </svg>
+                </span>
+                <span class="kb-item__label">{{ s.name }}</span>
+                <span class="kb-item__chevron" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <path d="M9 18l6-6-6-6" />
+                  </svg>
+                </span>
+              </button>
+            </li>
+          </template>
+          <li v-if="!knowledgeBases.length && !myKnowledgeBases.length" class="kb-empty">
+            暂无知识库，点右上角 + 新建
+          </li>
+        </ul>
 
-        <template v-if="personalTreeNodes.length">
-          <p class="wiki-tree__group-label">我的空间</p>
+        <!-- 进入 wiki：只显示该根目录下的目录树 -->
+        <template v-else>
           <WikiTreeBranch
-            :nodes="personalTreeNodes"
+            v-if="scopedTreeNodes.length"
+            :nodes="scopedTreeNodes"
             :expanded="expanded"
             :active-page-id="activePageId"
             :active-space-id="activeSpaceId"
+            :root-space-id="scopedRoot?.id"
             @toggle="toggle"
             @select="onSelect"
             @contextmenu="onNodeContextMenu"
+            @drop="onDrop"
+            @drop-root="onDropRoot"
           />
+          <p v-else class="wiki-tree__empty">此知识库暂无内容</p>
         </template>
-
-        <template v-if="sharedTreeNodes.length">
-          <p v-if="personalTreeNodes.length" class="wiki-tree__group-label">共享空间</p>
-          <WikiTreeBranch
-            :nodes="sharedTreeNodes"
-            :expanded="expanded"
-            :active-page-id="activePageId"
-            :active-space-id="activeSpaceId"
-            @toggle="toggle"
-            @select="onSelect"
-            @contextmenu="onNodeContextMenu"
-          />
-        </template>
-
-        <p v-if="!personalTreeNodes.length && !sharedTreeNodes.length" class="wiki-tree__empty">
-          暂无空间
-        </p>
-      </div>
-    </nav>
+      </nav>
+    </template>
 
     <WikiTreeContextMenu
       v-if="menuOpen"
@@ -389,7 +716,7 @@ function onRootContextMenu(e: MouseEvent) {
 
     <SlModal
       v-model="showCreateSpace"
-      :title="createSpaceAsRoot ? '新建共享空间' : '新建子空间'"
+      :title="createSpaceAsRoot ? '新建知识库' : '新建子空间'"
       width="400px"
     >
       <p v-if="createSpaceParentLabel" class="wiki-tree__subspace-hint">
@@ -397,8 +724,8 @@ function onRootContextMenu(e: MouseEvent) {
       </p>
       <SlInput
         v-model="newSpaceName"
-        :label="createSpaceAsRoot ? '空间名称' : '子空间名称'"
-        placeholder="例如：2024 软工实训"
+        :label="createSpaceAsRoot ? '知识库名称' : '子空间名称'"
+        placeholder="例如：研发知识库"
       />
       <template #footer>
         <SlButton variant="secondary" @click="showCreateSpace = false">取消</SlButton>
@@ -411,6 +738,21 @@ function onRootContextMenu(e: MouseEvent) {
       <template #footer>
         <SlButton variant="secondary" @click="showRenameSpace = false">取消</SlButton>
         <SlButton :disabled="!renameSpaceName.trim()" @click="submitRenameSpace">保存</SlButton>
+      </template>
+    </SlModal>
+
+    <SlModal v-model="showMoveSpace" title="迁移至空间" width="420px">
+      <p class="wiki-tree__subspace-hint">
+        将「{{ moveSpaceName }}」连同其子空间与文档一起迁移到所选空间之下。
+      </p>
+      <label class="wiki-tree__publish-label">目标空间</label>
+      <select v-model="moveTargetSpaceId" class="wiki-tree__publish-select">
+        <option v-if="!movableSpaces.length" value="" disabled>暂无可选空间</option>
+        <option v-for="s in movableSpaces" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </select>
+      <template #footer>
+        <SlButton variant="secondary" @click="showMoveSpace = false">取消</SlButton>
+        <SlButton :disabled="!moveTargetSpaceId" @click="submitMoveSpace">迁移</SlButton>
       </template>
     </SlModal>
 
@@ -466,6 +808,10 @@ function onRootContextMenu(e: MouseEvent) {
   top: 0;
   align-self: flex-start;
   font-family: var(--iwiki-font-sidebar);
+  transition: width var(--iwiki-duration) var(--iwiki-ease);
+}
+.wiki-tree--collapsed {
+  width: 2.75rem;
 }
 .wiki-tree--resizing { user-select: none; }
 .wiki-tree__resize {
@@ -473,36 +819,162 @@ function onRootContextMenu(e: MouseEvent) {
   cursor: col-resize; z-index: 2; touch-action: none;
 }
 .wiki-tree__resize:hover { background: var(--iwiki-ring); }
-.wiki-tree__brand-bar {
-  display: none;
+
+.wiki-tree__expand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin: 0.75rem auto 0;
+  border: none;
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  color: var(--iwiki-fg-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
 }
+.wiki-tree__expand:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
+
+.wiki-tree__head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.875rem 0.75rem 0.625rem;
+  flex-shrink: 0;
+}
+.wiki-tree__head-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.wiki-tree__head-title {
+  font-family: var(--iwiki-font-display);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  font-style: italic;
+  font-synthesis: style;
+  letter-spacing: -0.015em;
+  color: var(--iwiki-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wiki-tree__head-sub {
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wiki-tree__head-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--iwiki-radius-sm);
+  background: transparent;
+  color: var(--iwiki-muted-fg);
+  cursor: pointer;
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              color var(--iwiki-duration) var(--iwiki-ease);
+}
+.wiki-tree__head-btn:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
+
 .wiki-tree__nav {
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
-  overscroll-behavior: contain; padding: 0.75rem 0.5rem 1.5rem;
+  overscroll-behavior: contain; padding: 0.25rem 0.5rem 1.5rem;
   -webkit-overflow-scrolling: touch;
 }
-.wiki-tree__home {
-  display: flex; align-items: center; gap: 0.5rem; width: 100%;
-  min-height: 2rem; padding: 0.375rem 0.5rem; margin-bottom: 1px;
-  border: none; background: transparent; font-family: inherit; font-size: 0.8125rem;
-  font-weight: 400; line-height: 1.45; color: var(--iwiki-fg-secondary);
-  border-radius: var(--iwiki-radius); cursor: pointer;
-  transition: background var(--iwiki-duration) var(--iwiki-ease), color var(--iwiki-duration) var(--iwiki-ease);
+
+/* 首页知识库列表 */
+.kb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
-.wiki-tree__home svg { flex-shrink: 0; opacity: 0.75; }
-.wiki-tree__home:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
-.wiki-tree__home--active { background: var(--iwiki-primary-soft); color: var(--iwiki-primary); font-weight: 500; }
-.wiki-tree__home--active svg { opacity: 1; color: var(--iwiki-primary); }
-.wiki-tree__home--secondary { margin-bottom: 0.625rem; }
-.wiki-tree__section { padding-top: 0.5rem; margin-top: 0.25rem; border-top: 1px solid var(--iwiki-border-subtle); }
-.wiki-tree__section-label {
-  display: block; padding: 0.375rem 0.5rem 0.25rem; font-size: 0.75rem;
-  font-weight: 600; letter-spacing: 0; color: var(--iwiki-fg);
+.kb-item {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.3125rem 0.375rem;
+  border: none;
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--iwiki-duration) var(--iwiki-ease),
+              color var(--iwiki-duration) var(--iwiki-ease);
 }
-.wiki-tree__group-label {
-  margin: 0.5rem 0.25rem 0.25rem; padding: 0 0.25rem;
-  font-size: 0.6875rem; font-weight: 500; color: var(--iwiki-muted-fg);
+.kb-item:hover { background: var(--iwiki-muted); color: var(--iwiki-fg); }
+.kb-item--active { background: var(--iwiki-primary-soft); color: var(--iwiki-primary); font-weight: 500; }
+.kb-item__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  border-radius: var(--iwiki-radius-sm);
+  background: var(--iwiki-primary-soft);
+  color: var(--iwiki-primary);
 }
+.kb-item__icon svg { width: 12px; height: 12px; }
+.kb-item--active .kb-item__icon {
+  background: var(--iwiki-primary);
+  color: var(--iwiki-primary-fg);
+}
+.kb-item__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.kb-item__count {
+  flex-shrink: 0;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--iwiki-muted-fg);
+}
+.kb-item__chevron {
+  flex-shrink: 0;
+  display: flex;
+  color: var(--iwiki-muted-fg);
+  opacity: 0.55;
+  transition: opacity var(--iwiki-duration) var(--iwiki-ease);
+}
+.kb-item:hover .kb-item__chevron { opacity: 1; }
+.kb-section {
+  margin: 0.75rem 0 0.375rem;
+  padding: 0.5rem 0.5rem 0;
+  border-top: 1px solid var(--iwiki-border);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--iwiki-fg);
+}
+.kb-empty {
+  padding: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--iwiki-muted-fg);
+}
+
 .wiki-tree__empty {
   margin: 0; padding: 0.375rem 0.5rem 0.75rem; font-size: 0.75rem;
   color: var(--iwiki-muted-fg); line-height: 1.5;
@@ -524,6 +996,7 @@ function onRootContextMenu(e: MouseEvent) {
     max-height: none; transform: translateX(-100%);
     transition: transform 0.25s var(--iwiki-ease); box-shadow: var(--iwiki-shadow-lg);
   }
+  .wiki-tree--collapsed { width: min(var(--iwiki-sidebar-w), 85vw); }
   .wiki-tree--mobile-open { transform: translateX(0); }
   .wiki-tree__resize { display: none; }
 }

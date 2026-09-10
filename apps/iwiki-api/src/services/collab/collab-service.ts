@@ -17,6 +17,7 @@ import { normalizeMarkdownContent } from '../markdown-normalize.js';
 import { ensureInitialRevision, appendRevision } from './revision-writer.js';
 import { getLatestRevNo, getLatestPageText, loadRevisionText } from './revision-loader.js';
 import { enqueueWrite } from './write-queue.js';
+import { setPublished } from '../page-state.js';
 import { MAX_LINES } from './types.js';
 
 function assertEditable(pageId: string, userId: string, userRole?: string) {
@@ -160,6 +161,8 @@ export function savePageWithMerge(input: SavePageInput): Promise<SavePageResult>
       input.pageId,
       input.userId
     );
+    // 协同保存即正式发布：新建的未发布草稿在第一次保存后对可见性允许的用户可见
+    setPublished(input.pageId, true);
 
     const updated = mapPage(
       db.prepare('SELECT * FROM pages WHERE id = ?').get(input.pageId) as Parameters<
@@ -203,6 +206,7 @@ export function resolveConflictSave(
 
     recordPageEditors(pageId, page.editorId, userId);
     db.prepare('DELETE FROM page_drafts WHERE page_id = ? AND user_id = ?').run(pageId, userId);
+    setPublished(pageId, true);
 
     const updated = mapPage(
       db.prepare('SELECT * FROM pages WHERE id = ?').get(pageId) as Parameters<typeof mapPage>[0]

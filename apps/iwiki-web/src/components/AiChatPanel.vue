@@ -48,6 +48,9 @@ const sessionsOpen = ref(false);
 const mountOpen = ref(false);
 const pickerOpen = ref(false);
 const pickerQuery = ref('');
+const writingOpen = ref(false);
+const writingLang = ref('英语');
+const writingRunning = ref(false);
 const inputRef = ref<HTMLTextAreaElement | null>(null);
 const historyRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
@@ -655,6 +658,62 @@ function selectModel(id: string) {
   modelOpen.value = false;
 }
 
+/* ---- 写作助手（总结 / 续写 / 翻译）：并入同一面板，不再单独开弹窗 ---- */
+type WritingTask = 'summarize' | 'continue' | 'translate';
+
+const WRITING_TASKS: { value: WritingTask; label: string }[] = [
+  { value: 'summarize', label: '总结全文' },
+  { value: 'continue', label: '续写扩展' },
+  { value: 'translate', label: '翻译全文' },
+];
+
+const WRITING_LANGUAGES = ['英语', '日语', '韩语', '法语', '德语', '俄语', '西班牙语', '繁体中文'];
+
+/** 当前文档正文（写作助手的输入） */
+const docContent = computed(() => {
+  const id = effectivePageId.value;
+  if (!id) return '';
+  return wiki.getPage(id)?.content ?? '';
+});
+
+const docTitle = computed(() => {
+  const id = effectivePageId.value;
+  return id ? wiki.getPage(id)?.title ?? '' : '';
+});
+
+const canUseWriting = computed(
+  () => effectiveContext.value === 'document' && Boolean(docContent.value.trim())
+);
+
+function toggleWriting() {
+  writingOpen.value = !writingOpen.value;
+  if (writingOpen.value) {
+    sessionsOpen.value = false;
+    mountOpen.value = false;
+    modelOpen.value = false;
+    pickerOpen.value = false;
+    void refreshAiStatus();
+  }
+}
+
+/** 写作任务同样走对话流：提问 → 流式回答，结果可引用、可继续追问 */
+async function runWriting(task: WritingTask) {
+  if (writingRunning.value || streaming.value) return;
+  if (!canUseWriting.value) return;
+  const label = WRITING_TASKS.find((t) => t.value === task)?.label ?? '';
+  const extra =
+    task === 'translate' ? `，目标语言：${writingLang.value}。请保留 Markdown 结构` : '';
+  const question = `请对当前文档《${docTitle.value}》执行「${label}」${extra}。`;
+  writingRunning.value = true;
+  try {
+    input.value = question;
+    writingOpen.value = false;
+    await send();
+  } finally {
+    writingRunning.value = false;
+  }
+}
+
 function collapseInline() {
   if (streaming.value) return;
   if (messages.value.length > 0) return;
@@ -685,6 +744,7 @@ function onDocumentPointerDown(e: MouseEvent) {
   sessionsOpen.value = false;
   mountOpen.value = false;
   pickerOpen.value = false;
+  writingOpen.value = false;
 
   if (canCollapseOnOutsideClick()) {
     collapseInline();
@@ -775,7 +835,7 @@ onUnmounted(() => {
               class="ai-panel__tool-btn"
               :aria-expanded="sessionsOpen"
               title="历史对话"
-              @click="sessionsOpen = !sessionsOpen; mountOpen = false; modelOpen = false"
+              @click="sessionsOpen = !sessionsOpen; mountOpen = false; modelOpen = false; writingOpen = false"
             >
               历史
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -831,13 +891,48 @@ onUnmounted(() => {
             新建
           </button>
 
+          <div v-if="canUseWriting" class="ai-panel__writing-wrap">
+            <button
+              type="button"
+              class="ai-panel__tool-btn"
+              :class="{ 'ai-panel__tool-btn--on': writingOpen }"
+              :aria-expanded="writingOpen"
+              title="写作助手"
+              @click="toggleWriting"
+            >
+              写作
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M6 9l6 6 6-6"/>
+              </svg>
+            </button>
+            <div v-if="writingOpen" class="ai-panel__writing-menu">
+              <p class="ai-panel__writing-title">对《{{ docTitle }}》执行</p>
+              <button
+                v-for="t in WRITING_TASKS"
+                :key="t.value"
+                type="button"
+                class="ai-panel__writing-item"
+                :disabled="writingRunning || streaming"
+                @click="runWriting(t.value)"
+              >
+                {{ t.label }}
+              </button>
+              <div class="ai-panel__writing-lang">
+                <span>目标语言</span>
+                <select v-model="writingLang" :disabled="writingRunning || streaming">
+                  <option v-for="lang in WRITING_LANGUAGES" :key="lang" :value="lang">{{ lang }}</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
           <div v-if="availableModels.length > 0" class="ai-panel__model-wrap">
             <button
               type="button"
               class="ai-panel__model-btn"
               :aria-expanded="modelOpen"
               :disabled="availableModels.length <= 1"
-              @click="availableModels.length > 1 && (modelOpen = !modelOpen)"
+              @click="availableModels.length > 1 && (modelOpen = !modelOpen, writingOpen = false)"
             >
               {{ currentModelLabel }}
               <svg
@@ -899,7 +994,7 @@ onUnmounted(() => {
             type="button"
             class="ai-panel__mount-btn"
             :aria-expanded="mountOpen"
-            @click="mountOpen = !mountOpen; sessionsOpen = false; modelOpen = false"
+            @click="mountOpen = !mountOpen; sessionsOpen = false; modelOpen = false; writingOpen = false"
           >
             <span class="ai-panel__mount-label">挂载</span>
             <span class="ai-panel__mount-value">{{ mountLabel }}</span>
@@ -968,7 +1063,7 @@ onUnmounted(() => {
       </div>
 
       <p v-if="aiAvailable === false" class="ai-panel__warn">
-        AI 未配置：请管理员在「平台管理 → AI 问答」填写 DeepSeek / MiMo API Key，或添加自定义 OpenAI 兼容 / vLLM 端点；也可在服务器 <code>.env</code> 设置 <code>DEEPSEEK_API_KEY</code> / <code>MIMO_API_KEY</code> 后重启 API。
+        AI 未配置：请管理员在「平台管理 → AI 问答」填写 DeepSeek API Key，或添加自定义 OpenAI 兼容 / vLLM 端点。
       </p>
 
       <div class="ai-panel__body">
@@ -1342,9 +1437,71 @@ onUnmounted(() => {
 }
 .ai-panel__sessions-wrap,
 .ai-panel__model-wrap,
+.ai-panel__writing-wrap,
 .ai-panel__mount-wrap {
   position: relative;
   flex-shrink: 0;
+}
+.ai-panel__writing-menu {
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  left: 0;
+  width: 13rem;
+  padding: 0.375rem;
+  background: #fff;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius);
+  box-shadow: var(--iwiki-shadow-md);
+  z-index: 20;
+}
+.ai-panel__writing-title {
+  margin: 0.125rem 0.25rem 0.375rem;
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-panel__writing-item {
+  display: block;
+  width: 100%;
+  padding: 0.4375rem 0.5rem;
+  border: none;
+  border-radius: var(--iwiki-radius);
+  background: transparent;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  color: var(--iwiki-fg);
+  text-align: left;
+  cursor: pointer;
+}
+.ai-panel__writing-item:hover:not(:disabled) { background: var(--iwiki-muted); }
+.ai-panel__writing-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.ai-panel__writing-lang {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+  padding: 0.375rem 0.5rem 0.25rem;
+  border-top: 1px solid var(--iwiki-border-subtle);
+  font-size: 0.6875rem;
+  color: var(--iwiki-muted-fg);
+}
+.ai-panel__writing-lang select {
+  flex: 1;
+  min-width: 0;
+  padding: 0.1875rem 0.375rem;
+  border: 1px solid var(--iwiki-border-subtle);
+  border-radius: var(--iwiki-radius-sm);
+  background: #fff;
+  font-family: inherit;
+  font-size: 0.6875rem;
+  color: var(--iwiki-fg);
+}
+.ai-panel__tool-btn--on {
+  background: var(--iwiki-primary-soft);
+  border-color: rgba(59, 130, 246, 0.22);
+  color: var(--iwiki-primary);
 }
 .ai-panel__sessions-menu,
 .ai-panel__model-menu,
