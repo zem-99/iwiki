@@ -15,12 +15,17 @@ export interface TeamGrant {
   role: 'viewer' | 'editor';
 }
 
-const props = defineProps<{
-  modelValue: TeamGrant[];
-  label?: string;
-  /** 是否允许「可编辑」；关闭时只能授「可查看」 */
-  allowEditor?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: TeamGrant[];
+    label?: string;
+    /** 是否允许「可编辑」；关闭时只能授「可查看」 */
+    allowEditor?: boolean;
+  }>(),
+  // 注意：Vue 会把未传的 boolean prop 转成 false，必须显式给默认值，
+  // 否则「可编辑」按钮会整块不渲染
+  { allowEditor: true }
+);
 
 const emit = defineEmits<{ 'update:modelValue': [v: TeamGrant[]] }>();
 
@@ -109,7 +114,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside));
             可查看
           </button>
           <button
-            v-if="allowEditor !== false"
+            v-if="allowEditor"
             type="button"
             class="team-grant__role"
             :class="{ 'team-grant__role--on': g.role === 'editor' }"
