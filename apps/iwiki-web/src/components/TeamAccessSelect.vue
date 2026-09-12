@@ -247,12 +247,10 @@ onBeforeUnmount(() => document.removeEventListener('click', onClickOutside));
 .team-grant__remove:hover {
   color: var(--iwiki-fg, #111827);
 }
+/* 放在文档流内（而非绝对定位浮层）：弹窗正文可滚动后，浮层会被裁切，
+   「展开后看不到内容」正是这个原因。改为内联展开，内容始终可见。 */
 .team-grant__dropdown {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
+  margin-top: 0.375rem;
   max-height: 14rem;
   overflow-y: auto;
   background: var(--iwiki-bg, #fff);

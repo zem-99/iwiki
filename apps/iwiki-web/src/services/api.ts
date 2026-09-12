@@ -287,6 +287,12 @@ export const api = {
         title: string;
         updatedAt: string;
         visibility: import('@/stores/wiki').PageVisibility;
+        editorId?: string;
+        editor?: string;
+        editors?: { id: string; name: string }[];
+        editorUserIds?: string[];
+        allowedUserIds?: string[];
+        allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
       };
     }>(`/pages/${pageId}/meta`);
   },
