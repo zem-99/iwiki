@@ -380,6 +380,11 @@ export const api = {
     return request<{ teams: JoinableTeam[] }>(`/teams/discover${qs}`);
   },
 
+  /** 我所在的用户组 id（轻量，入组/退组后即时刷新） */
+  getMyTeamIds() {
+    return request<{ teamIds: string[] }>(`/teams/me/ids`);
+  },
+
   /** 我发起的入组申请 */
   listMyTeamJoinRequests() {
     return request<{ requests: TeamJoinRequest[] }>(`/teams/me/join-requests`);

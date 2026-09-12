@@ -231,6 +231,16 @@ export const useWikiStore = defineStore('wiki', () => {
     return `${spaceId}::${parentPageId ?? ''}`;
   }
 
+  /** 重新拉取「我所在的用户组」：入组/退组后调用，保持前端判权与服务端一致 */
+  async function refreshMyTeamIds() {
+    try {
+      const { teamIds } = await api.getMyTeamIds();
+      myTeamIds.value = teamIds ?? [];
+    } catch {
+      /* 拉取失败保留旧值，服务端仍会兜底判定 */
+    }
+  }
+
   function reset() {
     initialized.value = false;
     loading.value = false;
@@ -1124,6 +1134,7 @@ export const useWikiStore = defineStore('wiki', () => {
     hotPages,
     grantedPageIds,
     myTeamIds,
+    refreshMyTeamIds,
     reset,
     bootstrap,
     ensureInitialized,
