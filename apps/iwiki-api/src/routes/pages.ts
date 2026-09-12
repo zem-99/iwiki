@@ -9,6 +9,7 @@ import {
   canViewSpace,
   getAllowedPageTeamsByPage,
   getAllowedUserIdsByPage,
+  getUserNameMap,
   getGrantedPageIds,
   getSpaceRow,
   mapPage,
@@ -20,6 +21,7 @@ import {
   withCreatorAllowed,
   getTeamMemberRole,
   normalizeTeamGrants,
+  sanitizeUserName,
 } from '../services/permission.js';
 import { isPlatformAdmin } from '../services/platform-admin.js';
 import type { SpaceAccessRole, Visibility } from '../types.js';
@@ -211,6 +213,7 @@ router.get('/picker', authMiddleware, (req, res) => {
     .all() as Parameters<typeof mapPageTreeMeta>[0][];
   const allowedByPage = getAllowedUserIdsByPage();
   const teamsByPage = getAllowedPageTeamsByPage();
+  const userNames = getUserNameMap();
   const spaceCache = new Map<string, ReturnType<typeof mapSpace>>();
   const out: {
     id: string;
@@ -229,7 +232,12 @@ router.get('/picker', authMiddleware, (req, res) => {
       space = mapSpace(spaceRow);
       spaceCache.set(row.space_id, space);
     }
-    if (!canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? [], teamsByPage.get(row.id) ?? []), space, userId, granted))
+    if (!canViewPage(mapPageTreeMeta(
+        row,
+        allowedByPage.get(row.id) ?? [],
+        teamsByPage.get(row.id) ?? [],
+        userNames
+      ), space, userId, granted))
       continue;
     if (q && !row.title.toLowerCase().includes(q)) continue;
     out.push({
@@ -255,6 +263,7 @@ router.get('/:pageId/path', authMiddleware, (req, res) => {
   const spaceCache = new Map<string, ReturnType<typeof mapSpace>>();
   const allowedByPage = getAllowedUserIdsByPage();
   const teamsByPage = getAllowedPageTeamsByPage();
+  const userNames = getUserNameMap();
 
   const chain: { id: string; title: string; spaceId: string }[] = [];
   let cursor: string | null = req.params.pageId;
@@ -276,7 +285,12 @@ router.get('/:pageId/path', authMiddleware, (req, res) => {
       spaceCache.set(row.space_id, space);
     }
     if (
-      !canViewPage(mapPageTreeMeta(row, allowedByPage.get(row.id) ?? [], teamsByPage.get(row.id) ?? []), space, userId, granted)
+      !canViewPage(mapPageTreeMeta(
+        row,
+        allowedByPage.get(row.id) ?? [],
+        teamsByPage.get(row.id) ?? [],
+        userNames
+      ), space, userId, granted)
     ) {
       // 祖先不可见时截断路径，避免泄露标题
       break;
@@ -447,6 +461,13 @@ router.get('/:pageId/meta', authMiddleware, (req, res) => {
       title: page.title,
       updatedAt: page.updatedAt,
       visibility: page.visibility,
+      // 轻量详情：目录元数据只有创建者、没有协作者，弹窗（编辑人/权限）按需补全
+      editorId: page.editorId,
+      editor: page.editor,
+      editors: page.editors ?? [],
+      editorUserIds: page.editorUserIds ?? [],
+      allowedUserIds: page.allowedUserIds ?? [],
+      allowedTeams: page.allowedTeams ?? [],
     },
   });
 });
@@ -517,7 +538,7 @@ router.get('/:pageId/readers', authMiddleware, (req, res) => {
   res.json({
     readers: readers.map((r) => ({
       userId: r.user_id,
-      name: r.name ?? '未知用户',
+      name: sanitizeUserName(r.name),
       avatarUrl: r.avatar_url?.trim() || undefined,
       readAt: r.viewed_at,
     })),

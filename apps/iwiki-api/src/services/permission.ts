@@ -2,6 +2,35 @@ import { db } from '../db/init.js';
 import type { Page, Space, SpaceAccessRole, TeamMemberRole, User, Visibility } from '../types.js';
 import { isPlatformAdmin } from './platform-admin.js';
 
+/**
+ * 姓名清洗。
+ * OAuth 同步历史上会把源站的 "NULL"/"null"/空白落库（真实存在这样的行），
+ * 直接渲染会出现「名字是 NULL」或「编辑人：空」。这里统一兜底。
+ */
+export function sanitizeUserName(raw: string | null | undefined, fallback = '未知用户'): string {
+  const text = (raw ?? '').trim();
+  if (!text) return fallback;
+  if (/^(null|undefined|nil|none|-|--)$/i.test(text)) return fallback;
+  return text;
+}
+
+/**
+ * 用户 id → 显示名。目录/列表元数据一次要映射几十上百行，
+ * 逐行查 users 会造成 N+1，这里整表缓存（users 量级很小）。
+ */
+let userNameMapCache: Map<string, string> | null = null;
+
+export function invalidateUserNameMap(): void {
+  userNameMapCache = null;
+}
+
+export function getUserNameMap(): Map<string, string> {
+  if (userNameMapCache) return userNameMapCache;
+  const rows = db.prepare('SELECT id, name FROM users').all() as { id: string; name: string }[];
+  userNameMapCache = new Map(rows.map((r) => [r.id, sanitizeUserName(r.name)]));
+  return userNameMapCache;
+}
+
 function getPageEditorIds(pageId: string): string[] {
   return (
     db.prepare('SELECT user_id FROM page_editors WHERE page_id = ?').all(pageId) as {
@@ -80,7 +109,7 @@ export function getUserById(id: string): User | undefined {
   if (!row) return undefined;
   return {
     id: row.id,
-    name: row.name,
+    name: sanitizeUserName(row.name),
     role: row.role,
     email: row.email,
     avatarUrl: row.avatar_url?.trim() || undefined,
@@ -158,7 +187,7 @@ export function mapPage(row: {
     content: row.content,
     visibility: row.visibility,
     editorId: row.editor_id,
-    editor: editor?.name ?? '未知',
+    editor: sanitizeUserName(editor?.name),
     viewCount: row.view_count,
     updatedAt: row.updated_at,
     allowedUserIds: getAllowedUserIds('page', row.id),
@@ -184,7 +213,12 @@ export function mapPageTreeMeta(
     published?: number | null;
   },
   allowedUserIds: string[],
-  allowedTeams: { teamId: string; role: SpaceAccessRole }[] = []
+  allowedTeams: { teamId: string; role: SpaceAccessRole }[] = [],
+  /**
+   * 用户 id → 名称（调用方用 getUserNameMap() 批量传入，避免 N+1）。
+   * 不传则 editor 为空：前端「编辑人」会显示空白，所以各调用点都应传入。
+   */
+  userNames?: Map<string, string>
 ): Page {
   return {
     id: row.id,
@@ -193,7 +227,7 @@ export function mapPageTreeMeta(
     title: row.title,
     content: '',
     updatedAt: row.updated_at,
-    editor: '',
+    editor: userNames ? sanitizeUserName(userNames.get(row.editor_id)) : '',
     editorId: row.editor_id,
     visibility: row.visibility,
     allowedUserIds,
@@ -414,10 +448,10 @@ export function getPageEditorsForDisplay(
   pageId: string
 ): { id: string; name: string }[] {
   const ids = [...new Set([creatorId, ...getPageEditorIds(pageId)])];
-  return ids.map((id) => {
-    const u = getUserById(id);
-    return { id, name: u?.name ?? '未知' };
-  });
+  const names = getUserNameMap();
+  return ids
+    .filter((id) => Boolean(id))
+    .map((id) => ({ id, name: sanitizeUserName(names.get(id)) }));
 }
 
 export function setAllowedUsers(table: 'space' | 'page', id: string, userIds: string[]) {
