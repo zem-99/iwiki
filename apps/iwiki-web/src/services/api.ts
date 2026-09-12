@@ -240,6 +240,8 @@ export const api = {
       pages: import('@/stores/wiki').WikiPage[];
       grantedPageIds: string[];
       pendingRequestPageIds?: string[];
+      /** 我所在的用户组 id */
+      myTeamIds?: string[];
     }>('/bootstrap');
   },
 
@@ -633,6 +635,7 @@ export const api = {
       content: string;
       visibility: string;
       allowedUserIds: string[];
+      allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     }
   ) {
     return request<{ ok: boolean; updatedAt: string }>(`/pages/${pageId}/draft`, {
@@ -652,6 +655,7 @@ export const api = {
       content: string;
       visibility: string;
       allowedUserIds: string[];
+      allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     }
   ) {
     return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}/draft/publish`, {
@@ -681,6 +685,7 @@ export const api = {
     title?: string;
     visibility?: string;
     allowedUserIds?: string[];
+    allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     editorUserIds?: string[];
     editorMode?: 'rich' | 'markdown';
   }) {
@@ -720,6 +725,7 @@ export const api = {
       title?: string;
       visibility?: string;
       allowedUserIds?: string[];
+      allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     }
   ) {
     return request<{

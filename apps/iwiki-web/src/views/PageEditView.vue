@@ -6,6 +6,7 @@ import type { DocumentTemplate } from '@/stores/wiki';
 import { api } from '@/services/api';
 import { SlButton, SlModal, SlMarkdownSplitEditor, SlMarkdownEditor, SlSpinner } from '@sse/ui';
 import UserMultiSelect from '@/components/UserMultiSelect.vue';
+import TeamAccessSelect from '@/components/TeamAccessSelect.vue';
 
 const router = useRouter();
 
@@ -32,6 +33,7 @@ const {
   visibility,
   viewerMembers,
   editorMembers,
+  pageTeams,
   visibilityOptions,
   saveDraftNow,
   publish,
@@ -52,7 +54,8 @@ async function saveDraft() {
       title.value,
       content.value,
       visibility.value,
-      viewerMembers.value.map((u) => u.id)
+      viewerMembers.value.map((u) => u.id),
+      pageTeams.value.map((t) => ({ teamId: t.teamId, role: t.role }))
     );
     draftSavedAt.value = new Date().toISOString();
     hasDraft.value = true;
@@ -308,6 +311,13 @@ async function uploadFile(file: File, onProgress?: (percent: number) => void) {
             :locked-ids="[creatorId]"
             placeholder="搜索用户名，添加可编辑的成员…"
           />
+        </div>
+        <div class="doc-edit__perm-group">
+          <h3 class="doc-edit__perm-label">用户组批量授权</h3>
+          <p class="doc-edit__perm-hint">
+            整组授权：组成员动态生效，后续新入组成员也会自动获得对应权限
+          </p>
+          <TeamAccessSelect v-model="pageTeams" />
         </div>
       </div>
       <template #footer>

@@ -4,6 +4,7 @@ import {
   mapSpace,
   mapPageTreeMeta,
   canViewPage,
+  getAllowedPageTeamsByPage,
   getAllowedUserIdsByPage,
 } from './permission.js';
 
@@ -89,6 +90,7 @@ export function countVisiblePagesByRoot(
     )
     .all() as Parameters<typeof mapPageTreeMeta>[0][];
   const allowedByPage = getAllowedUserIdsByPage();
+  const teamsByPage = getAllowedPageTeamsByPage();
   const spaceById = new Map(spaces.map((s) => [s.id, s] as const));
   const visibleBySpace = new Map<string, number>();
   for (const row of countRows) {
@@ -96,7 +98,7 @@ export function countVisiblePagesByRoot(
     if (!space) continue;
     if (
       !canViewPage(
-        mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []),
+        mapPageTreeMeta(row, allowedByPage.get(row.id) ?? [], teamsByPage.get(row.id) ?? []),
         space as Parameters<typeof canViewPage>[1],
         userId,
         grantedPageIds
