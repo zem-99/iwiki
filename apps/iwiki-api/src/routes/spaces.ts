@@ -9,6 +9,7 @@ import {
   canManageSpace,
   canViewPage,
   canViewSpace,
+  getAllowedPageTeamsByPage,
   getAllowedUserIdsByPage,
   getGrantedPageIds,
   getParentIdsWithChildren,
@@ -110,8 +111,9 @@ router.get('/:spaceId/catalog', authMiddleware, (req, res) => {
           .all(space.id)
   ) as Parameters<typeof mapPageTreeMeta>[0][];
   const allowedByPage = getAllowedUserIdsByPage();
+  const teamsByPage = getAllowedPageTeamsByPage();
   const visiblePages = metaRows
-    .map((row) => mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []))
+    .map((row) => mapPageTreeMeta(row, allowedByPage.get(row.id) ?? [], teamsByPage.get(row.id) ?? []))
     .filter((p) => canViewPage(p, space, userId, granted));
 
   // 子空间 + 文档合并后按 limit 截断（空间根层）
@@ -201,9 +203,10 @@ router.get('/:spaceId/tree', authMiddleware, (req, res) => {
     )
     .all() as Parameters<typeof mapPageTreeMeta>[0][];
   const allowedByPage = getAllowedUserIdsByPage();
+  const teamsByPage = getAllowedPageTeamsByPage();
   const pages = pageRows
     .filter((row) => spaceIds.has(row.space_id))
-    .map((row) => mapPageTreeMeta(row, allowedByPage.get(row.id) ?? []))
+    .map((row) => mapPageTreeMeta(row, allowedByPage.get(row.id) ?? [], teamsByPage.get(row.id) ?? []))
     .filter((p) => canViewPage(p, spaceById.get(p.spaceId)!, userId, granted))
     .map((p) => ({ ...p, kind: 'page' as const }))
     .sort((a, b) => a.title.localeCompare(b.title, 'zh'));

@@ -240,6 +240,8 @@ export const api = {
       pages: import('@/stores/wiki').WikiPage[];
       grantedPageIds: string[];
       pendingRequestPageIds?: string[];
+      /** 我所在的用户组 id */
+      myTeamIds?: string[];
     }>('/bootstrap');
   },
 
@@ -376,6 +378,11 @@ export const api = {
   discoverTeams(q = '') {
     const qs = q ? `?q=${encodeURIComponent(q)}` : '';
     return request<{ teams: JoinableTeam[] }>(`/teams/discover${qs}`);
+  },
+
+  /** 我所在的用户组 id（轻量，入组/退组后即时刷新） */
+  getMyTeamIds() {
+    return request<{ teamIds: string[] }>(`/teams/me/ids`);
   },
 
   /** 我发起的入组申请 */
@@ -633,6 +640,7 @@ export const api = {
       content: string;
       visibility: string;
       allowedUserIds: string[];
+      allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     }
   ) {
     return request<{ ok: boolean; updatedAt: string }>(`/pages/${pageId}/draft`, {
@@ -652,6 +660,7 @@ export const api = {
       content: string;
       visibility: string;
       allowedUserIds: string[];
+      allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     }
   ) {
     return request<{ page: import('@/stores/wiki').WikiPage }>(`/pages/${pageId}/draft/publish`, {
@@ -681,6 +690,7 @@ export const api = {
     title?: string;
     visibility?: string;
     allowedUserIds?: string[];
+    allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     editorUserIds?: string[];
     editorMode?: 'rich' | 'markdown';
   }) {
@@ -720,6 +730,7 @@ export const api = {
       title?: string;
       visibility?: string;
       allowedUserIds?: string[];
+      allowedTeams?: { teamId: string; role: 'viewer' | 'editor' }[];
     }
   ) {
     return request<{
