@@ -7,14 +7,35 @@ import { useStartNewDocument } from '@/composables/wiki/useStartNewDocument';
 import { excerptContent } from '@/utils/format';
 import { api, type CodeWikiQuotaRequest } from '@/services/api';
 
+export type ProfileTab =
+  | 'documents'
+  | 'requests'
+  | 'approvals'
+  | 'codewiki'
+  | 'tokens'
+  | 'appearance';
+
+const PROFILE_TABS: ProfileTab[] = [
+  'documents',
+  'requests',
+  'approvals',
+  'codewiki',
+  'tokens',
+  'appearance',
+];
+
+function isProfileTab(v: unknown): v is ProfileTab {
+  return typeof v === 'string' && (PROFILE_TABS as string[]).includes(v);
+}
+
 export function useProfilePage() {
   const route = useRoute();
   const router = useRouter();
   const wiki = useWikiStore();
   const auth = useAuthStore();
   const { startNewDocument } = useStartNewDocument();
-  const activeTab = ref<'requests' | 'approvals'>(
-    route.query.tab === 'approvals' ? 'approvals' : 'requests'
+  const activeTab = ref<ProfileTab>(
+    isProfileTab(route.query.tab) ? route.query.tab : 'documents'
   );
   const actionLoading = ref<string | null>(null);
   const remindLoading = ref<string | null>(null);
@@ -41,8 +62,7 @@ export function useProfilePage() {
   watch(
     () => route.query.tab,
     (tab) => {
-      if (tab === 'approvals') activeTab.value = 'approvals';
-      else if (tab === 'requests') activeTab.value = 'requests';
+      if (isProfileTab(tab)) activeTab.value = tab;
     }
   );
 
@@ -175,7 +195,7 @@ export function useProfilePage() {
     return type === 'edit' ? '编辑' : '查看';
   }
 
-  function switchTab(tab: 'requests' | 'approvals') {
+  function switchTab(tab: ProfileTab) {
     activeTab.value = tab;
     router.replace({ name: 'profile', query: { tab } });
   }
@@ -184,9 +204,6 @@ export function useProfilePage() {
     await wiki.loadMyAccessRequests();
     await wiki.loadPendingApprovals();
     await loadQuotaRequests();
-    if (route.query.tab === 'approvals' || pendingApprovalCount.value) {
-      activeTab.value = route.query.tab === 'requests' ? 'requests' : 'approvals';
-    }
   });
 
   return {
